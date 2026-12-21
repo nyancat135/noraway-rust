@@ -1,0 +1,143 @@
+//! Save and load the state file: `%APPDATA%\Noraway\noraway-state.json`.
+//! The file from the old app name (`%APPDATA%\NEAR\near-state.json`) is read
+//! once when the new file does not exist.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use crate::presets::{create_default_state, migrate_state};
+use crate::types::PersistedState;
+
+/// Folder that holds the state file. On Windows this is `%APPDATA%\Noraway`.
+pub fn state_dir() -> PathBuf {
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        return PathBuf::from(appdata).join("Noraway");
+    }
+    // Non-Windows fallback, used by the Linux preview and tests.
+    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
+        return PathBuf::from(xdg).join("Noraway");
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        return PathBuf::from(home).join(".config").join("Noraway");
+    }
+    PathBuf::from("Noraway")
+}
+
+pub fn state_file_path() -> PathBuf {
+    state_dir().join("noraway-state.json")
+}
+
+/// The old app name's file, read once when the new file does not exist.
+pub fn legacy_state_file_path() -> Option<PathBuf> {
+    let appdata = std::env::var_os("APPDATA")?;
+    Some(PathBuf::from(appdata).join("NEAR").join("near-state.json"))
+}
+
+pub fn state_to_json(state: &PersistedState) -> String {
+    serde_json::to_string_pretty(state).unwrap_or_else(|_| "{}".to_string())
+}
+
+/// Write the file atomically: write a temp file, then rename over the old one.
+pub fn save_state_to(path: &Path, state: &PersistedState) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, state_to_json(state))?;
+    fs::rename(&tmp, path)
+}
+
+fn read_state_file(path: &Path) -> Option<PersistedState> {
+    let text = fs::read_to_string(path).ok()?;
+    let value: serde_json::Value = serde_json::from_str(&text).ok()?;
+    Some(migrate_state(Some(&value)))
+}
+
+/// Load the first state file that exists. Falls back to the default state.
+pub fn load_state_from(paths: &[PathBuf]) -> PersistedState {
+    for path in paths {
+        if let Some(state) = read_state_file(path) {
+            return state;
+        }
+    }
+    create_default_state()
+}
+
+pub fn load_state() -> PersistedState {
+    let mut paths = vec![state_file_path()];
+    if let Some(legacy) = legacy_state_file_path() {
+        paths.push(legacy);
+    }
+    load_state_from(&paths)
+}
+
+pub fn save_state(state: &PersistedState) -> io::Result<()> {
+    save_state_to(&state_file_path(), state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("noraway-test-{name}-{}", crate::presets::uid("t")));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn save_and_load_round_trip() {
+        let dir = temp_dir("roundtrip");
+        let path = dir.join("Noraway").join("noraway-state.json");
+        let mut state = create_default_state();
+        state.profile_name = "Nyan".to_string();
+        state.started = true;
+        state.macros_enabled = true;
+        state.mouse.requested_rate_hz = 500;
+        state.crosshair.enabled = true;
+        state.crosshair.selected_id = "ch-plus-green".to_string();
+        state.optimizer.enabled = true;
+        state.rocket_league_optimizer.power_plan = true;
+        save_state_to(&path, &state).unwrap();
+        assert!(path.exists());
+        let loaded = load_state_from(&[path.clone()]);
+        assert_eq!(loaded, state);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_or_broken_file_gives_defaults() {
+        let dir = temp_dir("broken");
+        let broken = dir.join("noraway-state.json");
+        fs::write(&broken, "{ not json").unwrap();
+        let state = load_state_from(&[broken.clone(), dir.join("missing.json")]);
+        assert_eq!(state, create_default_state());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn first_readable_file_wins() {
+        let dir = temp_dir("order");
+        let new_file = dir.join("noraway-state.json");
+        let old_file = dir.join("near-state.json");
+        let mut new_state = create_default_state();
+        new_state.profile_name = "New".to_string();
+        let mut old_state = create_default_state();
+        old_state.profile_name = "Old".to_string();
+        fs::write(&old_file, state_to_json(&old_state)).unwrap();
+        // Only the old file exists: it is read.
+        assert_eq!(load_state_from(&[new_file.clone(), old_file.clone()]).profile_name, "Old");
+        // Once the new file exists it wins.
+        fs::write(&new_file, state_to_json(&new_state)).unwrap();
+        assert_eq!(load_state_from(&[new_file, old_file]).profile_name, "New");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn default_paths_use_the_noraway_folder() {
+        let file = state_file_path();
+        assert_eq!(file.file_name().unwrap(), "noraway-state.json");
+        assert_eq!(file.parent().unwrap().file_name().unwrap(), "Noraway");
+    }
+}
