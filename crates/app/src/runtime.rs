@@ -1,0 +1,458 @@
+//! Runtime bridge between the GPUI user interface and the platform layer.
+//!
+//! The UI sends `Command`s to a background engine thread and reads a `Shared`
+//! snapshot about 25 times per second. The engine thread owns the `MacroHost`
+//! (it has real-time work to do), the optimizer watcher, and the input and
+//! overlay threads of the platform.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::mpsc::{Receiver, Sender, TryRecvError};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use noraway_core::crosshair::active_crosshair_config;
+use noraway_core::engine::{Clock, EmittedAction, RealClock};
+use noraway_core::format::mouse_to_trigger;
+use noraway_core::host::{ActionSink, HostConfig, HostStatus, MacroHost};
+use noraway_core::keymap::{STOP_KEY, vk_to_key_name};
+use noraway_core::optimizer::{empty_optimizer_status, normalize_plan_guid};
+use noraway_core::types::*;
+
+// ---------- snapshots the UI reads ----------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputSource {
+    RawInput,
+    None,
+}
+
+impl InputSource {
+    pub fn is_raw(self) -> bool {
+        self == InputSource::RawInput
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct MonitorSnapshot {
+    pub source: InputSource,
+    pub mouse: RateStat,
+    pub keyboard: RateStat,
+    pub devices: Vec<InputDevice>,
+    pub helper_connected: bool,
+    pub helper_version: Option<String>,
+    pub helper_error: Option<String>,
+}
+
+impl Default for MonitorSnapshot {
+    fn default() -> Self {
+        Self {
+            source: InputSource::None,
+            mouse: RateStat::default(),
+            keyboard: RateStat::default(),
+            devices: Vec::new(),
+            helper_connected: false,
+            helper_version: None,
+            helper_error: Some("Windows only".to_string()),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PadFamilyStat {
+    pub connected: bool,
+    pub rate: f32,
+    pub avg_gap_ms: Option<f64>,
+    pub peak: u32,
+    pub total: u64,
+    pub last_event_at: Option<f64>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct GamepadsState {
+    pub supported: bool,
+    pub pads: Vec<String>,
+    pub xbox: PadFamilyStat,
+    pub playstation: PadFamilyStat,
+}
+
+/// Everything the UI shows that comes from a background thread.
+pub struct Shared {
+    pub host: HostStatus,
+    pub monitor: MonitorSnapshot,
+    pub speed: SpeedStatus,
+    pub optimizer: [OptimizerStatus; 2],
+    pub pending: [Option<OptimizerPendingRestore>; 2],
+    pub gamepads: GamepadsState,
+    /// Controller button chosen while "Set trigger" is waiting.
+    pub pad_capture: bool,
+    pub pad_capture_seq: u64,
+    pub pad_capture_hit: Option<(u64, PadButton, bool)>,
+    /// Trigger captured while the Bindings screen waits for a key or mouse button.
+    /// (seq, trigger, cancelled)
+    pub capture_hit: Option<(u64, Option<PresetTrigger>)>,
+}
+
+impl Default for Shared {
+    fn default() -> Self {
+        Self {
+            host: HostStatus::default(),
+            monitor: MonitorSnapshot::default(),
+            speed: SpeedStatus::default(),
+            optimizer: [
+                empty_optimizer_status(
+                    OptimizerGameId::Fortnite,
+                    &GameOptimizerSettings::from(&FortniteOptimizerSettings::default()),
+                ),
+                empty_optimizer_status(
+                    OptimizerGameId::RocketLeague,
+                    &GameOptimizerSettings::from(&RocketLeagueOptimizerSettings::default()),
+                ),
+            ],
+            pending: [None, None],
+            gamepads: GamepadsState::default(),
+            pad_capture: false,
+            pad_capture_seq: 0,
+            pad_capture_hit: None,
+            capture_hit: None,
+        }
+    }
+}
+
+// ---------- commands to the engine thread ----------
+
+#[derive(Clone, Debug)]
+pub enum InputEvent {
+    Key { vk: u32, down: bool },
+    Mouse { name: String, down: bool },
+    Wheel { up: bool },
+    Pad { button: PadButton, down: bool },
+}
+
+#[derive(Clone, Debug)]
+pub enum Command {
+    Sync(HostConfig),
+    SetEnabled(bool),
+    SetCapture(bool),
+    TestPreset(String),
+    StartSelected,
+    StopAll(String),
+    Input(InputEvent),
+    SetSpeed(bool),
+    ResetStats,
+    SetOptimizer(OptimizerGameId, GameOptimizerSettings),
+    RestorePending(OptimizerPendingRestore),
+    Shutdown,
+}
+
+// ---------- platform hooks ----------
+
+/// The operations the engine thread needs from the operating system.
+pub trait PlatformBridge: Send {
+    /// Send one macro action to the OS (SendInput on Windows).
+    fn send_action(&mut self, action: &EmittedAction);
+    /// Apply or revert the app-side speed profile and return what is true now.
+    fn apply_speed(&mut self, optimize: bool, shared: &Arc<Mutex<Shared>>) -> SpeedStatus;
+    /// Forward optimizer settings for one game.
+    fn set_optimizer(&mut self, game: OptimizerGameId, settings: GameOptimizerSettings);
+    /// Undo boosts left over from a crash.
+    fn restore_pending(&mut self, record: OptimizerPendingRestore);
+    /// Reset the live counters.
+    fn reset_stats(&mut self);
+    /// Put everything back before the app exits.
+    fn shutdown(&mut self);
+}
+
+/// Control of the crosshair overlay window.
+pub trait OverlayControl: Send {
+    fn set_overlay(&self, enabled: bool, config: &CrosshairConfig);
+}
+
+/// Handle owned by the UI.
+pub struct Runtime {
+    pub shared: Arc<Mutex<Shared>>,
+    pub tx: Sender<Command>,
+    overlay: Box<dyn OverlayControl>,
+    last_overlay: Mutex<(bool, Option<CrosshairConfig>)>,
+}
+
+impl Runtime {
+    pub fn start() -> Runtime {
+        crate::platform::start_runtime()
+    }
+
+    pub fn send(&self, cmd: Command) {
+        let _ = self.tx.send(cmd);
+    }
+
+    pub fn snapshot(&self) -> Shared {
+        match self.shared.lock() {
+            Ok(s) => Shared {
+                host: s.host.clone(),
+                monitor: s.monitor.clone(),
+                speed: s.speed.clone(),
+                optimizer: s.optimizer.clone(),
+                pending: s.pending.clone(),
+                gamepads: s.gamepads.clone(),
+                pad_capture: s.pad_capture,
+                pad_capture_seq: s.pad_capture_seq,
+                pad_capture_hit: s.pad_capture_hit.clone(),
+                capture_hit: s.capture_hit.clone(),
+            },
+            Err(p) => Shared {
+                host: p.into_inner().host.clone(),
+                ..Shared::default()
+            },
+        }
+    }
+
+    /// Push the crosshair to the overlay window. Does nothing when nothing changed.
+    pub fn set_overlay(&self, enabled: bool, cfg: &CrosshairConfig) {
+        if let Ok(mut last) = self.last_overlay.lock() {
+            if last.0 == enabled && last.1.as_ref() == Some(cfg) {
+                return;
+            }
+            *last = (enabled, Some(cfg.clone()));
+        }
+        self.overlay.set_overlay(enabled, cfg);
+    }
+}
+
+fn new_runtime(shared: Arc<Mutex<Shared>>, tx: Sender<Command>, overlay: Box<dyn OverlayControl>) -> Runtime {
+    Runtime {
+        shared,
+        tx,
+        overlay,
+        last_overlay: Mutex::new((false, None)),
+    }
+}
+
+/// Used by the platform layer to build a `Runtime`.
+pub fn make_runtime(shared: Arc<Mutex<Shared>>, tx: Sender<Command>, overlay: Box<dyn OverlayControl>) -> Runtime {
+    new_runtime(shared, tx, overlay)
+}
+
+// ---------- engine thread ----------
+
+struct BridgeSink(Rc<RefCell<Box<dyn PlatformBridge>>>);
+
+impl ActionSink for BridgeSink {
+    fn send(&mut self, action: &EmittedAction) {
+        self.0.borrow_mut().send_action(action);
+    }
+}
+
+struct EngineState {
+    host: MacroHost<BridgeSink, RealClock>,
+    bridge: Rc<RefCell<Box<dyn PlatformBridge>>>,
+    shared: Arc<Mutex<Shared>>,
+    clock: RealClock,
+    capture_active: bool,
+    capture_armed_after: f64,
+    capture_seq: u64,
+    capture_pad: bool,
+}
+
+impl EngineState {
+    fn publish(&self) {
+        let status = self.host.status();
+        if let Ok(mut s) = self.shared.lock() {
+            s.host = status;
+        }
+    }
+
+    fn finish_capture(&mut self, trigger: Option<PresetTrigger>) {
+        self.capture_active = false;
+        self.capture_seq += 1;
+        self.host.set_capture(false);
+        if let Ok(mut s) = self.shared.lock() {
+            s.capture_hit = Some((self.capture_seq, trigger));
+        }
+    }
+
+    fn handle_input(&mut self, ev: InputEvent) {
+        let now = self.clock.now_ms();
+        match ev {
+            InputEvent::Key { vk, down } => {
+                let Some(name) = vk_to_key_name(vk) else {
+                    return;
+                };
+                if name == STOP_KEY && down {
+                    // Global emergency stop. Works even while choosing a trigger key.
+                    self.host.stop_all("Stopped (F10).");
+                    if self.capture_active {
+                        self.finish_capture(None);
+                    }
+                    return;
+                }
+                if self.capture_active {
+                    if down {
+                        if vk == 0x1b {
+                            self.finish_capture(None);
+                        } else {
+                            self.finish_capture(Some(PresetTrigger::key(name)));
+                        }
+                    }
+                    return;
+                }
+                self.host.handle_key(name, down);
+            }
+            InputEvent::Mouse { name, down } => {
+                let trigger = match name.as_str() {
+                    "left" => Some((MacroMouseButton::Left, "LeftClick")),
+                    "right" => Some((MacroMouseButton::Right, "RightClick")),
+                    "middle" => Some((MacroMouseButton::Middle, "MiddleClick")),
+                    "x1" => Some((MacroMouseButton::X1, "Mouse4")),
+                    "x2" => Some((MacroMouseButton::X2, "Mouse5")),
+                    _ => None,
+                };
+                let Some((button, trigger_name)) = trigger else {
+                    return;
+                };
+                debug_assert_eq!(mouse_to_trigger(button), trigger_name);
+                if self.capture_active {
+                    if down && now >= self.capture_armed_after {
+                        self.finish_capture(Some(PresetTrigger::mouse(trigger_name)));
+                    }
+                    return;
+                }
+                self.host.handle_mouse(trigger_name, down);
+            }
+            InputEvent::Wheel { up } => {
+                let trigger_name = if up { "WheelUp" } else { "WheelDown" };
+                if self.capture_active {
+                    if now >= self.capture_armed_after {
+                        self.finish_capture(Some(PresetTrigger::mouse(trigger_name)));
+                    }
+                    return;
+                }
+                self.host.handle_mouse(trigger_name, true);
+                self.host.handle_mouse(trigger_name, false);
+            }
+            InputEvent::Pad { button, down } => {
+                // Controller button chosen with "Set trigger" on the controller screen.
+                let capture_pad = self.shared.lock().map(|s| s.pad_capture).unwrap_or(false);
+                if capture_pad {
+                    if down {
+                        self.capture_pad = !self.capture_pad;
+                        if let Ok(mut s) = self.shared.lock() {
+                            s.pad_capture_seq += 1;
+                            s.pad_capture_hit = Some((s.pad_capture_seq, button, true));
+                        }
+                    }
+                    return;
+                }
+                self.capture_pad = false;
+                self.host.handle_pad(button, down);
+            }
+        }
+    }
+
+    fn handle_command(&mut self, cmd: Command) -> bool {
+        match cmd {
+            Command::Sync(cfg) => self.host.sync(cfg),
+            Command::SetEnabled(v) => self.host.set_enabled(v),
+            Command::SetCapture(on) => {
+                self.capture_active = on;
+                if on {
+                    self.capture_armed_after = self.clock.now_ms() + 350.0;
+                }
+                self.host.set_capture(on);
+            }
+            Command::TestPreset(id) => self.host.test_preset(&id),
+            Command::StartSelected => {
+                self.host.start_selected();
+            }
+            Command::StopAll(reason) => self.host.stop_all(&reason),
+            Command::Input(ev) => self.handle_input(ev),
+            Command::SetSpeed(on) => {
+                let status = self.bridge.borrow_mut().apply_speed(on, &self.shared);
+                if let Ok(mut s) = self.shared.lock() {
+                    s.speed = status;
+                }
+            }
+            Command::ResetStats => self.bridge.borrow_mut().reset_stats(),
+            Command::SetOptimizer(game, settings) => {
+                self.bridge.borrow_mut().set_optimizer(game, settings);
+            }
+            Command::RestorePending(record) => {
+                self.bridge.borrow_mut().restore_pending(record);
+            }
+            Command::Shutdown => {
+                self.host.stop_all("Noraway is closing.");
+                self.bridge.borrow_mut().shutdown();
+                self.publish();
+                return false;
+            }
+        }
+        true
+    }
+}
+
+/// Body of the engine thread. Runs until `Command::Shutdown` or a closed channel.
+pub fn engine_loop(bridge: Box<dyn PlatformBridge>, shared: Arc<Mutex<Shared>>, rx: Receiver<Command>) {
+    let bridge = Rc::new(RefCell::new(bridge));
+    let clock = RealClock::new();
+    let host = MacroHost::new(BridgeSink(bridge.clone()), RealClock::new());
+    let mut st = EngineState {
+        host,
+        bridge,
+        shared,
+        clock,
+        capture_active: false,
+        capture_armed_after: 0.0,
+        capture_seq: 0,
+        capture_pad: false,
+    };
+    loop {
+        st.publish();
+        let now = st.clock.now_ms();
+        let wait_ms = match st.host.next_deadline() {
+            Some(t) => ((t - now).max(0.0)).min(40.0),
+            None => 40.0,
+        };
+        let first = rx.recv_timeout(Duration::from_secs_f64(wait_ms / 1000.0));
+        match first {
+            Ok(cmd) => {
+                if !st.handle_command(cmd) {
+                    break;
+                }
+                // Drain the queue so a burst of input events is handled at once.
+                let mut n = 0;
+                loop {
+                    match rx.try_recv() {
+                        Ok(cmd) => {
+                            if !st.handle_command(cmd) {
+                                st.publish();
+                                return;
+                            }
+                            n += 1;
+                            if n >= 64 {
+                                break;
+                            }
+                        }
+                        Err(TryRecvError::Empty) => break,
+                        Err(TryRecvError::Disconnected) => {
+                            st.publish();
+                            return;
+                        }
+                    }
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+        st.host.tick();
+    }
+    st.publish();
+}
+
+/// Push the crosshair overlay state from a state snapshot. Helper for the UI.
+pub fn push_overlay_from_state(rt: &Runtime, state: &PersistedState) {
+    rt.set_overlay(state.crosshair.enabled, &active_crosshair_config(&state.crosshair));
+}
+
+/// Normalize a plan GUID string from a state record before restoring it.
+pub fn pending_plan_is_valid(record: &OptimizerPendingRestore) -> bool {
+    record.power_plan_changed && normalize_plan_guid(&record.original_power_plan).len() == 32
+}
