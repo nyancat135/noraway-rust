@@ -358,7 +358,7 @@ impl NorawayApp {
                 .child(div().w(px(104.0)).child(label("LAYOUT")))
                 .children(GameSlotId::ALL.iter().map(|slot| div().flex_1().child(label(slot.label()))));
             table = table.child(head);
-            for layout in LayoutId::ALL {
+            for layout in noraway_core::types::LayoutId::ALL {
                 let slots = preset.game_buttons.for_layout(layout);
                 table = table.child(
                     div()
@@ -468,7 +468,7 @@ impl NorawayApp {
         let sliders_row = div()
             .flex()
             .flex_row()
-            .gap(px(12.0))
+            .gap(px(10.0))
             .mt(px(14.0))
             .child(boxed().flex_1().child(hold_slider))
             .child(boxed().flex_1().child(repeat_slider));
