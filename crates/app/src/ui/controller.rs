@@ -75,7 +75,7 @@ impl NorawayApp {
             _ => BindTab::Xbox,
         };
         let selected = self.state.ui.controller_button;
-        let label = pads::btn_label(layout, selected);
+        let sel_label = pads::btn_label(layout, selected);
         let gamepads = self.shared.gamepads.clone();
         let host_enabled = self.shared.host.enabled;
         let existing = self.state.controller_bindings.iter().find(|b| b.button == selected).cloned();
@@ -196,7 +196,7 @@ impl NorawayApp {
             .items_center()
             .gap(px(8.0))
             .child(label("SELECTED BUTTON"))
-            .child(chip(format!("{} · {}", if tab == BindTab::All { "Xbox" } else { pads::layout_title(tab) }, label)));
+            .child(chip(format!("{} · {}", if tab == BindTab::All { "Xbox" } else { pads::layout_title(tab) }, sel_label)));
         let connection = div()
             .flex()
             .items_center()
@@ -319,8 +319,8 @@ impl NorawayApp {
             .unwrap_or(0);
         let saver = btn_primary("pad-save", "✓ Save binding").on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
             if let Some(_b) = this.ensure_binding(cx) {
-                let label = pads::btn_label(this.state.ui.controller_tab, this.state.ui.controller_button);
-                this.toast(cx, format!("Saved binding for {label}"));
+                let saved_label = pads::btn_label(this.state.ui.controller_tab, this.state.ui.controller_button);
+                this.toast(cx, format!("Saved binding for {saved_label}"));
             }
         }));
         let editor = card()
@@ -333,7 +333,7 @@ impl NorawayApp {
                     .justify_between()
                     .child(h2("Macro editor"))
                     .child(badge(
-                        format!("{label} · {}", if existing.is_some() { "saved" } else { "new" }),
+                        format!("{sel_label} · {}", if existing.is_some() { "saved" } else { "new" }),
                         if existing.is_some() { GOOD } else { MUTED },
                     )),
             )
