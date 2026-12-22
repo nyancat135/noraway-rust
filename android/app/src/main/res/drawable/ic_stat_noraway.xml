@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Status bar / notification icon for the overlay service: the "N" from the PC icon artwork. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#ffffff"
+        android:pathData="M3.62 1.68 L9.10 1.68 L17.16 13.61 L17.16 1.68 L20.38 1.68 L20.38 22.32 L14.90 22.32 L6.84 10.39 L6.84 22.32 L3.62 22.32 Z" />
+</vector>

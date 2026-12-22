@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 13+ themed (monochrome) launcher icon: the "N" from the PC icon artwork. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#ffffff"
+        android:pathData="M33.82 29.16 L47.01 29.16 L66.42 57.88 L66.42 29.16 L74.18 29.16 L74.18 78.84 L60.99 78.84 L41.58 50.12 L41.58 78.84 L33.82 78.84 Z" />
+</vector>
