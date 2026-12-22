@@ -20,6 +20,12 @@
   var tab = 'crosshair';
   var overlayAllowed = false;
   var previewMode = 'game';
+  var inBackground = false;
+  var overlayRateMs = 250;
+  var overlayTimer = null;
+  var lastOverlayPush = 0;
+  var heavyPaused = false;
+  var boost = { active: false, auto: false, before: null, after: null, cacheFreed: 0, startedAt: 0, rateBefore: 250 };
 
   function nativeBridge() {
     return (typeof window.Noraway !== 'undefined' && window.Noraway) ? window.Noraway : null;
@@ -58,10 +64,10 @@
         def.crosshair.enabled = !!saved.crosshair.enabled;
       }
       if (typeof saved.profile === 'string' && saved.profile.trim()) def.profile = saved.profile;
-      if (saved.phone) def.phone = Object.assign({ uiScale: 1.0 }, saved.phone);
+      if (saved.phone)     def.phone = Object.assign({ uiScale: 1.0, gamingWatch: false }, saved.phone);
     }
     def.profile = def.profile || 'Player';
-    def.phone = Object.assign({ uiScale: 1.0 }, def.phone || {});
+    def.phone = Object.assign({ uiScale: 1.0, gamingWatch: false }, def.phone || {});
     return def;
   }
 
@@ -271,8 +277,9 @@
     try { overlayAllowed = !!(n && n.overlayAllowed()); } catch (e) { overlayAllowed = false; }
   }
 
-  function syncOverlay() {
+  function pushOverlay() {
     var n = nativeBridge();
+    lastOverlayPush = Date.now();
     if (!n) return;
     try {
       if (state.crosshair.enabled && overlayAllowed) {
@@ -281,6 +288,24 @@
         n.setOverlay(false, '{}');
       }
     } catch (e) { /* ignore */ }
+  }
+
+  // During a boost the overlay update rate is lowered (one push per overlayRateMs).
+  function syncOverlay() {
+    if (!boost.active) {
+      pushOverlay();
+      return;
+    }
+    var wait = overlayRateMs - (Date.now() - lastOverlayPush);
+    if (wait <= 0) {
+      pushOverlay();
+      return;
+    }
+    if (overlayTimer) return;
+    overlayTimer = setTimeout(function () {
+      overlayTimer = null;
+      if (boost.active) pushOverlay();
+    }, wait);
   }
 
   // ---------- tabs ----------
@@ -300,14 +325,23 @@
   function render() {
     if (tab === 'crosshair') renderCrosshair();
     else if (tab === 'macros') renderMacros();
+    else if (tab === 'optimizer') renderOptimizer();
     else if (tab === 'tester') renderTester();
     else if (tab === 'settings') renderSettings();
     else renderCredits();
   }
 
   window.onNativeResume = function () {
+    inBackground = false;
     refreshOverlayAllowed();
+    optimizerTick();
     if (tab === 'crosshair') renderCrosshair();
+    else if (tab === 'optimizer') renderOptimizer();
+  };
+
+  window.onNativePause = function () {
+    inBackground = true;
+    optimizerTick();
   };
 
   // ---------- Crosshair tab ----------
@@ -488,7 +522,7 @@
       var lab = document.getElementById('val-' + key);
       if (lab) lab.textContent = fmt(t.value, Number(t.step) < 1 ? 2 : 0);
       var pv = document.getElementById('previewCanvas');
-      if (pv) drawCrosshair(pv, activeCrosshair());
+      if (pv && !heavyPaused) drawCrosshair(pv, activeCrosshair());
       syncOverlay();
       save();
     });
@@ -582,13 +616,218 @@
     }).join('');
 
     view.innerHTML =
-      '<div class="note warn"><b>Macros run on PC only.</b> A normal Android app cannot send keys or mouse clicks to other apps, and Noraway does not use accessibility or other risky permissions to fake it. Enable macros, global triggers, F10 stop and playback are in the Windows and Linux PC builds. On this phone you can read the presets, and use the Crosshair, Tester, Settings and Credits tabs.</div>' +
+      '<div class="note warn"><b>Macros run on PC only.</b> A normal Android app cannot send keys or mouse clicks to other apps, and Noraway does not use accessibility or other risky permissions to fake it. Enable macros, global triggers, F10 stop and playback are in the Windows and Linux PC builds. On this phone you can read the presets, and use the Crosshair, Optimizer, Tester, Settings and Credits tabs.</div>' +
       '<div class="card">' +
         '<div class="card-h"><h2>Fortnite presets</h2><span class="badge">' + presets.length + ' presets</span></div>' +
         '<p>The presets below are the same presets as the PC build, made by the same core code. They are saved on the phone so you can check binds and sequences on the go.</p>' +
       '</div>' +
       cards +
       '<div class="note"><b>Tester:</b> the Tester tab checks touch input and connected controllers on the phone. Sliders, UI scale and crosshair settings in Settings are real and saved.</div>';
+  }
+
+  // ---------- Optimizer tab (phone performance) ----------
+
+  function perfSnapshot() {
+    var n = nativeBridge();
+    if (n && n.perfSnapshot) {
+      try { return JSON.parse(n.perfSnapshot() || '{}'); } catch (e) { return {}; }
+    }
+    return { webOnly: true, cores: navigator.hardwareConcurrency || 0 };
+  }
+
+  function fmtMb(v) {
+    if (v == null || !isFinite(Number(v))) return '—';
+    return Math.round(Number(v)).toLocaleString('en-US') + ' MB';
+  }
+
+  function fmtBytes(v) {
+    var n = Number(v) || 0;
+    if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
+    if (n >= 1024) return Math.round(n / 1024) + ' KB';
+    return n + ' B';
+  }
+
+  function gamingSignal() {
+    if (state.crosshair.enabled && overlayAllowed) return 'overlay on';
+    if (inBackground) return 'Noraway in background';
+    return '';
+  }
+
+  function startBoost(auto) {
+    if (boost.active) return;
+    boost.before = perfSnapshot();
+    boost.rateBefore = overlayRateMs;
+    boost.cacheFreed = 0;
+    var n = nativeBridge();
+    if (n && n.clearOwnCache) {
+      try { boost.cacheFreed = Number(n.clearOwnCache()) || 0; } catch (e) { boost.cacheFreed = 0; }
+    }
+    boost.active = true;
+    boost.auto = !!auto;
+    boost.startedAt = Date.now();
+    boost.after = null;
+    overlayRateMs = 1000; // lower the overlay update rate while the boost runs
+    heavyPaused = true;   // pause live preview redraws while the boost runs
+    pushOverlay();
+    setTimeout(function () {
+      if (!boost.active) return;
+      boost.after = perfSnapshot();
+      if (tab === 'optimizer') renderOptimizer();
+    }, 500);
+    if (tab === 'optimizer') renderOptimizer();
+  }
+
+  function stopBoost(autoOnly, silent) {
+    if (!boost.active) return;
+    if (autoOnly && !boost.auto) return;
+    boost.active = false;
+    boost.auto = false;
+    overlayRateMs = boost.rateBefore || 250;
+    heavyPaused = false;
+    pushOverlay();
+    if (!silent) toast('Boost ended. Normal overlay updates are back.');
+    if (tab === 'optimizer') renderOptimizer();
+  }
+
+  function optimizerTick() {
+    if (!state.phone.gamingWatch) {
+      if (boost.active && boost.auto) stopBoost(true, true);
+      return;
+    }
+    var sig = gamingSignal();
+    if (sig && !boost.active) startBoost(true);
+    else if (!sig && boost.active && boost.auto) stopBoost(true, true);
+    else if (tab === 'optimizer' && !boost.active) {
+      var e = document.getElementById('gameSignal');
+      if (e) e.textContent = sig || 'Not gaming';
+    }
+  }
+
+  function renderOptimizer() {
+    var s = perfSnapshot();
+    var isNative = !!nativeBridge();
+    var n = nativeBridge();
+    var readable = false;
+    try { readable = !!(n && n.gameForegroundReadable && n.gameForegroundReadable()); } catch (e) { readable = false; }
+    var sig = gamingSignal();
+    var ramPct = (s.ramTotalMb && s.ramFreeMb != null) ? Math.round(s.ramFreeMb * 100 / s.ramTotalMb) : null;
+    var therm = s.thermalStatus ? ('Android thermal status: ' + s.thermalStatus) : '';
+    var cpuT = (s.cpuTempC != null) ? (s.cpuTempC + ' °C') : 'not readable';
+    var battT = (s.batteryTempC != null) ? (s.batteryTempC + ' °C') : '';
+
+    function line(k, v, cls) {
+      return '<div><span>' + esc(k) + '</span><span' + (cls ? ' class="' + cls + '"' : '') + '>' + v + '</span></div>';
+    }
+
+    var statusRows =
+      line('RAM free', (s.ramFreeMb != null ? fmtMb(s.ramFreeMb) + ' of ' + fmtMb(s.ramTotalMb) + (ramPct != null ? ' · ' + ramPct + '%' : '') : 'not readable')) +
+      line('Low memory flag', s.lowMemory == null ? '—' : (s.lowMemory ? 'YES (system reports low memory)' : 'No')) +
+      line('Battery', (s.batteryPct != null ? s.batteryPct + '% · ' + (s.charging ? 'charging' : 'on battery') : 'not readable')) +
+      line('Battery saver', s.saver == null ? '—' : (s.saver ? 'On' : 'Off')) +
+      line('Refresh rate', (s.refreshHz != null ? (s.refreshHz + ' Hz now · max ' + (s.maxRefreshHz != null ? s.maxRefreshHz + ' Hz' : '—')) : 'not readable')) +
+      line('CPU cores', (s.cores ? (s.cores + ' cores' + (s.cpuMaxMhz ? ' · up to ' + Math.round(s.cpuMaxMhz) + ' MHz' : '')) : 'not readable')) +
+      line('Temperature', (cpuT + (battT ? ' · battery ' + battT : '') + (therm ? ' · ' + therm : ''))) +
+      line('Game in foreground', (readable ? 'Readable' : 'Not readable (Android hides which app is in front)')) +
+      line('Gaming signal now', '<span id="gameSignal">' + (sig ? esc(sig) : 'Not gaming') + '</span>') +
+      line('Device', esc((s.device || 'Unknown') + (s.android ? ' · Android ' + s.android : '')));
+
+    var ba = '';
+    if (boost.active || boost.after) {
+      var b = boost.before || {};
+      var a = boost.after || {};
+      var ramBefore = b.ramFreeMb != null ? fmtMb(b.ramFreeMb) : '—';
+      var ramAfter = a.ramFreeMb != null ? fmtMb(a.ramFreeMb) : '…';
+      var delta = (b.ramFreeMb != null && a.ramFreeMb != null) ? (a.ramFreeMb - b.ramFreeMb) : null;
+      ba = '<div class="card inset">' +
+        '<div class="card-h"><h2>Before / After</h2><span class="badge ' + (boost.active ? 'good' : '') + '">' + (boost.active ? (boost.auto ? 'Boost on (auto)' : 'Boost on') : 'Last boost') + '</span></div>' +
+        '<div class="seq">' +
+          '<div><span>Free RAM</span><span>' + ramBefore + ' → ' + ramAfter + (delta != null ? ' (' + (delta >= 0 ? '+' : '') + Math.round(delta) + ' MB)' : '') + '</span></div>' +
+          '<div><span>Noraway cache cleared</span><span>' + fmtBytes(boost.cacheFreed) + '</span></div>' +
+          '<div><span>Overlay update interval</span><span>' + boost.rateBefore + ' ms → ' + overlayRateMs + ' ms</span></div>' +
+          '<div><span>Live preview redraws</span><span>on → ' + (heavyPaused ? 'paused' : 'back on') + '</span></div>' +
+          '<div><span>Battery saver</span><span>' + (b.saver == null ? '—' : (b.saver ? 'On' : 'Off')) + ' → unchanged</span></div>' +
+          '<div><span>Refresh rate</span><span>' + (b.refreshHz != null ? b.refreshHz + ' Hz' : '—') + ' → unchanged</span></div>' +
+          '<div><span>Other apps and game priority</span><span>not touched</span></div>' +
+        '</div>' +
+        '<p class="small">Free RAM is measured again right after the boost. Android can give freed memory to other apps again at any time. Noraway cannot free other apps\' memory and cannot raise the priority of a game.</p>' +
+      '</div>';
+    }
+
+    var shortcuts = [
+      ['battery', 'Battery: set Noraway to Unrestricted', 'Settings → Apps → Noraway → Battery → Unrestricted. On Samsung: Settings → Battery → Background usage limits → Never sleeping apps.'],
+      ['display', 'Display: refresh rate / motion smoothness', 'Settings → Display → Refresh rate (or Motion smoothness on Samsung). Choose the highest rate for smooth play, or 60 Hz to save battery.'],
+      ['dnd', 'Do Not Disturb / notification policy', 'Settings → Notifications → Do Not Disturb. Turn on Game mode inside Do Not Disturb on Android 12 and newer.'],
+      ['game', 'Game mode / Game Launcher', 'Settings → Apps → Game mode (Android 12+), or the Game Launcher app on Samsung phones.'],
+      ['developer', 'Developer options', 'Settings → About phone → tap Build number seven times, then Settings → System → Developer options.']
+    ];
+    var shortcutHtml = shortcuts.map(function (x) {
+      return '<button class="btn" data-setting="' + x[0] + '">' + esc(x[1]) + '</button>';
+    }).join('');
+
+    var tips = [
+      'Close apps you do not need before you play. Free RAM helps games load and reduces stutter.',
+      'Keep the phone cool. Take the case off for long sessions and do not play while charging if the phone gets hot. Heat is the main cause of throttling.',
+      'Choose the screen refresh rate on purpose: 60, 90 or 120 Hz for a smoother picture, or a lower rate to save battery.',
+      'Set Noraway to Unrestricted battery so the crosshair overlay is less likely to be closed when you switch to a game.',
+      'Turn on Do Not Disturb while you play so calls and pop-ups do not cover the game.',
+      'Let the phone restart now and then. It clears memory and background services on its own.',
+      'Do not use memory cleaners or booster apps. They free memory for a moment and then Android fills it again.'
+    ].map(function (t) { return '<div class="note"><b>·</b> ' + esc(t) + '</div>'; }).join('');
+
+    view.innerHTML =
+      '<div class="note warn"><b>What the phone optimizer can and cannot do.</b> Android does not let an app raise the priority of another game or change its settings. Noraway changes only its own work: it clears its own cache, lowers its own overlay update rate and pauses its own preview redraws for a short time, and it shows you the phone state before and after. It does not claim FPS gains, does not use root and does not ask for risky permissions.</div>' +
+      '<div class="card">' +
+        '<div class="card-h"><h2>Phone state</h2><span class="badge">Read only</span></div>' +
+        (!isNative ? '<div class="note">Phone state is available in the Noraway Android app. Open this page in the app to read RAM, battery, refresh rate and temperatures.</div>' : '') +
+        '<div class="seq">' + statusRows + '</div>' +
+      '</div>' +
+      '<div class="card">' +
+        '<div class="card-h"><h2>Optimize</h2><span class="badge ' + (boost.active ? 'good' : '') + '">' + (boost.active ? 'Boost on' : 'Idle') + '</span></div>' +
+        '<p>One tap runs a short in-app boost: it clears Noraway\'s own temporary cache, lowers the overlay update rate from 250 ms to 1000 ms and pauses the live preview redraws. The Before / After readout shows what changed. Tap again to stop.</p>' +
+        '<div class="row"><button class="btn ' + (boost.active ? '' : 'primary') + '" id="boostBtn">' + (boost.active ? 'Stop boost' : 'Optimize') + '</button>' +
+        '<button class="btn" id="boostRefresh" style="min-height:44px">Refresh state</button></div>' +
+        '<div class="check"><div class="t"><b>Optimize while gaming</b><span>Starts the boost when the overlay is on or Noraway goes to the background, and ends it when you come back.</span></div>' +
+        '<button class="switch' + (state.phone.gamingWatch ? ' on' : '') + '" id="gamingWatch" aria-label="Optimize while gaming"></button></div>' +
+        '<p class="small">Android does not let an app see which other app is in the foreground. So the gaming signal is the Noraway overlay being on, or Noraway itself being in the background. Watching one chosen game would need the Usage Access permission, which Noraway does not request.</p>' +
+      '</div>' +
+      ba +
+      '<div class="card">' +
+        '<div class="card-h"><h2>Phone settings that help games</h2><span class="badge">Shortcuts</span></div>' +
+        '<div class="shortcut-grid">' + shortcutHtml + '</div>' +
+        '<p class="small">Each button opens the matching system screen where Android allows it. When a phone does not have that screen, Noraway shows the path in words instead.</p>' +
+      '</div>' +
+      '<div class="card">' +
+        '<div class="card-h"><h2>Tips</h2><span class="badge">Read only</span></div>' +
+        '<div class="credit-list">' + tips + '</div>' +
+      '</div>';
+
+    var bb = document.getElementById('boostBtn');
+    if (bb) bb.addEventListener('click', function () {
+      if (boost.active) stopBoost(false, false); else startBoost(false);
+    });
+    var br = document.getElementById('boostRefresh');
+    if (br) br.addEventListener('click', function () { renderOptimizer(); });
+    var gw = document.getElementById('gamingWatch');
+    if (gw) gw.addEventListener('click', function () {
+      state.phone.gamingWatch = !state.phone.gamingWatch;
+      save();
+      toast(state.phone.gamingWatch ? 'Optimize while gaming is on.' : 'Optimize while gaming is off.');
+      renderOptimizer();
+      optimizerTick();
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-setting]'), function (btn) {
+      btn.addEventListener('click', function () {
+        var name = btn.getAttribute('data-setting');
+        var ok = false;
+        var n2 = nativeBridge();
+        if (n2 && n2.openSetting) { try { ok = !!n2.openSetting(name); } catch (e) { ok = false; } }
+        if (!ok) {
+          var hit = null;
+          for (var i = 0; i < shortcuts.length; i++) if (shortcuts[i][0] === name) hit = shortcuts[i];
+          toast(hit ? hit[2] : 'Open the phone settings by hand.');
+        }
+      });
+    });
   }
 
   // ---------- Tester tab ----------
@@ -693,6 +932,7 @@
   // ---------- Settings tab ----------
 
   function renderSettings() {
+    if (tab !== 'settings') return;
     var s = Number(state.phone.uiScale) || 1;
     view.innerHTML =
       '<div class="card">' +
@@ -711,7 +951,7 @@
         '<p>Remove the saved crosshair, preset view and settings on this phone and go back to the defaults from the PC core.</p>' +
         '<button class="btn" id="resetState">Reset saved settings</button>' +
       '</div>' +
-      '<div class="note">Honest limits on the phone: the crosshair overlay, custom editor, presets view, touch tester, controller check and UI scaling are real. Sending keys or mouse clicks to other apps (macros, triggers, F10 stop) and the game optimizer need the PC build. Noraway asks only for the "Display over other apps" permission, which the crosshair overlay needs.</div>';
+      '<div class="note">Honest limits on the phone: the crosshair overlay, custom editor, presets view, touch tester, controller check, UI scaling and the phone optimizer are real. Sending keys or mouse clicks to other apps (macros, triggers, F10 stop) and the game priority optimizer need the PC build. Noraway asks only for the "Display over other apps" permission, which the crosshair overlay needs.</div>';
 
     var pn = document.getElementById('profileName');
     pn.addEventListener('change', function () {
@@ -752,7 +992,7 @@
         '<div class="credit-list">' +
           '<div class="note"><b>Code, UI and crosshair work:</b> made for Noraway (nyancat135), MIT licence. The PC edition is the Rust + GPUI app; the Electron edition is the reference for the look and behaviour.</div>' +
           '<div class="note"><b>Crosshair presets, custom editor:</b> original Noraway work (nyancat135), MIT licence. 70 presets: 10 shapes × 7 colours.</div>' +
-          '<div class="note"><b>Phone app:</b> local web UI in a WebView plus a small Android overlay service. No third-party libraries are bundled in the APK.</div>' +
+          '<div class="note"><b>Phone app:</b> local web UI in a WebView plus a small Android overlay service and the phone optimizer. No third-party libraries are bundled in the APK. The optimizer reads normal Android state (memory, battery, refresh rate, thermal status) and changes only Noraway\'s own cache and overlay rate.</div>' +
           '<div class="note"><b>Libraries on PC:</b> GPUI and gpui_platform (0.3.0), the windows crate (0.62), serde, serde_json, each under its own open-source licence.</div>' +
         '</div>' +
       '</div>' +
@@ -772,4 +1012,5 @@
   applyScale();
   syncOverlay();
   render();
+  setInterval(optimizerTick, 1500);
 })();
