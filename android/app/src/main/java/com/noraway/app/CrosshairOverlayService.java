@@ -7,12 +7,15 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.graphics.PixelFormat;
 import android.os.IBinder;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
+
+import org.json.JSONObject;
 
 /**
  * Shows the crosshair in a small transparent, click-through, not-focusable
@@ -25,6 +28,8 @@ public class CrosshairOverlayService extends Service {
     private View view;
     private CrosshairView cross;
     private WindowManager.LayoutParams params;
+    /** The full config JSON from the app, before the orientation size is applied. */
+    private String rawConfig = "{}";
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -74,13 +79,58 @@ public class CrosshairOverlayService extends Service {
                 params.y = Math.max(0, (dm.heightPixels - size) / 2);
                 wm.addView(view, params);
             }
-            cross.setConfig(json);
-            cross.invalidate();
+            rawConfig = json == null ? "{}" : json;
+            applyConfig();
             postStatusNotification();
         } catch (Exception e) {
             // Permission was taken away or the window manager refused.
             removeOverlay();
         }
+    }
+
+    private boolean isLandscape() {
+        return getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+    }
+
+    /**
+     * Build the crosshair config for the current orientation. The user's own
+     * scale is multiplied by the saved portrait or landscape overlay size
+     * (0.5 to 2.0). The app cannot see which other app is in front on Android,
+     * so the screen orientation is the signal.
+     */
+    private void applyConfig() {
+        if (cross == null) {
+            return;
+        }
+        JSONObject cfg;
+        try {
+            cfg = new JSONObject(rawConfig);
+        } catch (Exception e) {
+            cfg = new JSONObject();
+        }
+        try {
+            double base = cfg.optDouble("scale", 1.0);
+            if (!(base > 0)) {
+                base = 1.0;
+            }
+            String key = isLandscape() ? "overlayScaleLandscape" : "overlayScalePortrait";
+            double mult = cfg.optDouble(key, 1.0);
+            if (!(mult > 0)) {
+                mult = 1.0;
+            }
+            mult = Math.max(0.5, Math.min(2.0, mult));
+            cfg.put("scale", base * mult);
+        } catch (Exception e) {
+            // Keep the base scale if the extra values are missing.
+        }
+        cross.setConfig(cfg.toString());
+        cross.invalidate();
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        applyConfig();
     }
 
     private void removeOverlay() {

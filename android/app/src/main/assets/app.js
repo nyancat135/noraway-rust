@@ -45,10 +45,18 @@
 
   // ---------- state ----------
 
+  function clampOverlayScale(v) {
+    var n = Number(v);
+    if (!isFinite(n)) return 1;
+    return Math.max(0.5, Math.min(2, Math.round(n * 100) / 100));
+  }
+
   function defaultState() {
     var def = JSON.parse(JSON.stringify(DATA.state || {}));
     def.crosshair = def.crosshair || { enabled: false, selectedId: 'custom', custom: {}, preview: 'game' };
     def.crosshair.custom = def.crosshair.custom || {};
+    def.crosshair.overlayScalePortrait = 1;
+    def.crosshair.overlayScaleLandscape = 1;
     def.presets = def.presets || [];
     def.sequences = def.sequences || [];
     return def;
@@ -73,6 +81,8 @@
         if (saved.crosshair.selectedId) def.crosshair.selectedId = saved.crosshair.selectedId;
         if (saved.crosshair.custom) def.crosshair.custom = Object.assign(def.crosshair.custom, saved.crosshair.custom);
         if (saved.crosshair.preview) def.crosshair.preview = saved.crosshair.preview;
+        if (saved.crosshair.overlayScalePortrait != null) def.crosshair.overlayScalePortrait = clampOverlayScale(saved.crosshair.overlayScalePortrait);
+        if (saved.crosshair.overlayScaleLandscape != null) def.crosshair.overlayScaleLandscape = clampOverlayScale(saved.crosshair.overlayScaleLandscape);
         def.crosshair.enabled = !!saved.crosshair.enabled;
       }
       if (typeof saved.profile === 'string' && saved.profile.trim()) def.profile = saved.profile;
@@ -85,6 +95,8 @@
         };
       }
     }
+    def.crosshair.overlayScalePortrait = clampOverlayScale(def.crosshair.overlayScalePortrait);
+    def.crosshair.overlayScaleLandscape = clampOverlayScale(def.crosshair.overlayScaleLandscape);
     def.profile = def.profile || 'Player';
     def.phone = Object.assign({ uiScale: 1.0, gamingWatch: false }, def.phone || {});
     def.theme = Object.assign({ style: 'dark', custom: Object.assign({}, CUSTOM_DEFAULTS), animations: true }, def.theme || {});
@@ -297,6 +309,72 @@
     return 'Custom';
   }
 
+  // ---------- crosshair share code (same format as the PC build) ----------
+  // NAW1- + base64url(JSON of one crosshair config, camelCase keys). No server.
+  var SHARE_PREFIX = 'NAW1-';
+  var SHARE_SHAPES = ['dot', 'plus', 'cross', 't', 'circle', 'circle-dot', 'chevron', 'brackets', 'triangle', 'x'];
+  var SHARE_NUMS = {
+    dotSize: [1, 20, 4], armTop: [0, 60, 10], armBottom: [0, 60, 10], armLeft: [0, 60, 10], armRight: [0, 60, 10],
+    thickness: [1, 12, 2], gap: [0, 40, 4], outlineThickness: [0.5, 6, 1], opacity: [0.1, 1, 1], rotation: [0, 360, 0], scale: [0.5, 3, 1]
+  };
+
+  function clampNum(v, lo, hi, fallback) {
+    var n = Number(v);
+    if (!isFinite(n)) return fallback;
+    return Math.max(lo, Math.min(hi, n));
+  }
+
+  function b64urlEncode(text) {
+    var bytes = unescape(encodeURIComponent(text));
+    var bin = '';
+    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes.charCodeAt(i) & 255);
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  function b64urlDecode(text) {
+    var t = String(text || '').replace(/-/g, '+').replace(/_/g, '/');
+    while (t.length % 4) t += '=';
+    var bin = atob(t);
+    var out = '';
+    for (var i = 0; i < bin.length; i++) out += '%' + ('00' + bin.charCodeAt(i).toString(16)).slice(-2);
+    return decodeURIComponent(out);
+  }
+
+  function shareCodeFromConfig(cfg) {
+    var c = cfg || {};
+    var o = { shape: SHARE_SHAPES.indexOf(c.shape) >= 0 ? c.shape : 'plus', dot: !!c.dot };
+    for (var k in SHARE_NUMS) {
+      if (!Object.prototype.hasOwnProperty.call(SHARE_NUMS, k)) continue;
+      var lim = SHARE_NUMS[k];
+      o[k] = clampNum(c[k], lim[0], lim[1], lim[2]);
+    }
+    o.outline = !!c.outline;
+    o.color = normHex(c.color) || '#39ff88';
+    return SHARE_PREFIX + b64urlEncode(JSON.stringify(o));
+  }
+
+  function configFromShareCode(text) {
+    var raw = String(text == null ? '' : text).trim();
+    if (raw.toUpperCase().indexOf(SHARE_PREFIX) !== 0) throw new Error('Share code must start with NAW1-.');
+    var body = raw.slice(SHARE_PREFIX.length).replace(/\s+/g, '');
+    if (!body) throw new Error('The share code is empty.');
+    var json;
+    try { json = JSON.parse(b64urlDecode(body)); } catch (e) { throw new Error('This share code is damaged. Copy it again.'); }
+    if (!json || typeof json !== 'object') throw new Error('This share code is damaged. Copy it again.');
+    if (SHARE_SHAPES.indexOf(json.shape) < 0) throw new Error('The share code has an unknown crosshair shape.');
+    var color = normHex(json.color);
+    if (!color) throw new Error('The share code has a bad colour.');
+    var out = { shape: json.shape, dot: !!json.dot };
+    for (var k in SHARE_NUMS) {
+      if (!Object.prototype.hasOwnProperty.call(SHARE_NUMS, k)) continue;
+      var lim = SHARE_NUMS[k];
+      out[k] = clampNum(json[k], lim[0], lim[1], lim[2]);
+    }
+    out.outline = !!json.outline;
+    out.color = color;
+    return out;
+  }
+
   function drawCrosshair(canvas, cfg) {
     var ctx = canvas.getContext('2d');
     var w = canvas.width, h = canvas.height;
@@ -405,13 +483,22 @@
     try { overlayAllowed = !!(n && n.overlayAllowed()); } catch (e) { overlayAllowed = false; }
   }
 
+  // The active crosshair plus the overlay size for each screen orientation.
+  // The overlay service picks the right size when the phone is turned.
+  function overlayConfig() {
+    var cfg = JSON.parse(JSON.stringify(activeCrosshair() || {}));
+    cfg.overlayScalePortrait = clampOverlayScale(state.crosshair.overlayScalePortrait);
+    cfg.overlayScaleLandscape = clampOverlayScale(state.crosshair.overlayScaleLandscape);
+    return cfg;
+  }
+
   function pushOverlay() {
     var n = nativeBridge();
     lastOverlayPush = Date.now();
     if (!n) return;
     try {
       if (state.crosshair.enabled && overlayAllowed) {
-        n.setOverlay(true, JSON.stringify(activeCrosshair()));
+        n.setOverlay(true, JSON.stringify(overlayConfig()));
       } else {
         n.setOverlay(false, '{}');
       }
@@ -475,6 +562,17 @@
     else if (tab === 'optimizer') renderOptimizer();
   };
 
+  // MainActivity sends the saved overlay state when the app comes back. The
+  // Quick Settings tile can turn the overlay on or off while Noraway is away.
+  window.onNativeOverlayState = function (on) {
+    var next = !!on;
+    if (!!state.crosshair.enabled !== next) {
+      state.crosshair.enabled = next;
+      save();
+      if (tab === 'crosshair') renderCrosshair();
+    }
+  };
+
   window.onNativePause = function () {
     inBackground = true;
     optimizerTick();
@@ -484,11 +582,84 @@
 
   var editorBound = false;
 
+  // Crosshair preset gallery filters. Kept between renders so applying a
+  // preset does not reset the search or the chosen chips.
+  var gallery = { query: '', shape: 'all', color: 'all' };
+
+  function galleryActive() {
+    return gallery.query.trim() !== '' || gallery.shape !== 'all' || gallery.color !== 'all';
+  }
+
+  // Filter the drawn tiles in place: no page rebuild, so the search box keeps
+  // focus and the list does not flicker. Every tile canvas is already drawn by
+  // drawPreviewAndTiles (hidden tiles too), so a tile that becomes visible
+  // again shows its picture at once.
+  function applyGalleryFilter() {
+    var grid = document.getElementById('presetGrid');
+    if (!grid) return;
+    var tiles = grid.querySelectorAll('.preset-tile');
+    var q = gallery.query.trim().toLowerCase();
+    var active = galleryActive();
+    var total = 0, shown = 0;
+    for (var i = 0; i < tiles.length; i++) {
+      var t = tiles[i];
+      var ok;
+      if (t.getAttribute('data-id') === 'custom') {
+        // The custom tile is not one of the 70 presets: it shows only with no filter.
+        ok = !active;
+      } else {
+        total++;
+        var name = String(t.getAttribute('data-name') || '').toLowerCase();
+        var shape = t.getAttribute('data-shape') || '';
+        var color = String(t.getAttribute('data-pcolor') || '').toLowerCase();
+        ok = (q === '' || name.indexOf(q) >= 0) &&
+          (gallery.shape === 'all' || shape === gallery.shape) &&
+          (gallery.color === 'all' || color === gallery.color);
+        if (ok) shown++;
+      }
+      if (ok) t.removeAttribute('hidden');
+      else t.setAttribute('hidden', '');
+    }
+    var count = document.getElementById('galleryCount');
+    if (count) count.textContent = shown + ' of ' + total + ' presets';
+    var empty = document.getElementById('galleryEmpty');
+    if (empty) {
+      if (shown === 0) empty.removeAttribute('hidden');
+      else empty.setAttribute('hidden', '');
+    }
+    var clearBtn = document.getElementById('galleryClear');
+    if (clearBtn) {
+      if (active) clearBtn.removeAttribute('hidden');
+      else clearBtn.setAttribute('hidden', '');
+    }
+    var chips = document.querySelectorAll('#galleryShapeRow [data-gshape]');
+    for (var a = 0; a < chips.length; a++) {
+      chips[a].className = 'filter-chip' + (chips[a].getAttribute('data-gshape') === gallery.shape ? ' on' : '');
+    }
+    var cols = document.querySelectorAll('#galleryColorRow [data-gcolor]');
+    for (var b = 0; b < cols.length; b++) {
+      var base = cols[b].getAttribute('data-all') ? 'color-chip all' : 'color-chip';
+      cols[b].className = base + (cols[b].getAttribute('data-gcolor') === gallery.color ? ' on' : '');
+    }
+  }
+
   function renderCrosshair() {
     refreshOverlayAllowed();
     var cfg = activeCrosshair();
     var c = state.crosshair;
     var mode = previewMode;
+    var presets = DATA.crosshairPresets || [];
+    // Only the shapes and colours that really occur in the preset list.
+    var usedShapes = [];
+    var usedColors = [];
+    presets.forEach(function (p) {
+      var pc = p.config || {};
+      var sh = pc.shape || 'plus';
+      if (usedShapes.indexOf(sh) < 0) usedShapes.push(sh);
+      if (pc.color && usedColors.indexOf(pc.color) < 0) usedColors.push(pc.color);
+    });
+    if (gallery.shape !== 'all' && usedShapes.indexOf(gallery.shape) < 0) gallery.shape = 'all';
+    if (gallery.color !== 'all' && !usedColors.some(function (col) { return String(col).toLowerCase() === gallery.color; })) gallery.color = 'all';
     var shapes = SHAPES.map(function (s) {
       return '<option value="' + s[0] + '"' + (cfg.shape === s[0] ? ' selected' : '') + '>' + esc(s[1]) + '</option>';
     }).join('');
@@ -526,13 +697,42 @@
         '<span class="small">' + esc(shapeLabel(cfg.shape)) + ' · ' + esc(String(cfg.color || '').toUpperCase()) + ' · ' + Math.round((Number(cfg.opacity) || 1) * 100) + '%</span></div>';
     }
 
-    var presetTiles = '<button class="preset-tile' + (c.selectedId === 'custom' ? ' on' : '') + '" data-id="custom">' +
-      '<canvas width="56" height="56" data-tile="custom"></canvas><span class="nm">Custom crosshair</span></button>';
-    (DATA.crosshairPresets || []).forEach(function (p) {
-      presetTiles += '<button class="preset-tile' + (c.selectedId === p.id ? ' on' : '') + '" data-id="' + esc(p.id) + '">' +
-        '<canvas width="56" height="56" data-tile="' + esc(p.id) + '"></canvas>' +
-        '<span class="nm">' + esc(p.name) + '</span></button>';
+    var customCfg = state.crosshair.custom || {};
+    var presetTiles = '<button class="preset-tile' + (c.selectedId === 'custom' ? ' on' : '') + '" data-id="custom" data-custom="1">' +
+      '<canvas width="152" height="152" data-tile="custom"></canvas><span class="nm">Custom crosshair</span>' +
+      '<span class="meta">' + esc(shapeLabel(customCfg.shape || 'plus')) + ' · Your values</span></button>';
+    presets.forEach(function (p) {
+      var pc = p.config || {};
+      var pshape = pc.shape || 'plus';
+      var pcol = pc.color || '';
+      presetTiles += '<button class="preset-tile' + (c.selectedId === p.id ? ' on' : '') + '" data-id="' + esc(p.id) + '"' +
+        ' data-name="' + esc(p.name) + '" data-shape="' + esc(pshape) + '" data-pcolor="' + esc(String(pcol).toLowerCase()) + '">' +
+        '<canvas width="152" height="152" data-tile="' + esc(p.id) + '"></canvas>' +
+        '<span class="nm">' + esc(p.name) + '</span>' +
+        '<span class="meta">' + esc(shapeLabel(pshape)) + ' · ' + esc(String(pcol).toUpperCase()) + '</span></button>';
     });
+
+    var shapeButtons = '<button class="filter-chip' + (gallery.shape === 'all' ? ' on' : '') + '" data-gshape="all">All shapes</button>';
+    SHAPES.forEach(function (s) {
+      if (usedShapes.indexOf(s[0]) < 0) return;
+      shapeButtons += '<button class="filter-chip' + (gallery.shape === s[0] ? ' on' : '') + '" data-gshape="' + esc(s[0]) + '">' + esc(s[1]) + '</button>';
+    });
+    var colorButtons = '<button class="color-chip all' + (gallery.color === 'all' ? ' on' : '') + '" data-gcolor="all" data-all="1" aria-label="All colours">All</button>';
+    usedColors.forEach(function (col) {
+      var lc = String(col).toLowerCase();
+      colorButtons += '<button class="color-chip' + (gallery.color === lc ? ' on' : '') + '" data-gcolor="' + esc(lc) + '" style="background:' + esc(col) + '" title="' + esc(col) + '" aria-label="Colour ' + esc(col) + '"></button>';
+    });
+
+    var opScale = clampOverlayScale(c.overlayScalePortrait);
+    var olScale = clampOverlayScale(c.overlayScaleLandscape);
+    var overlaySize =
+      '<div class="overlay-size">' +
+        '<div class="slider-row"><div class="lab"><span>Portrait overlay size</span><b id="val-overlayScalePortrait">' + fmt(opScale, 2) + '×</b></div>' +
+        '<input type="range" data-ok="overlayScalePortrait" min="0.5" max="2" step="0.05" value="' + opScale + '" aria-label="Portrait overlay size"></div>' +
+        '<div class="slider-row"><div class="lab"><span>Landscape overlay size</span><b id="val-overlayScaleLandscape">' + fmt(olScale, 2) + '×</b></div>' +
+        '<input type="range" data-ok="overlayScaleLandscape" min="0.5" max="2" step="0.05" value="' + olScale + '" aria-label="Landscape overlay size"></div>' +
+        '<p class="small">Android does not let an app see which game is in front, so the overlay uses the portrait size in portrait and the landscape size in landscape. It changes when the phone turns.</p>' +
+      '</div>';
 
     view.innerHTML =
       '<div class="card">' +
@@ -546,11 +746,23 @@
       '<div class="card">' +
         '<div class="card-h"><h2>Overlay over other apps</h2><span class="badge ' + (overlayAllowed ? 'good' : 'warn') + '">' + (overlayAllowed ? 'Permission on' : 'Permission needed') + '</span></div>' +
         overlayBlock +
+        overlaySize +
         '<div class="note warn">Ban risk: a crosshair overlay can break the rules of competitive games and can lead to a ban. No app can promise that an overlay is undetectable. Noraway only draws a picture in its own transparent system window above the screen. Use it at your own risk.</div>' +
       '</div>' +
       '<div class="card">' +
-        '<div class="card-h"><h2>Presets</h2><span class="badge">' + (DATA.crosshairPresets || []).length + ' presets</span></div>' +
+        '<div class="card-h"><h2>Presets gallery</h2><span class="badge">' + presets.length + ' presets</span></div>' +
+        '<p class="small">Tap a preset to use it. Search by name or pick a shape and a colour to narrow the list.</p>' +
+        '<div class="gallery-tools">' +
+          '<input type="search" id="gallerySearch" class="gallery-search" placeholder="Search presets" aria-label="Search presets" value="' + esc(gallery.query) + '" autocomplete="off" autocapitalize="off" spellcheck="false">' +
+          '<div class="chip-row" id="galleryShapeRow" role="group" aria-label="Filter by shape">' + shapeButtons + '</div>' +
+          '<div class="color-row" id="galleryColorRow" role="group" aria-label="Filter by colour">' + colorButtons + '</div>' +
+          '<div class="row between">' +
+            '<span class="small" id="galleryCount" aria-live="polite"></span>' +
+            '<button class="filter-chip" id="galleryClear" type="button">Clear filters</button>' +
+          '</div>' +
+        '</div>' +
         '<div class="preset-grid" id="presetGrid">' + presetTiles + '</div>' +
+        '<div class="note gallery-empty" id="galleryEmpty" hidden>No preset matches. Change the search text or pick another filter.</div>' +
       '</div>' +
       '<div class="card">' +
         '<div class="card-h"><h2>Custom editor</h2><span class="badge">' + (c.selectedId === 'custom' ? 'Editing custom' : 'Edits move to custom') + '</span></div>' +
@@ -573,9 +785,55 @@
         slider('rotation', 'Rotation', 0, 360, 1) +
         slider('scale', 'Scale', 0.5, 3, 0.05) +
         '<p class="small">Gap moves the arms away from the center. Scale multiplies the whole crosshair. Rotation turns it in degrees.</p>' +
+        '<div class="share-box">' +
+          '<div class="field"><label>Share code</label>' +
+          '<input type="text" id="shareCode" placeholder="NAW1-…" value="" autocomplete="off" autocapitalize="off" spellcheck="false"></div>' +
+          '<div class="row"><button class="btn" id="shareCopy" type="button">Copy code</button>' +
+          '<button class="btn primary" id="shareApply" type="button">Apply code</button></div>' +
+          '<p class="small">The share code holds your custom crosshair only. Send it to a friend, or paste a code from the PC build.</p>' +
+        '</div>' +
       '</div>';
 
     drawPreviewAndTiles();
+    applyGalleryFilter();
+
+    var search = document.getElementById('gallerySearch');
+    if (search) {
+      // Filter in place while typing: no page rebuild, so the box keeps focus.
+      search.addEventListener('input', function () {
+        gallery.query = search.value || '';
+        applyGalleryFilter();
+      });
+    }
+    var shapeRow = document.getElementById('galleryShapeRow');
+    if (shapeRow) {
+      shapeRow.addEventListener('click', function (ev) {
+        var b = ev.target.closest ? ev.target.closest('button[data-gshape]') : null;
+        if (!b) return;
+        gallery.shape = b.getAttribute('data-gshape') || 'all';
+        applyGalleryFilter();
+      });
+    }
+    var colorRow = document.getElementById('galleryColorRow');
+    if (colorRow) {
+      colorRow.addEventListener('click', function (ev) {
+        var b = ev.target.closest ? ev.target.closest('button[data-gcolor]') : null;
+        if (!b) return;
+        gallery.color = b.getAttribute('data-gcolor') || 'all';
+        applyGalleryFilter();
+      });
+    }
+    var clearBtn = document.getElementById('galleryClear');
+    if (clearBtn) {
+      clearBtn.addEventListener('click', function () {
+        gallery.query = '';
+        gallery.shape = 'all';
+        gallery.color = 'all';
+        var box = document.getElementById('gallerySearch');
+        if (box) box.value = '';
+        applyGalleryFilter();
+      });
+    }
 
     var seg = document.getElementById('previewSeg');
     if (seg) {
@@ -610,10 +868,18 @@
       grid.addEventListener('click', function (ev) {
         var b = ev.target.closest ? ev.target.closest('button[data-id]') : null;
         if (!b) return;
-        state.crosshair.selectedId = b.getAttribute('data-id');
+        var picked = b.getAttribute('data-id');
+        state.crosshair.selectedId = picked;
+        var pickedName = 'Custom crosshair';
+        if (picked !== 'custom') {
+          for (var pi = 0; pi < presets.length; pi++) {
+            if (presets[pi].id === picked) { pickedName = presets[pi].name; break; }
+          }
+        }
         save();
         syncOverlay();
         renderCrosshair();
+        toast('Preset: ' + pickedName + '.');
       });
     }
     bindEditor();
@@ -695,6 +961,15 @@
     editorBound = true;
     view.addEventListener('input', function (ev) {
       var t = ev.target;
+      if (t && t.tagName === 'INPUT' && t.type === 'range' && t.getAttribute('data-ok')) {
+        var okey = t.getAttribute('data-ok');
+        state.crosshair[okey] = clampOverlayScale(t.value);
+        var olab = document.getElementById('val-' + okey);
+        if (olab) olab.textContent = fmt(state.crosshair[okey], 2) + '×';
+        save();
+        syncOverlay();
+        return;
+      }
       if (!t || t.tagName !== 'INPUT' || t.type !== 'range' || !t.getAttribute('data-k')) return;
       var key = t.getAttribute('data-k');
       ensureCustom();
@@ -718,6 +993,42 @@
     view.addEventListener('click', function (ev) {
       var t = ev.target;
       if (!t || !t.closest) return;
+      if (t.closest('#shareCopy')) {
+        ensureCustom();
+        var code = shareCodeFromConfig(state.crosshair.custom);
+        var box = document.getElementById('shareCode');
+        if (box) { box.value = code; try { box.focus(); box.select(); } catch (e) { /* ignore */ } }
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(code).then(function () {
+              toast('Share code copied. Paste it on the PC or phone.');
+            }, function () {
+              toast('Share code is in the box. Long-press to copy it.');
+            });
+          } else {
+            toast('Share code is in the box. Long-press to copy it.');
+          }
+        } catch (e) {
+          toast('Share code is in the box. Long-press to copy it.');
+        }
+        return;
+      }
+      if (t.closest('#shareApply')) {
+        var sbox = document.getElementById('shareCode');
+        try {
+          var shared = configFromShareCode(sbox ? sbox.value : '');
+          ensureCustom();
+          state.crosshair.custom = shared;
+          state.crosshair.selectedId = 'custom';
+          save();
+          syncOverlay();
+          renderCrosshair();
+          toast('Share code applied.');
+        } catch (err) {
+          toast((err && err.message) ? err.message : 'That share code is not valid.');
+        }
+        return;
+      }
       var sw = t.closest('[data-color]');
       if (sw) {
         ensureCustom();

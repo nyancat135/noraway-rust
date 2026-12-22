@@ -3,6 +3,7 @@
 use gpui::prelude::*;
 use gpui::*;
 use noraway_core::format::describe_trigger;
+use noraway_core::keymap::TOGGLE_KEY_CHOICES;
 use noraway_core::presets::{create_preset, unique_preset_name};
 use noraway_core::types::*;
 
@@ -237,6 +238,56 @@ impl NorawayApp {
                 .into_any_element()
         };
 
+        // Toggle key chips: one key (other than F10) turns macros on and off.
+        let toggle_now = self.state.toggle_hotkey.clone();
+        let mut toggle_row = div().flex().flex_row().flex_wrap().items_center().gap(px(5.0));
+        toggle_row = toggle_row.child(
+            btn_small("toggle-key-off", "Off", !toggle_now.is_empty()).on_click(cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                this.edit(cx, |s| s.toggle_hotkey.clear());
+                this.toast(cx, "Toggle key is off. F10 still stops all macros.");
+            })),
+        );
+        for key in TOGGLE_KEY_CHOICES {
+            let active = toggle_now == *key;
+            let key_owned = key.to_string();
+            toggle_row = toggle_row.child(
+                btn_small(format!("toggle-key-{key}"), *key, !active).on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                    let key_owned = key_owned.clone();
+                    this.edit(cx, |s| s.toggle_hotkey = key_owned.clone());
+                    this.toast(cx, format!("{key_owned} turns macros on and off. F10 still stops all macros."));
+                })),
+            );
+        }
+        let toggle_line = if toggle_now.is_empty() {
+            "Toggle key: off · F10 stops all macros".to_string()
+        } else {
+            format!("{toggle_now} turns macros on and off · F10 stops all macros")
+        };
+
+        // Macro recorder: keys and mouse buttons become a new editable sequence.
+        let recording = self.shared.recording;
+        let rec_steps = self.shared.record_steps;
+        let rec_btn = if recording {
+            btn_primary("record-macro", "Stop recording")
+        } else {
+            btn_ghost("record-macro", "Record macro")
+        }
+        .on_click(cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+            if this.shared.recording {
+                this.runtime.send(crate::runtime::Command::StopRecording);
+                this.toast(cx, "Recording stopped. The steps go into a new macro.");
+            } else {
+                this.runtime.send(crate::runtime::Command::StartRecording);
+                this.toast(cx, "Recording… press keys or mouse buttons. Press F10, Esc or Stop to finish. 6 s max.");
+                cx.notify();
+            }
+        }));
+        let rec_note = if recording {
+            format!("Recording… {rec_steps} steps. Press F10, Esc or Stop recording to finish.")
+        } else {
+            "Records keys and mouse buttons with the real gaps between them. No random delays. The result is a new editable sequence.".to_string()
+        };
+
         let left = card()
             .w(px(336.0))
             .flex_shrink_0()
@@ -305,8 +356,25 @@ impl NorawayApp {
                                     .child(if host_enabled { "Macros enabled" } else { "Macros disabled" }),
                             ),
                     )
-                    .child(div().text_size(px(11.5)).text_color(c(DIM)).child("F10 to stop"))
+                    .child(div().text_size(px(11.5)).text_color(c(DIM)).child(toggle_line))
                     .child(enable_btn)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(5.0))
+                            .child(label("TOGGLE MACROS KEY"))
+                            .child(toggle_row),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.0))
+                            .child(label("MACRO RECORDER"))
+                            .child(rec_btn)
+                            .child(div().text_size(px(11.0)).text_color(c(DIM)).line_height(px(16.0)).child(rec_note)),
+                    )
                     .child(running_line)
                     .child(message_box),
             );

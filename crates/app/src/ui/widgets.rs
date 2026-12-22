@@ -315,8 +315,14 @@ pub fn info_row(key: &str, value: impl Into<SharedString>, tone: Option<u32>) ->
 
 /// Bar sparkline of the last samples (oldest on the left, newest on the right).
 pub fn sparkline(data: &[f32], color_hex: u32) -> AnyElement {
+    sparkline_with(data, color_hex, 90)
+}
+
+/// Bar sparkline with a fixed number of slots, so a 60-second window fits in one screen.
+pub fn sparkline_with(data: &[f32], color_hex: u32, slots: usize) -> AnyElement {
     let samples: Vec<f32> = data.to_vec();
     let max = samples.iter().cloned().fold(0.0f32, f32::max).max(10.0);
+    let n = slots.max(1) as f32;
     div()
         .h(px(58.))
         .w_full()
@@ -326,7 +332,6 @@ pub fn sparkline(data: &[f32], color_hex: u32) -> AnyElement {
                 move |bounds, _, window, _cx| {
                     let w = bounds.size.width.as_f32();
                     let h = bounds.size.height.as_f32();
-                    let n = 90.0f32;
                     let slot = w / n;
                     // baseline
                     window.paint_quad(fill(

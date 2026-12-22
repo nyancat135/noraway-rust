@@ -72,6 +72,13 @@ public class MainActivity extends Activity {
         if (web != null) {
             web.evaluateJavascript(
                 "window.onNativeResume && window.onNativeResume()", null);
+            // The tile may have turned the crosshair overlay on or off.
+            SharedPreferences prefs = getSharedPreferences("noraway", Context.MODE_PRIVATE);
+            if (prefs.contains("overlay_on")) {
+                boolean on = prefs.getBoolean("overlay_on", false);
+                web.evaluateJavascript(
+                    "window.onNativeOverlayState && window.onNativeOverlayState(" + (on ? "true" : "false") + ")", null);
+            }
         }
         // The user may have just allowed "Install unknown apps" for Noraway.
         if (pendingApkPath != null && canInstallUpdates()) {
@@ -128,15 +135,23 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public boolean setOverlay(boolean enabled, String configJson) {
             Intent i = new Intent(MainActivity.this, CrosshairOverlayService.class);
+            String cfg = configJson == null ? "{}" : configJson;
             i.putExtra("enabled", enabled);
-            i.putExtra("config", configJson == null ? "{}" : configJson);
+            i.putExtra("config", cfg);
+            SharedPreferences prefs = getSharedPreferences("noraway", Context.MODE_PRIVATE);
             if (!enabled) {
+                prefs.edit().putBoolean("overlay_on", false).apply();
                 stopService(i);
                 return true;
             }
             if (!Settings.canDrawOverlays(MainActivity.this)) {
                 return false;
             }
+            // Saved so the Quick Settings tile can turn the same overlay on again.
+            prefs.edit()
+                .putBoolean("overlay_on", true)
+                .putString("overlay_config", cfg)
+                .apply();
             startService(i);
             return true;
         }

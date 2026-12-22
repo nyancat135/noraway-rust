@@ -5,6 +5,7 @@ pub mod appearance;
 pub mod bindings;
 pub mod controller;
 pub mod crosshair_screen;
+pub mod extras;
 pub mod fortnite;
 pub mod mouse;
 pub mod optimizer_screen;
@@ -117,6 +118,10 @@ pub enum Field {
     Slot(GameSlotId),
     Hex,
     ThemeColor(ThemeColorSlot),
+    /// Name field for "Save current as profile" on the Theme tab.
+    ProfileDraft,
+    /// Crosshair share code field on the Crosshair screen.
+    ShareCode,
 }
 
 /// Sliders that can be dragged.
@@ -175,7 +180,8 @@ pub struct NorawayApp {
     drag_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     dirty: bool,
     save_due: Option<Instant>,
-    pub history: Vec<f32>,
+    pub history: noraway_core::history::RateHistory,
+    history_tick: u32,
     pub prev_rate: Option<f32>,
     /// Counts tab switches so the page animation plays again.
     anim_seq: u64,
@@ -183,6 +189,13 @@ pub struct NorawayApp {
     pub update_ui: UpdateUi,
     /// Windows administrator question state.
     pub admin_ui: AdminUi,
+    /// Name typed for the next saved profile (not persisted).
+    pub profile_draft: String,
+    /// Crosshair share code typed or copied on the Crosshair screen (not persisted).
+    pub share_draft: String,
+    /// Step of the first-run tour (0-3). Shown until the tour is done or skipped.
+    pub tour_step: usize,
+    record_seq_seen: u64,
     shutdown_done: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -215,11 +228,16 @@ impl NorawayApp {
             drag_bounds: Rc::new(Cell::new(None)),
             dirty: false,
             save_due: None,
-            history: Vec::new(),
+            history: noraway_core::history::RateHistory::new(240),
+            history_tick: 0,
             prev_rate: None,
             anim_seq: 0,
             update_ui: UpdateUi::new(),
             admin_ui: AdminUi::new(),
+            profile_draft: String::new(),
+            share_draft: String::new(),
+            tour_step: 0,
+            record_seq_seen: 0,
             shutdown_done: false,
             _subscriptions: Vec::new(),
         };
@@ -230,23 +248,42 @@ impl NorawayApp {
         // Push the saved settings to the engine and to the optimizer watcher.
         app.push_sync();
         app.push_overlay();
-        let restore_f = app.state.optimizer_pending_restore.clone();
-        let restore_r = app.state.rocket_league_pending_restore.clone();
-        if let Some(rec) = restore_f.filter(|r| r.pid > 0) {
-            app.runtime.send(Command::RestorePending(rec));
+        app.runtime.send(Command::SetToggleKey(app.state.toggle_hotkey.clone()));
+        for game in OptimizerGameId::ALL {
+            if let Some(rec) = app.state.pending_restore_for(game) {
+                app.runtime.send(Command::RestorePending(rec));
+            }
+            let settings = app.state.optimizer_for(game);
+            app.runtime.send(Command::SetOptimizer(game, settings));
         }
-        if let Some(rec) = restore_r.filter(|r| r.pid > 0) {
-            app.runtime.send(Command::RestorePending(rec));
-        }
-        let f_settings = GameOptimizerSettings::from(&app.state.optimizer);
-        let r_settings = GameOptimizerSettings::from(&app.state.rocket_league_optimizer);
-        app.runtime.send(Command::SetOptimizer(OptimizerGameId::Fortnite, f_settings));
-        app.runtime.send(Command::SetOptimizer(OptimizerGameId::RocketLeague, r_settings));
         if app.state.optimize {
             app.runtime.send(Command::SetSpeed(true));
         }
         app.shared = app.runtime.snapshot();
         app.init_updates(cx);
+
+        // System tray (Windows), Start with Windows value and start minimized.
+        #[cfg(windows)]
+        {
+            if let Some(hwnd) = window_hwnd(window) {
+                crate::platform::tray_attach_window(hwnd);
+            }
+            let _ = crate::platform::tray_start();
+            // Keep the Run value in step with the saved switch (the exe path may have moved).
+            let _ = crate::platform::set_autostart(app.state.tray.start_with_windows);
+            if app.state.tray.start_minimized && crate::platform::tray_supported() {
+                crate::platform::tray_hide();
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            if app.state.tray.start_minimized {
+                window.minimize_window();
+            }
+        }
+
+        // Close to tray: the close button (and Alt+F4) hides the window while
+        // the app and its macros keep running. Tray menu Exit quits for real.
 
         // Poll the runtime about 25 times per second.
         cx.spawn(async move |this, cx| {
@@ -266,7 +303,23 @@ impl NorawayApp {
         });
         app._subscriptions.push(sub);
 
-        let _ = window;
+        let close_entity = cx.entity().downgrade();
+        window.on_window_should_close(cx, move |_window, cx| {
+            let Some(entity) = close_entity.upgrade() else {
+                return true;
+            };
+            let app = entity.read(cx);
+            if app.shutdown_done {
+                return true;
+            }
+            if app.state.tray.close_to_tray && crate::platform::tray_supported() {
+                let _ = save_state(&app.state);
+                crate::platform::tray_hide();
+                return false;
+            }
+            true
+        });
+
         app
     }
 
@@ -300,6 +353,7 @@ impl NorawayApp {
         theme::apply_theme(&self.state.theme);
         self.push_sync();
         self.push_overlay();
+        self.runtime.send(Command::SetToggleKey(self.state.toggle_hotkey.clone()));
         self.dirty = true;
         self.save_due = Some(Instant::now());
         cx.notify();
@@ -326,6 +380,7 @@ impl NorawayApp {
         self.runtime.send(Command::Shutdown);
         // Give the engine a moment to put priorities back before the process exits.
         std::thread::sleep(Duration::from_millis(120));
+        crate::platform::tray_stop();
     }
 
     pub fn toast(&mut self, cx: &mut Context<Self>, text: impl Into<String>) {
@@ -342,6 +397,12 @@ impl NorawayApp {
     // ---------- poll loop ----------
 
     fn poll(&mut self, cx: &mut Context<Self>) {
+        // "Exit Noraway" in the tray menu quits the app through the normal shutdown.
+        if crate::platform::tray_take_exit() {
+            self.shutdown();
+            cx.quit();
+            return;
+        }
         self.poll_updates(cx);
         let snap = self.runtime.snapshot();
         let old = &self.shared;
@@ -363,18 +424,31 @@ impl NorawayApp {
         let pending_changed = snap.pending != old.pending;
         let capture = snap.capture_hit.clone();
         let pad_hit = snap.pad_capture_hit.clone();
+        let record_hit = snap.record_hit.clone();
         let pending = snap.pending.clone();
         self.shared = snap;
         if changed || capture_seq != old_capture_seq || pad_seq != old_pad_seq {
             cx.notify();
         }
 
-        // Live rate history for the sparkline.
-        if self.screen == Screen::Speed && self.state.started {
-            let rate = self.shared.monitor.mouse.rate + self.shared.monitor.keyboard.rate;
-            self.history.push(rate);
-            if self.history.len() > 90 {
-                self.history.remove(0);
+        // Live rate history: 240 samples, one every 240 ms, so the graph shows 60 seconds.
+        if matches!(self.screen, Screen::Speed | Screen::Mouse) && self.state.started {
+            self.history_tick += 1;
+            if self.history_tick >= 6 {
+                self.history_tick = 0;
+                let rate = self.shared.monitor.mouse.rate + self.shared.monitor.keyboard.rate;
+                self.history.push(rate);
+                cx.notify();
+            }
+        } else if self.history_tick != 0 {
+            self.history_tick = 0;
+        }
+
+        // Macro recorder finished: turn the recorded steps into a new editable sequence.
+        if let Some((seq, steps)) = record_hit {
+            if seq > self.record_seq_seen {
+                self.record_seq_seen = seq;
+                self.finish_recorded_macro(cx, steps);
             }
         }
 
@@ -424,15 +498,13 @@ impl NorawayApp {
         // Remember pending restore records in the state file so a crash can be undone.
         if pending_changed || pending != self.pending_in_state() {
             let mut diff = false;
-            let cur_f = self.pending_in_state()[0].clone();
-            let cur_r = self.pending_in_state()[1].clone();
-            if pending[0] != cur_f {
-                self.state.optimizer_pending_restore = pending[0].clone();
-                diff = true;
-            }
-            if pending[1] != cur_r {
-                self.state.rocket_league_pending_restore = pending[1].clone();
-                diff = true;
+            let cur = self.pending_in_state();
+            for game in OptimizerGameId::ALL {
+                let i = game.index();
+                if pending[i] != cur[i] {
+                    self.state.set_pending_restore_for(game, pending[i].clone());
+                    diff = true;
+                }
             }
             if diff {
                 self.dirty = true;
@@ -459,11 +531,8 @@ impl NorawayApp {
         }
     }
 
-    fn pending_in_state(&self) -> [Option<OptimizerPendingRestore>; 2] {
-        [
-            self.state.optimizer_pending_restore.clone().filter(|r| r.pid > 0),
-            self.state.rocket_league_pending_restore.clone().filter(|r| r.pid > 0),
-        ]
+    fn pending_in_state(&self) -> [Option<OptimizerPendingRestore>; 5] {
+        std::array::from_fn(|i| self.state.pending_restore_for(OptimizerGameId::ALL[i]))
     }
 
     // ---------- trigger capture ----------
@@ -513,6 +582,8 @@ impl NorawayApp {
             }
             Field::Hex => Some(self.effective_crosshair().color),
             Field::ThemeColor(slot) => Some(slot.get(&self.state.theme.custom)),
+            Field::ProfileDraft => Some(self.profile_draft.clone()),
+            Field::ShareCode => Some(self.share_draft.clone()),
         }
     }
 
@@ -568,10 +639,15 @@ impl NorawayApp {
                 }
             }
             _ => {
+                // Share codes are case-sensitive base64url text: keep only code characters.
+                if field == Field::ShareCode {
+                    self.edit_text.retain(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '+' | '/' | '='));
+                }
                 let limit = match field {
                     Field::PlayerName => 24,
                     Field::MouseName => 40,
-                    Field::PresetName | Field::BindingName => 32,
+                    Field::PresetName | Field::BindingName | Field::ProfileDraft => 32,
+                    Field::ShareCode => 600,
                     _ => 24,
                 };
                 let text: String = self.edit_text.chars().take(limit).collect();
@@ -634,6 +710,14 @@ impl NorawayApp {
                     // Editing a custom colour switches the UI to Custom so the change shows at once.
                     s.theme.style = noraway_core::theme::ThemeStyle::Custom;
                 });
+            }
+            Field::ProfileDraft => {
+                self.profile_draft = text.to_string();
+                cx.notify();
+            }
+            Field::ShareCode => {
+                self.share_draft = text.to_string();
+                cx.notify();
             }
         }
     }
@@ -1048,8 +1132,15 @@ impl NorawayApp {
                 .when(close, |d| d.hover(|s| s.bg(c(0x7c2a2a)).text_color(c(TEXT))))
                 .when(!close, |d| d.hover(|s| s.bg(c(HOVER)).text_color(c(TEXT))))
                 .child(glyph)
-                .on_click(cx.listener(move |_this: &mut NorawayApp, _: &ClickEvent, window, _cx| match area {
-                    WindowControlArea::Close => window.remove_window(),
+                .on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, window, _cx| match area {
+                    WindowControlArea::Close => {
+                        if this.state.tray.close_to_tray && crate::platform::tray_supported() {
+                            this.save_now();
+                            crate::platform::tray_hide();
+                        } else {
+                            window.remove_window();
+                        }
+                    }
                     WindowControlArea::Max => window.zoom_window(),
                     WindowControlArea::Min => window.minimize_window(),
                     WindowControlArea::Drag => {}
@@ -1308,7 +1399,7 @@ impl Render for NorawayApp {
         let body: AnyElement = if !self.state.started {
             self.start_screen(cx)
         } else {
-            match self.screen {
+            let screen_body: AnyElement = match self.screen {
                 Screen::Bindings => self.bindings_screen(cx),
                 Screen::Fortnite => self.fortnite_screen(cx),
                 Screen::Controller => self.controller_screen(cx),
@@ -1324,15 +1415,24 @@ impl Render for NorawayApp {
                     let screen = self.appearance_screen(cx);
                     let update = self.update_card(cx);
                     let admin = self.admin_card(cx, "theme");
+                    let profiles = self.profiles_card(cx);
+                    let backup = self.backup_card(cx);
+                    let tray = self.tray_card(cx);
+                    let diag = self.diagnostics_card(cx);
                     div()
                         .flex()
                         .flex_col()
                         .child(update)
                         .child(div().mt(px(16.0)).child(admin))
+                        .child(div().mt(px(16.0)).child(profiles))
+                        .child(div().mt(px(16.0)).child(backup))
+                        .child(div().mt(px(16.0)).child(tray))
+                        .child(div().mt(px(16.0)).child(diag))
                         .child(div().mt(px(16.0)).child(screen))
                         .into_any_element()
                 }
-            }
+            };
+            div().flex().flex_col().child(self.tour_card(cx)).child(screen_body).into_any_element()
         };
         let toast = self.toast_element();
         let listener = self.drag_listener(cx);
@@ -1373,6 +1473,17 @@ impl Render for NorawayApp {
             .child(content)
             .child(div().size(px(0.0)).child(listener))
             .child(toast)
+    }
+}
+
+/// Raw window handle of the main window, for the Windows tray icon.
+#[cfg(windows)]
+fn window_hwnd(window: &Window) -> Option<isize> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    // Call the trait method: gpui::Window has its own `window_handle` method.
+    match HasWindowHandle::window_handle(window).ok()?.as_raw() {
+        RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
+        _ => None,
     }
 }
 

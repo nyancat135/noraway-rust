@@ -6,13 +6,19 @@
 
 pub mod crosshair;
 pub mod crosshair_raster;
+pub mod diagnostics;
 pub mod engine;
 pub mod format;
+pub mod history;
 pub mod host;
 pub mod keymap;
 pub mod optimizer;
 pub mod presets;
+pub mod profiles;
+pub mod recorder;
+pub mod share;
 pub mod state;
 pub mod theme;
+pub mod transfer;
 pub mod types;
 pub mod update;

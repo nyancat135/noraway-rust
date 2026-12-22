@@ -44,40 +44,29 @@ const ROCKET_LEAGUE_TIPS: [(&str, &str); 7] = [
 
 impl NorawayApp {
     fn update_optimizer(&mut self, cx: &mut Context<Self>, game: OptimizerGameId, f: impl FnOnce(&mut GameOptimizerSettings)) {
-        self.edit(cx, |s| match game {
-            OptimizerGameId::Fortnite => {
-                let mut g = GameOptimizerSettings::from(&s.optimizer);
-                f(&mut g);
-                s.optimizer = FortniteOptimizerSettings {
-                    enabled: g.enabled,
-                    priority: g.priority,
-                    io_memory: g.io_memory,
-                    lower_noraway: g.lower_noraway,
-                };
+        self.edit(cx, |s| {
+            let mut g = s.optimizer_for(game);
+            f(&mut g);
+            // Only Rocket League has the Windows power plan switch.
+            if game != OptimizerGameId::RocketLeague {
+                g.power_plan = false;
             }
-            OptimizerGameId::RocketLeague => {
-                let mut g = GameOptimizerSettings::from(&s.rocket_league_optimizer);
-                f(&mut g);
-                s.rocket_league_optimizer = RocketLeagueOptimizerSettings {
-                    enabled: g.enabled,
-                    priority: g.priority,
-                    io_memory: g.io_memory,
-                    lower_noraway: g.lower_noraway,
-                    power_plan: g.power_plan,
-                };
-            }
+            s.set_optimizer_for(game, g);
         });
-        let updated = match game {
-            OptimizerGameId::Fortnite => GameOptimizerSettings::from(&self.state.optimizer),
-            OptimizerGameId::RocketLeague => GameOptimizerSettings::from(&self.state.rocket_league_optimizer),
-        };
+        let updated = self.state.optimizer_for(game);
         self.runtime.send(Command::SetOptimizer(game, updated));
     }
 
     fn game_card(&mut self, cx: &mut Context<Self>, game: OptimizerGameId, settings: GameOptimizerSettings, status: &OptimizerStatus) -> AnyElement {
         let label = game.label();
         let is_rocket = game == OptimizerGameId::RocketLeague;
-        let id = if is_rocket { "rocket-league" } else { "fortnite" };
+        let id = match game {
+            OptimizerGameId::Fortnite => "fortnite",
+            OptimizerGameId::RocketLeague => "rocket-league",
+            OptimizerGameId::Valorant => "valorant",
+            OptimizerGameId::Cs2 => "cs2",
+            OptimizerGameId::Apex => "apex",
+        };
         let done_count = status.actions.iter().filter(|a| a.done).count();
         let phase = phase_label(status);
         let tone = if status.admin_required || status.phase == OptimizerPhase::Error {
@@ -102,10 +91,7 @@ impl NorawayApp {
             settings.enabled,
         )
         .on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
-            let on = match game {
-                OptimizerGameId::Fortnite => !this.state.optimizer.enabled,
-                OptimizerGameId::RocketLeague => !this.state.rocket_league_optimizer.enabled,
-            };
+            let on = !this.state.optimizer_for(game).enabled;
             this.update_optimizer(cx, game, |g| g.enabled = on);
             this.toast(
                 cx,
@@ -117,10 +103,22 @@ impl NorawayApp {
             );
         }));
 
-        let safety_line = if is_rocket {
-            "Only process priority, Noraway's own priority and (if enabled) the Windows power plan change. No Rocket League files, config or registry are touched."
-        } else {
-            "Only process priority and Noraway's own priority change. No Fortnite files, config or registry are touched."
+        let (safety_line, safety_note): (String, String) = match game {
+            OptimizerGameId::RocketLeague => (
+                "Only process priority, Noraway's own priority and (if enabled) the Windows power plan change. No Rocket League files, config or registry are touched.".to_string(),
+                "No game files touched. Only process priority, Noraway's own priority and (if enabled) the Windows power plan change. No Rocket League files, config or registry are touched. Noraway does not edit, delete, move or add any file in the Rocket League folder, changes no Rocket League, Epic or Steam config or registry key, and does not inject code, hook the game, or read or write game memory. The power plan switch only selects a built-in Windows power plan and puts your old plan back after.".to_string(),
+            ),
+            OptimizerGameId::Fortnite => (
+                "Only process priority and Noraway's own priority change. No Fortnite files, config or registry are touched.".to_string(),
+                "No game files touched. Only process priority and Noraway's own priority change. No Fortnite files, config or registry are touched. Noraway does not edit, delete, move or add any file in the Fortnite folder, changes no Fortnite or Epic config or registry key, and does not inject code, hook the game, or read or write game memory.".to_string(),
+            ),
+            other => {
+                let label = other.label();
+                (
+                    format!("Only process priority and Noraway's own priority change. No {label} files, config or registry are touched."),
+                    format!("No game files touched. Only process priority and Noraway's own priority change. No {label} files, config or registry are touched. Noraway does not edit, delete, move or add any file in the {label} folder, changes no {label} config or registry key, and does not inject code, hook the game, or read or write game memory."),
+                )
+            }
         };
 
         let mut prio_seg = seg_group();
@@ -139,10 +137,7 @@ impl NorawayApp {
             settings.io_memory,
         )
         .on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
-            let on = match game {
-                OptimizerGameId::Fortnite => !this.state.optimizer.io_memory,
-                OptimizerGameId::RocketLeague => !this.state.rocket_league_optimizer.io_memory,
-            };
+            let on = !this.state.optimizer_for(game).io_memory;
             this.update_optimizer(cx, game, |g| g.io_memory = on);
         }));
         let lower_toggle = toggle(
@@ -152,10 +147,7 @@ impl NorawayApp {
             settings.lower_noraway,
         )
         .on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
-            let on = match game {
-                OptimizerGameId::Fortnite => !this.state.optimizer.lower_noraway,
-                OptimizerGameId::RocketLeague => !this.state.rocket_league_optimizer.lower_noraway,
-            };
+            let on = !this.state.optimizer_for(game).lower_noraway;
             this.update_optimizer(cx, game, |g| g.lower_noraway = on);
         }));
         let mut toggles = div().flex().flex_col().gap(px(12.0));
@@ -217,11 +209,6 @@ impl NorawayApp {
             div().mt(px(9.0)).child(note_box(text, if status.admin_required || needs_admin(status.error_code) { WARN } else { MUTED })).into_any_element()
         };
 
-        let safety_note = if is_rocket {
-            "No game files touched. Only process priority, Noraway's own priority and (if enabled) the Windows power plan change. No Rocket League files, config or registry are touched. Noraway does not edit, delete, move or add any file in the Rocket League folder, changes no Rocket League, Epic or Steam config or registry key, and does not inject code, hook the game, or read or write game memory. The power plan switch only selects a built-in Windows power plan and puts your old plan back after."
-        } else {
-            "No game files touched. Only process priority and Noraway's own priority change. No Fortnite files, config or registry are touched. Noraway does not edit, delete, move or add any file in the Fortnite folder, changes no Fortnite or Epic config or registry key, and does not inject code, hook the game, or read or write game memory."
-        };
 
         card()
             .child(
@@ -419,16 +406,18 @@ impl NorawayApp {
     }
 
     pub fn optimizer_screen(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let f_settings = GameOptimizerSettings::from(&self.state.optimizer);
-        let r_settings = GameOptimizerSettings::from(&self.state.rocket_league_optimizer);
-        let f_status = self.shared.optimizer[OptimizerGameId::Fortnite.index()].clone();
-        let r_status = self.shared.optimizer[OptimizerGameId::RocketLeague.index()].clone();
-        let any_active = f_status.phase == OptimizerPhase::Active || r_status.phase == OptimizerPhase::Active;
-
-        let f_card = self.game_card(cx, OptimizerGameId::Fortnite, f_settings.clone(), &f_status);
-        let r_card = self.game_card(cx, OptimizerGameId::RocketLeague, r_settings.clone(), &r_status);
-        let f_status_card = self.status_card(&f_status, f_settings);
-        let r_status_card = self.status_card(&r_status, r_settings);
+        let mut any_active = false;
+        let mut cards = div().flex().flex_col().flex_1().gap(px(16.0));
+        let mut status_cards = div().flex().flex_col().w(px(520.0)).flex_shrink_0();
+        for game in OptimizerGameId::ALL {
+            let settings = self.state.optimizer_for(game);
+            let status = self.shared.optimizer[game.index()].clone();
+            if status.phase == OptimizerPhase::Active {
+                any_active = true;
+            }
+            cards = cards.child(self.game_card(cx, game, settings.clone(), &status));
+            status_cards = status_cards.child(self.status_card(&status, settings));
+        }
 
         let mut tips = div().flex().flex_col().gap(px(10.0));
         for (title, body) in ROCKET_LEAGUE_TIPS {
@@ -484,8 +473,8 @@ impl NorawayApp {
             .flex_row()
             .items_start()
             .gap(px(16.0))
-            .child(div().flex().flex_col().flex_1().gap(px(16.0)).child(f_card).child(r_card))
-            .child(div().flex().flex_col().w(px(520.0)).flex_shrink_0().child(f_status_card).child(r_status_card).child(tips_card).child(steps_card))
+            .child(cards)
+            .child(status_cards.child(tips_card).child(steps_card))
             .into_any_element()
     }
 }

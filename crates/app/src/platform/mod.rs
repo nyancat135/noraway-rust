@@ -29,3 +29,97 @@ pub fn start_runtime() -> crate::runtime::Runtime {
 pub fn overlay_supported() -> bool {
     cfg!(windows)
 }
+
+// ---------- system tray and Start with Windows (Windows only) ----------
+
+/// True when this build has a system tray icon.
+#[cfg(windows)]
+pub fn tray_supported() -> bool {
+    true
+}
+#[cfg(not(windows))]
+pub fn tray_supported() -> bool {
+    false
+}
+
+/// Add the tray icon. Safe to call more than once.
+#[cfg(windows)]
+pub fn tray_start() -> Result<(), String> {
+    win::tray::start()
+}
+#[cfg(not(windows))]
+pub fn tray_start() -> Result<(), String> {
+    Ok(())
+}
+
+/// Remember the main window handle so the tray can hide and show it.
+#[cfg(windows)]
+pub fn tray_attach_window(hwnd: isize) {
+    win::tray::attach_window(hwnd);
+}
+#[cfg(not(windows))]
+pub fn tray_attach_window(_hwnd: isize) {}
+
+/// Hide the main window (close to tray).
+#[cfg(windows)]
+pub fn tray_hide() {
+    win::tray::hide_main_window();
+}
+#[cfg(not(windows))]
+pub fn tray_hide() {}
+
+/// Bring the main window back from the tray.
+#[cfg(windows)]
+pub fn tray_show() {
+    win::tray::show_main_window();
+}
+#[cfg(not(windows))]
+pub fn tray_show() {}
+
+/// True once after the user picked "Exit Noraway" in the tray menu.
+#[cfg(windows)]
+pub fn tray_take_exit() -> bool {
+    win::tray::take_exit_request()
+}
+#[cfg(not(windows))]
+pub fn tray_take_exit() -> bool {
+    false
+}
+
+/// Remove the tray icon and stop the tray thread.
+#[cfg(windows)]
+pub fn tray_stop() {
+    win::tray::stop();
+}
+#[cfg(not(windows))]
+pub fn tray_stop() {}
+
+/// True when this build can start Noraway with Windows.
+#[cfg(windows)]
+pub fn autostart_supported() -> bool {
+    true
+}
+#[cfg(not(windows))]
+pub fn autostart_supported() -> bool {
+    false
+}
+
+/// Turn "Start with Windows" on or off.
+#[cfg(windows)]
+pub fn set_autostart(enabled: bool) -> Result<(), String> {
+    win::autostart::set_enabled(enabled)
+}
+#[cfg(not(windows))]
+pub fn set_autostart(_enabled: bool) -> Result<(), String> {
+    Err("Start with Windows is for the Windows app only.".to_string())
+}
+
+/// True when the current user's Run value for Noraway exists.
+#[cfg(windows)]
+pub fn autostart_is_enabled() -> bool {
+    win::autostart::is_enabled()
+}
+#[cfg(not(windows))]
+pub fn autostart_is_enabled() -> bool {
+    false
+}

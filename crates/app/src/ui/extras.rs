@@ -1,0 +1,556 @@
+//! Profiles, backup files and tray/start-up settings on the Theme tab.
+//!
+//! * A profile is a named set of macros, controller bindings, crosshair and
+//!   optimizer switches that loads with one click.
+//! * Export writes one `.json` backup file with macros, crosshair, theme and
+//!   optimizer settings. Import reads that file back.
+//! * Close to tray, Start minimized and Start with Windows are Windows only.
+
+use gpui::prelude::*;
+use gpui::*;
+use noraway_core::diagnostics::{DiagnosticsInput, build_report};
+use noraway_core::profiles::{active_profile_name, delete_profile, load_profile, profile_summary, save_profile};
+use noraway_core::recorder::{RecordedStep, build_recorded_actions, recording_summary};
+use noraway_core::transfer::{export_bundle, import_bundle};
+
+use super::theme::*;
+use super::widgets::*;
+use super::{Field, FieldStyle, NorawayApp, Screen};
+
+/// Folder where the save/open window starts.
+fn dialog_dir() -> std::path::PathBuf {
+    let home = std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let docs = home.join("Documents");
+    if docs.is_dir() {
+        docs
+    } else if home.is_dir() {
+        home
+    } else {
+        std::env::temp_dir()
+    }
+}
+
+impl NorawayApp {
+    // ---------- profiles ----------
+
+    /// Save the current settings under the typed name.
+    pub fn save_named_profile(&mut self, cx: &mut Context<Self>) {
+        let name = self.profile_draft.trim().to_string();
+        if name.is_empty() {
+            self.toast(cx, "Type a profile name first.");
+            return;
+        }
+        save_profile(&mut self.state, &name);
+        let saved = active_profile_name(&self.state).unwrap_or("Profile").to_string();
+        self.profile_draft.clear();
+        self.editing = None;
+        self.after_change(cx);
+        self.toast(cx, format!("Profile saved: {saved}."));
+    }
+
+    /// Load a saved profile by id.
+    pub fn load_named_profile(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !load_profile(&mut self.state, id) {
+            self.toast(cx, "That profile no longer exists.");
+            return;
+        }
+        let name = active_profile_name(&self.state).unwrap_or("Profile").to_string();
+        self.after_change(cx);
+        self.toast(cx, format!("Profile loaded: {name}."));
+    }
+
+    /// Profiles card: list with Load and Delete, plus a name field and Save.
+    pub fn profiles_card(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let active_id = self.state.active_profile_id.clone();
+        let entries: Vec<(String, String, String, bool)> = self
+            .state
+            .profiles
+            .iter()
+            .map(|p| (p.id.clone(), p.name.clone(), profile_summary(p), p.id == active_id))
+            .collect();
+
+        let mut list = div().flex().flex_col().gap(px(8.)).w_full();
+        if entries.is_empty() {
+            list = list.child(note_box(
+                "No saved profiles yet. Set up your macros, crosshair and optimizer for a game, type a name below and press Save profile.",
+                DIM,
+            ));
+        }
+        for (id, name, summary, active) in entries {
+            let load_id = id.clone();
+            let delete_id = id.clone();
+            list = list.child(
+                div()
+                    .id(SharedString::from(format!("profile-row-{id}")))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .p(px(10.))
+                    .rounded(px(12.))
+                    .bg(c(INSET))
+                    .border_1()
+                    .border_color(if active { c(ACCENT) } else { c(BORDER_SOFT) })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .flex_1()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(name))
+                                    .when(active, |d| d.child(badge("LOADED", ACCENT))),
+                            )
+                            .child(div().text_size(px(11.)).text_color(c(DIM)).child(summary)),
+                    )
+                    .child(
+                        btn_small(format!("profile-load-{id}"), "Load", false).on_click(
+                            cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                                this.load_named_profile(&load_id, cx);
+                            }),
+                        ),
+                    )
+                    .child(
+                        btn_small(format!("profile-delete-{id}"), "Delete", true).on_click(
+                            cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                                if delete_profile(&mut this.state, &delete_id) {
+                                    this.after_change(cx);
+                                    this.toast(cx, "Profile deleted.");
+                                }
+                            }),
+                        ),
+                    ),
+            );
+        }
+
+        let save = btn_primary("profile-save", "Save current as profile").on_click(
+            cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                this.save_named_profile(cx);
+            }),
+        );
+
+        card()
+            .mb(px(16.))
+            .gap(px(12.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(h2("Profiles"))
+                    .child(badge(
+                        if self.state.profiles.is_empty() {
+                            "NONE YET".to_string()
+                        } else {
+                            format!("{} SAVED", self.state.profiles.len())
+                        },
+                        ACCENT,
+                    )),
+            )
+            .child(muted("A profile keeps your macros, controller bindings, crosshair and optimizer switches. Press Load to switch a whole game setup in one click. Load or save a profile only when no macro is running."))
+            .child(list)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(self.field(cx, Field::ProfileDraft, FieldStyle::Input, "Profile name (for example Fortnite or Rocket League)")),
+                    )
+                    .child(save),
+            )
+            .child(div().text_size(px(11.)).text_color(c(DIM)).child("Saving with a name that already exists replaces that profile. The player name, theme and tray settings stay the same on every profile."))
+            .into_any_element()
+    }
+
+    // ---------- backup file ----------
+
+    /// Ask for a file name, then write the backup file there.
+    pub fn export_backup(&mut self, cx: &mut Context<Self>) {
+        let dir = dialog_dir();
+        let rx = cx.prompt_for_new_path(&dir, Some("noraway-backup.json"));
+        let text = export_bundle(&self.state);
+        cx.spawn(async move |this, cx| {
+            let result = rx.await;
+            let _ = this.update(cx, |app, cx| match result {
+                Ok(Ok(Some(path))) => {
+                    let path = if path.extension().is_none() {
+                        path.with_extension("json")
+                    } else {
+                        path
+                    };
+                    match std::fs::write(&path, text) {
+                        Ok(()) => app.toast(cx, format!("Backup saved: {}", path.display())),
+                        Err(e) => app.toast(cx, format!("Could not save the backup: {e}.")),
+                    }
+                }
+                Ok(Ok(None)) | Err(_) => app.toast(cx, "Export cancelled."),
+                Ok(Err(e)) => app.toast(cx, format!("Could not open the save window: {e}.")),
+            });
+        })
+        .detach();
+    }
+
+    /// Ask for a backup file, then read it into the current settings.
+    pub fn import_backup(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Import backup".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            let result = rx.await;
+            let _ = this.update(cx, |app, cx| match result {
+                Ok(Ok(Some(paths))) => {
+                    let Some(path) = paths.first() else {
+                        app.toast(cx, "Import cancelled.");
+                        return;
+                    };
+                    match std::fs::read_to_string(path) {
+                        Ok(text) => match import_bundle(&mut app.state, &text) {
+                            Ok(summary) => {
+                                app.after_change(cx);
+                                app.toast(
+                                    cx,
+                                    format!(
+                                        "Imported {} presets and {} sequences, with crosshair, theme and optimizer settings.",
+                                        summary.presets, summary.sequences
+                                    ),
+                                );
+                            }
+                            Err(msg) => app.toast(cx, msg),
+                        },
+                        Err(e) => app.toast(cx, format!("Could not read that file: {e}.")),
+                    }
+                }
+                Ok(Ok(None)) | Err(_) => app.toast(cx, "Import cancelled."),
+                Ok(Err(e)) => app.toast(cx, format!("Could not open the file window: {e}.")),
+            });
+        })
+        .detach();
+    }
+
+    /// Backup card: Export and Import buttons.
+    pub fn backup_card(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        card()
+            .mb(px(16.))
+            .gap(px(12.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(h2("Backup file"))
+                    .child(badge("JSON", ACCENT)),
+            )
+            .child(muted("Export saves your macros, sequences, controller bindings, crosshair, UI colour style and optimizer settings to one .json file. Import loads that file here, for example on another PC. Your player name, profiles and tray settings are not changed."))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(
+                        btn_primary("backup-export", "Export backup…").on_click(
+                            cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                                this.export_backup(cx);
+                            }),
+                        ),
+                    )
+                    .child(
+                        btn_ghost("backup-import", "Import backup…").on_click(
+                            cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                                this.import_backup(cx);
+                            }),
+                        ),
+                    ),
+            )
+            .child(div().text_size(px(11.)).text_color(c(DIM)).child("A failed import says why and leaves your settings as they are. No account and no server are used."))
+            .into_any_element()
+    }
+
+    // ---------- tray and start-up ----------
+
+    /// Tray and start-up card (Windows only; other systems see a short note).
+    pub fn tray_card(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        if !crate::platform::tray_supported() {
+            return card()
+                .mb(px(16.))
+                .gap(px(10.))
+                .child(h2("Tray and start-up"))
+                .child(note_box(
+                    "The tray icon, close to tray and Start with Windows are for the Windows app only. On this system Noraway starts as a normal window.",
+                    DIM,
+                ))
+                .into_any_element();
+        }
+
+        let close_to_tray = self.state.tray.close_to_tray;
+        let start_minimized = self.state.tray.start_minimized;
+        let start_with_windows = self.state.tray.start_with_windows;
+
+        card()
+            .mb(px(16.))
+            .gap(px(12.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(h2("Tray and start-up"))
+                    .child(badge("WINDOWS", ACCENT)),
+            )
+            .child(muted("The Noraway icon stays in the tray area next to the clock while the app runs. Left click the icon to open the window. Right click it for Open and Exit."))
+            .child(
+                toggle(
+                    "tray-close",
+                    "Close to tray",
+                    Some("The window close button hides Noraway to the tray. Macros keep running. Pick Exit Noraway in the tray menu to quit.".into()),
+                    close_to_tray,
+                )
+                .on_click(cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                    let on = !this.state.tray.close_to_tray;
+                    this.edit(cx, |s| s.tray.close_to_tray = on);
+                    this.toast(
+                        cx,
+                        if on {
+                            "Close button hides Noraway to the tray."
+                        } else {
+                            "Close button quits Noraway."
+                        },
+                    );
+                })),
+            )
+            .child(
+                toggle(
+                    "tray-minimized",
+                    "Start minimized",
+                    Some("Noraway starts hidden in the tray. Click the tray icon to open the window.".into()),
+                    start_minimized,
+                )
+                .on_click(cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                    let on = !this.state.tray.start_minimized;
+                    this.edit(cx, |s| s.tray.start_minimized = on);
+                    this.toast(
+                        cx,
+                        if on {
+                            "Noraway will start hidden in the tray."
+                        } else {
+                            "Noraway will start with its window open."
+                        },
+                    );
+                })),
+            )
+            .child(
+                toggle(
+                    "tray-autostart",
+                    "Start with Windows",
+                    Some("Adds one value for Noraway to your Windows user Run key. Turning it off removes that value.".into()),
+                    start_with_windows,
+                )
+                .on_click(cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                    let want = !this.state.tray.start_with_windows;
+                    match crate::platform::set_autostart(want) {
+                        Ok(()) => {
+                            this.edit(cx, |s| s.tray.start_with_windows = want);
+                            this.toast(
+                                cx,
+                                if want {
+                                    "Noraway will start with Windows."
+                                } else {
+                                    "Noraway will not start with Windows."
+                                },
+                            );
+                        }
+                        Err(msg) => this.toast(cx, msg),
+                    }
+                })),
+            )
+            .child(div().text_size(px(11.)).text_color(c(DIM)).child("Start with Windows changes only the Noraway value in HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run. It does not touch game files or game settings."))
+            .into_any_element()
+    }
+
+    // ---------- first-run tour ----------
+
+    /// Four-step tour on the first start: enable macros, set a trigger, choose
+    /// a crosshair and allow admin rights. Hidden after Finish or Skip.
+    pub fn tour_card(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        if !self.state.started || self.state.first_run_tour_done {
+            return div().into_any_element();
+        }
+        let step = self.tour_step.min(3);
+        let macros_on = self.state.macros_enabled;
+        let (title, text, primary_label): (&'static str, &'static str, &'static str) = match step {
+            0 => (
+                "Turn macros on",
+                "Macros start off so nothing runs before you choose. Press Enable macros below (or the button on the Bindings screen). F10 always stops all macros.",
+                if macros_on { "Next" } else { "Enable macros" },
+            ),
+            1 => (
+                "Set a trigger",
+                "Open Bindings, pick a preset and press Set trigger. Then press the key or mouse button that should run the macro. The macro list is on the left.",
+                "Open Bindings",
+            ),
+            2 => (
+                "Choose a crosshair",
+                "Open Crosshair, pick a preset or edit your own values, then turn the overlay on with the switch. On the phone the crosshair uses an overlay too.",
+                "Open Crosshair",
+            ),
+            _ => (
+                "Allow admin rights (optional)",
+                "On Windows, Noraway can ask for administrator rights to change game priority and the power plan. Macros, speed numbers, crosshair and profiles work without admin rights.",
+                "Finish tour",
+            ),
+        };
+        let primary = btn_primary("tour-next", primary_label).on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| match step {
+            0 => {
+                if !this.state.macros_enabled {
+                    this.set_macros_enabled(cx, true);
+                    this.toast(cx, "Macros are on. Press a trigger to run a macro. F10 stops all macros.");
+                }
+                this.tour_step = 1;
+                cx.notify();
+            }
+            1 => {
+                this.screen = Screen::Bindings;
+                this.tour_step = 2;
+                cx.notify();
+            }
+            2 => {
+                this.screen = Screen::Crosshair;
+                this.tour_step = 3;
+                cx.notify();
+            }
+            _ => {
+                this.tour_step = 0;
+                this.edit(cx, |s| s.first_run_tour_done = true);
+                this.toast(cx, "Tour done. Every setting stays on its tab.");
+            }
+        }));
+        let mut buttons = div().flex().items_center().gap(px(8.0));
+        if step > 0 {
+            buttons = buttons.child(
+                btn_ghost("tour-back", "Back").on_click(cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                    this.tour_step = this.tour_step.saturating_sub(1);
+                    cx.notify();
+                })),
+            );
+        }
+        buttons = buttons.child(primary);
+        card()
+            .mb(px(16.0))
+            .border_color(ca(ACCENT, 0.55))
+            .gap(px(10.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(badge("FIRST STEPS", ACCENT))
+                            .child(div().text_size(px(11.5)).text_color(c(MUTED)).child(format!("Step {} of 4", step + 1))),
+                    )
+                    .child(btn_small("tour-skip", "Skip tour", true).on_click(cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                        this.tour_step = 0;
+                        this.edit(cx, |s| s.first_run_tour_done = true);
+                        this.toast(cx, "Tour skipped. Every setting stays on its tab.");
+                    }))),
+            )
+            .child(div().text_size(px(16.0)).font_weight(FontWeight::BOLD).child(title))
+            .child(div().text_size(px(12.0)).text_color(c(MUTED)).line_height(px(18.0)).child(text))
+            .child(buttons.child(div().text_size(px(11.0)).text_color(c(DIM)).child("You can change every setting later.")))
+            .into_any_element()
+    }
+
+    // ---------- macro recorder result ----------
+
+    /// Turn the recorded steps into a new preset with an editable sequence.
+    pub fn finish_recorded_macro(&mut self, cx: &mut Context<Self>, steps: Vec<RecordedStep>) {
+        let actions = build_recorded_actions(&steps);
+        if actions.is_empty() {
+            self.toast(cx, "Nothing was recorded. Press Record macro, then press keys or mouse buttons.");
+            return;
+        }
+        let summary = recording_summary(&steps);
+        let (mut preset, mut seq) = noraway_core::presets::create_preset(&self.state);
+        let name = noraway_core::presets::unique_preset_name(&self.state, "Recorded macro");
+        seq.actions = actions;
+        seq.name = name.clone();
+        preset.name = name.clone();
+        let id = preset.id.clone();
+        self.edit(cx, |s| {
+            s.sequences.push(seq);
+            s.presets.push(preset);
+            s.ui.selected_preset_id = id;
+        });
+        self.editing = None;
+        self.open_picker = None;
+        self.seq_open = true;
+        self.screen = Screen::Bindings;
+        self.toast(cx, format!("Recorded {summary} into \"{name}\". Press Set trigger to choose its key."));
+    }
+
+    // ---------- diagnostics ----------
+
+    /// Plain-text report of the app and system facts that help with bug reports.
+    pub fn diagnostics_report(&self) -> String {
+        let version = crate::updater::app_version().to_string();
+        let toggle = self.state.toggle_hotkey.clone();
+        let update = self.update_status_line();
+        let state_path = noraway_core::state::state_file_path().display().to_string();
+        let input_source = if self.shared.monitor.source.is_raw() { "Raw Input" } else { "not connected" };
+        build_report(&DiagnosticsInput {
+            version: &version,
+            os: std::env::consts::OS,
+            arch: std::env::consts::ARCH,
+            admin: self.admin_state(),
+            macros_enabled: self.state.macros_enabled,
+            toggle_key: &toggle,
+            input_source,
+            devices: &self.shared.monitor.devices,
+            update_status: &update,
+            state_path: &state_path,
+        })
+    }
+
+    /// Diagnostics card on the Theme tab with a Copy report button.
+    pub fn diagnostics_card(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let report = self.diagnostics_report();
+        let mut lines = div().flex().flex_col().gap(px(2.0));
+        for line in report.lines() {
+            let shown = if line.trim().is_empty() { " ".to_string() } else { line.to_string() };
+            lines = lines.child(div().text_size(px(11.5)).text_color(c(MUTED)).child(shown));
+        }
+        card()
+            .mb(px(16.0))
+            .gap(px(12.0))
+            .child(div().flex().items_center().justify_between().child(h2("Diagnostics")).child(badge("PLAIN TEXT", ACCENT)))
+            .child(muted("A short plain-text report for bug reports: version, system, admin state, toggle key, input devices, update status and the state file path. It holds no player name and no game data."))
+            .child(div().p(px(12.0)).rounded(px(12.0)).bg(c(INSET)).border_1().border_color(c(BORDER_SOFT)).child(lines))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(btn_primary("diag-copy", "Copy report").on_click(cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                        let text = this.diagnostics_report();
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                        this.toast(cx, "Diagnostics report copied to the clipboard.");
+                    }))),
+            )
+            .child(div().text_size(px(11.)).text_color(c(DIM)).child("Paste the report into a bug report or an issue. The report is made fresh each time this tab is drawn."))
+            .into_any_element()
+    }
+}

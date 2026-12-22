@@ -39,7 +39,7 @@ use windows::core::{PWSTR, s, w};
 
 use crate::runtime::Shared;
 
-const GAME_COUNT: usize = 2;
+const GAME_COUNT: usize = 5;
 const MAX_THREADS: usize = 16;
 const PROCESS_IO_PRIORITY_CLASS: u32 = 33;
 const STILL_ACTIVE: u32 = 259;
@@ -308,9 +308,10 @@ struct OptState {
 
 impl OptState {
     fn new(game_id: OptimizerGameId) -> Self {
-        let settings = match game_id {
-            OptimizerGameId::Fortnite => GameOptimizerSettings::from(&FortniteOptimizerSettings::default()),
-            OptimizerGameId::RocketLeague => GameOptimizerSettings::from(&RocketLeagueOptimizerSettings::default()),
+        let settings = if game_id == OptimizerGameId::RocketLeague {
+            GameOptimizerSettings::from(&RocketLeagueOptimizerSettings::default())
+        } else {
+            GameOptimizerSettings::from(&FortniteOptimizerSettings::default())
         };
         Self {
             game_id,
@@ -430,7 +431,7 @@ pub fn spawn(shared: Arc<Mutex<Shared>>) -> OptimizerHandle {
 
 fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<OptCmd>) {
     let mut th = OptThread {
-        states: [OptState::new(OptimizerGameId::Fortnite), OptState::new(OptimizerGameId::RocketLeague)],
+        states: OptimizerGameId::ALL.map(OptState::new),
         shared,
     };
     loop {
@@ -923,7 +924,7 @@ impl OptThread {
         let mut failed = false;
         let mut err = 0u32;
 
-        if game == 1 && rec.power_plan_changed {
+        if game_id == OptimizerGameId::RocketLeague && rec.power_plan_changed {
             let hex = normalize_plan_guid(&rec.original_power_plan);
             match hex_to_guid(&hex) {
                 Some(g) => {

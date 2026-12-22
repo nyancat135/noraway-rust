@@ -3,12 +3,14 @@
 //! Everything here is native Rust against the Win32 API (crate `windows`):
 //! no helper executable, no Node, no native addon.
 
+pub mod autostart;
 pub mod gamepad;
 pub mod input;
 pub mod optimize;
 pub mod overlay;
 pub mod rawin;
 pub mod speed;
+pub mod tray;
 
 use std::sync::atomic::AtomicU32;
 use std::sync::mpsc::channel;

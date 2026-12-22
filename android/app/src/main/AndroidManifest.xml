@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.noraway.app"
-    android:versionCode="2025"
-    android:versionName="0.2.25">
+    android:versionCode="2026"
+    android:versionName="0.2.26">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
 
@@ -39,6 +39,20 @@
         <service
             android:name=".CrosshairOverlayService"
             android:exported="false" />
+        <!-- Quick Settings tile (Android 13+): turn the crosshair overlay on or off. -->
+        <service
+            android:name=".QsTileService"
+            android:exported="true"
+            android:label="Noraway crosshair"
+            android:icon="@drawable/ic_stat_noraway"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.ACTIVE_TILE"
+                android:value="false" />
+        </service>
         <provider
             android:name=".ApkProvider"
             android:authorities="com.noraway.app.apkprovider"
