@@ -275,7 +275,7 @@ impl NorawayApp {
             CrosshairPreviewMode::Dark => "Dark background",
             CrosshairPreviewMode::Bright => "Bright background",
         };
-        let tag_color = if preview == CrosshairPreviewMode::Bright { ACCENT_INK } else { TEXT };
+        let tag_color: Hsla = if preview == CrosshairPreviewMode::Bright { rgb(0x0d0d0f).into() } else { c(TEXT) };
         let stage = div()
             .relative()
             .w_full()
@@ -297,7 +297,7 @@ impl NorawayApp {
                     .bg(ca(if preview == CrosshairPreviewMode::Bright { 0xfffffff0 } else { 0x0d0d0fcc }, 0.85))
                     .text_size(px(10.5))
                     .font_weight(FontWeight::BOLD)
-                    .text_color(c(tag_color))
+                    .text_color(tag_color)
                     .child(tag_text),
             );
 
