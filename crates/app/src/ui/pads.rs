@@ -50,7 +50,7 @@ pub fn layout_title(layout: BindTab) -> &'static str {
 }
 
 /// Label shown on the picture and in the selected chip.
-pub fn label(layout: BindTab, b: PadButton) -> &'static str {
+pub fn btn_label(layout: BindTab, b: PadButton) -> &'static str {
     const XBOX: [&str; 16] = [
         "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Back", "Start", "LS", "RS", "Up", "Down", "Left", "Right",
     ];
