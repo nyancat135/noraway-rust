@@ -66,11 +66,11 @@ impl NorawayApp {
             .flex()
             .flex_col()
             .items_start()
-            .gap(px(2.))
-            .w(px(178.))
-            .px(px(13.))
-            .py(px(9.))
-            .rounded(px(12.))
+            .gap(px(2.0))
+            .w(px(178.0))
+            .px(px(13.0))
+            .py(px(9.0))
+            .rounded(px(12.0))
             .bg(if preset.is_some() { ca(GOOD, 0.07) } else { c(CARD_2) })
             .border_1()
             .border_color(if open { c(ACCENT) } else if preset.is_some() { ca(GOOD, 0.4) } else { c(BORDER) })
@@ -79,7 +79,7 @@ impl NorawayApp {
             .child(div().text_size(px(12.5)).font_weight(FontWeight::BOLD).child(label))
             .child(
                 div()
-                    .text_size(px(11.))
+                    .text_size(px(11.0))
                     .when(preset.is_some(), |d| d.text_color(c(GOOD)))
                     .when(preset.is_none(), |d| d.text_color(c(DIM)))
                     .truncate()
@@ -95,18 +95,18 @@ impl NorawayApp {
             let mut tray = div()
                 .flex()
                 .flex_col()
-                .gap(px(2.))
-                .w(px(210.))
-                .p(px(8))
-                .rounded(px(12.))
+                .gap(px(2.0))
+                .w(px(210.0))
+                .p(px(8.0))
+                .rounded(px(12.0))
                 .bg(c(0x101114))
                 .border_1()
                 .border_color(c(BORDER))
                 .shadow_lg()
                 .child(
                     div()
-                        .px(px(8.))
-                        .py(px(5.))
+                        .px(px(8.0))
+                        .py(px(5.0))
                         .text_size(px(10.5))
                         .font_weight(FontWeight::BOLD)
                         .text_color(c(DIM))
@@ -123,11 +123,11 @@ impl NorawayApp {
                         .flex()
                         .items_center()
                         .justify_between()
-                        .gap(px(8.))
-                        .px(px(8.))
-                        .py(px(6.))
-                        .rounded(px(8.))
-                        .text_size(px(12.))
+                        .gap(px(8.0))
+                        .px(px(8.0))
+                        .py(px(6.0))
+                        .rounded(px(8.0))
+                        .text_size(px(12.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .cursor_pointer()
                         .when(here, |d| d.bg(c(0x23242b)))
@@ -149,13 +149,13 @@ impl NorawayApp {
                         .id(format!("chip-clear-{trigger}"))
                         .flex()
                         .items_center()
-                        .px(px(8.))
-                        .py(px(6.))
-                        .rounded(px(8.))
-                        .mt(px(3.))
+                        .px(px(8.0))
+                        .py(px(6.0))
+                        .rounded(px(8.0))
+                        .mt(px(3.0))
                         .border_t_1()
                         .border_color(c(BORDER_SOFT))
-                        .text_size(px(12.))
+                        .text_size(px(12.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(c(DANGER))
                         .cursor_pointer()
@@ -172,7 +172,7 @@ impl NorawayApp {
             div().into_any_element()
         };
 
-        div().flex().flex_col().gap(px(6.)).child(button).child(tray).into_any_element()
+        div().flex().flex_col().gap(px(6.0)).child(button).child(tray).into_any_element()
     }
 
     pub fn mouse_screen(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -189,17 +189,17 @@ impl NorawayApp {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(2.))
+                .gap(px(2.0))
                 .child(div().text_size(px(11.5)).text_color(c(MUTED)).child("Detected mouse"))
-                .child(div().text_size(px(22.)).font_weight(FontWeight::BOLD).truncate().child(d.name.clone()))
+                .child(div().text_size(px(22.0)).font_weight(FontWeight::BOLD).truncate().child(d.name.clone()))
                 .into_any_element()
         } else {
             let f = self.field(cx, super::Field::MouseName, super::FieldStyle::Input, "Mouse name");
             div()
                 .flex()
                 .flex_col()
-                .gap(px(4.))
-                .w(px(320.))
+                .gap(px(4.0))
+                .w(px(320.0))
                 .child(label("MOUSE NAME"))
                 .child(f)
                 .into_any_element()
@@ -207,29 +207,29 @@ impl NorawayApp {
         let helper_chip = div()
             .flex()
             .items_center()
-            .gap(px(6.))
-            .text_size(px(11.))
+            .gap(px(6.0))
+            .text_size(px(11.0))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(if mouse_connected { c(GOOD) } else { c(DIM) })
-            .child(dot(if mouse_connected { GOOD } else { DIM }, 6.))
+            .child(dot(if mouse_connected { GOOD } else { DIM }, 6.0))
             .child(if mouse_connected { "Raw input device" } else { "Raw input not running" });
-        let card_head = div().flex().items_center().justify_between().gap(px(12.)).child(title_block).child(helper_chip);
+        let card_head = div().flex().items_center().justify_between().gap(px(12.0)).child(title_block).child(helper_chip);
 
-        let mut left_col = div().flex().flex_col().gap(px(10.)).items_end().w(px(230.));
+        let mut left_col = div().flex().flex_col().gap(px(10.0)).items_end().w(px(230.0));
         for t in ["WheelUp", "LeftClick", "Mouse5"] {
             left_col = left_col.child(self.mouse_chip(t, cx));
         }
-        let mut right_col = div().flex().flex_col().gap(px(10.)).items_start().w(px(230.));
+        let mut right_col = div().flex().flex_col().gap(px(10.0)).items_start().w(px(230.0));
         for t in ["Mouse4", "RightClick", "MiddleClick"] {
             right_col = right_col.child(self.mouse_chip(t, cx));
         }
 
         let art = div()
-            .w(px(120.))
-            .h(px(196.))
+            .w(px(120.0))
+            .h(px(196.0))
             .relative()
             .flex_shrink_0()
-            .rounded(px(60.))
+            .rounded(px(60.0))
             .border_1()
             .border_color(c(0x404148))
             .bg(linear_gradient(
@@ -237,30 +237,30 @@ impl NorawayApp {
                 linear_color_stop(c(0x3a3b42), 0.0),
                 linear_color_stop(c(0x101114), 1.0),
             ))
-            .child(div().absolute().top(px(0.)).left(px(59.)).w(px(2.)).h(px(86.)).bg(c(0x0c0c0e)))
+            .child(div().absolute().top(px(0.0)).left(px(59.0)).w(px(2.0)).h(px(86.0)).bg(c(0x0c0c0e)))
             .child(
                 div()
                     .absolute()
-                    .top(px(34.))
-                    .left(px(52.))
-                    .w(px(15.))
-                    .h(px(42.))
-                    .rounded(px(8.))
+                    .top(px(34.0))
+                    .left(px(52.0))
+                    .w(px(15.0))
+                    .h(px(42.0))
+                    .rounded(px(8.0))
                     .bg(c(0x0c0c0e))
                     .border_1()
                     .border_color(c(0x484951))
-                    .child(div().absolute().top(px(6.)).left(px(3.)).w(px(7.)).h(px(16.)).rounded(px(4.)).bg(c(0x5a5b63))),
+                    .child(div().absolute().top(px(6.0)).left(px(3.0)).w(px(7.0)).h(px(16.0)).rounded(px(4.0)).bg(c(0x5a5b63))),
             )
-            .child(div().absolute().top(px(98.)).left(px(-3.)).w(px(7.)).h(px(20.)).rounded(px(4.)).bg(c(0x0c0c0e)).border_1().border_color(c(0x484951)))
-            .child(div().absolute().top(px(124.)).left(px(-3.)).w(px(7.)).h(px(20.)).rounded(px(4.)).bg(c(0x0c0c0e)).border_1().border_color(c(0x484951)))
+            .child(div().absolute().top(px(98.0)).left(px(-3.0)).w(px(7.0)).h(px(20.0)).rounded(px(4.0)).bg(c(0x0c0c0e)).border_1().border_color(c(0x484951)))
+            .child(div().absolute().top(px(124.0)).left(px(-3.0)).w(px(7.0)).h(px(20.0)).rounded(px(4.0)).bg(c(0x0c0c0e)).border_1().border_color(c(0x484951)))
             .child(
                 div()
                     .absolute()
-                    .bottom(px(26.))
-                    .left(px(0.))
-                    .right(px(0.))
+                    .bottom(px(26.0))
+                    .left(px(0.0))
+                    .right(px(0.0))
                     .text_center()
-                    .text_size(px(10.))
+                    .text_size(px(10.0))
                     .font_weight(FontWeight::BOLD)
                     .text_color(c(0x5a5b63))
                     .child("Noraway"),
@@ -271,11 +271,11 @@ impl NorawayApp {
             .flex_row()
             .items_center()
             .justify_center()
-            .gap(px(18.))
-            .py(px(18.))
-            .px(px(8.))
-            .mt(px(14.))
-            .rounded(px(16.))
+            .gap(px(18.0))
+            .py(px(18.0))
+            .px(px(8.0))
+            .mt(px(14.0))
+            .rounded(px(16.0))
             .bg(c(INSET))
             .border_1()
             .border_color(c(BORDER_SOFT))
@@ -283,7 +283,7 @@ impl NorawayApp {
             .child(art)
             .child(right_col);
 
-        let bottom_chip = div().flex().justify_center().mt(px(4.)).child(self.mouse_chip("WheelDown", cx));
+        let bottom_chip = div().flex().justify_center().mt(px(4.0)).child(self.mouse_chip("WheelDown", cx));
 
         let mut mode_seg = seg_group();
         for mode in [MouseMode::Performance, MouseMode::Macros] {
@@ -298,8 +298,8 @@ impl NorawayApp {
             .flex()
             .items_center()
             .justify_between()
-            .gap(px(12.))
-            .mt(px(12.))
+            .gap(px(12.0))
+            .mt(px(12.0))
             .child(mode_seg)
             .child(div().text_size(px(11.5)).text_color(c(DIM)).child(format!("{assigned_count} of {} mouse buttons run a macro", CHIPS.len())));
 
@@ -327,13 +327,13 @@ impl NorawayApp {
             .flex()
             .items_center()
             .justify_between()
-            .mt(px(12.))
+            .mt(px(12.0))
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
-                    .child(dot(if host_enabled { GOOD } else { DIM }, 7.))
+                    .gap(px(8.0))
+                    .child(dot(if host_enabled { GOOD } else { DIM }, 7.0))
                     .child(
                         div()
                             .text_size(px(12.5))
@@ -349,11 +349,11 @@ impl NorawayApp {
             .child(stage)
             .child(bottom_chip)
             .child(mode_row)
-            .child(div().mt(px(12.)).child(mode_note))
+            .child(div().mt(px(12.0)).child(mode_note))
             .child(status_row);
 
         // ----- right column: devices -----
-        let mut device_list = div().flex().flex_col().gap(px(5.)).mt(px(10.));
+        let mut device_list = div().flex().flex_col().gap(px(5.0)).mt(px(10.0));
         if mon.devices.is_empty() {
             let text = if mon.helper_connected {
                 "Windows has not reported a mouse or keyboard yet. Move the mouse or press a key."
@@ -362,14 +362,14 @@ impl NorawayApp {
             };
             device_list = device_list.child(
                 div()
-                    .p(px(12.))
-                    .rounded(px(12.))
+                    .p(px(12.0))
+                    .rounded(px(12.0))
                     .bg(c(INSET))
                     .border_1()
                     .border_color(c(BORDER_SOFT))
-                    .text_size(px(12.))
+                    .text_size(px(12.0))
                     .text_color(c(MUTED))
-                    .line_height(px(17.))
+                    .line_height(px(17.0))
                     .child(text),
             );
         }
@@ -378,23 +378,23 @@ impl NorawayApp {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(9.))
-                    .px(px(10.))
-                    .py(px(7.))
-                    .rounded(px(10.))
+                    .gap(px(9.0))
+                    .px(px(10.0))
+                    .py(px(7.0))
+                    .rounded(px(10.0))
                     .bg(if d.active { c(0x22232a) } else { c(INSET) })
                     .border_1()
                     .border_color(if d.active { c(0x3a3b44) } else { c(BORDER_SOFT) })
                     .child(
                         div()
-                            .w(px(62.))
+                            .w(px(62.0))
                             .flex_shrink_0()
                             .text_size(px(9.5))
                             .font_weight(FontWeight::BOLD)
                             .text_color(c(DIM))
                             .child(d.kind.label()),
                     )
-                    .child(div().flex_1().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).truncate().child(d.name.clone()))
+                    .child(div().flex_1().text_size(px(12.0)).font_weight(FontWeight::SEMIBOLD).truncate().child(d.name.clone()))
                     .when(d.active, |el| el.child(badge("ACTIVE", GOOD))),
             );
         }
@@ -407,10 +407,10 @@ impl NorawayApp {
                 .child(badge(format!("{} found", mon.devices.len()), MUTED)),
         ).child(device_list).child(
             div()
-                .mt(px(8.))
+                .mt(px(8.0))
                 .text_size(px(11.5))
                 .text_color(c(DIM))
-                .line_height(px(17.))
+                .line_height(px(17.0))
                 .child("Noraway reads the name from Windows (HID device path and SetupAPI). The active device is the one that sent the last mouse or keyboard input."),
         );
 
@@ -443,15 +443,15 @@ impl NorawayApp {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(4.))
+                .gap(px(4.0))
                 .flex_1()
-                .p(px(11.))
-                .rounded(px(12.))
+                .p(px(11.0))
+                .rounded(px(12.0))
                 .bg(c(INSET))
                 .border_1()
                 .border_color(c(BORDER_SOFT))
                 .child(label(l))
-                .child(div().text_size(px(18.)).font_weight(FontWeight::BOLD).child(v))
+                .child(div().text_size(px(18.0)).font_weight(FontWeight::BOLD).child(v))
         };
         let live_note = if mouse_connected {
             format!(
@@ -462,7 +462,7 @@ impl NorawayApp {
         } else {
             format!("No input source yet. Raw Input starts with the Windows build. Rate goal: {}.", format_rate(mouse.requested_rate_hz))
         };
-        let performance_card = card().mt(px(16.)).child(
+        let performance_card = card().mt(px(16.0)).child(
             div()
                 .flex()
                 .items_center()
@@ -470,9 +470,9 @@ impl NorawayApp {
                 .child(h2("Performance"))
                 .child(badge("Device setting", MUTED)),
         ).child(section("Report rate — saved goal", None)).child(
-            div().flex().flex_row().items_center().justify_between().gap(px(8.)).child(rate_seg).child(apply_btn),
+            div().flex().flex_row().items_center().justify_between().gap(px(8.0)).child(rate_seg).child(apply_btn),
         ).child(
-            div().mt(px(10.)).child(note_box(
+            div().mt(px(10.0)).child(note_box(
                 format!(
                     "Honest limit: Noraway cannot set the report rate of your mouse. “Apply rate” saves {} Hz as your requested rate and sets it as the goal on Noraway speed. To change the real rate, open your mouse software (for example Logitech G HUB → Sensitivity → Report Rate) and choose {} Hz there.",
                     format_int(mouse.requested_rate_hz as f64),
@@ -480,20 +480,20 @@ impl NorawayApp {
                 ),
                 MUTED,
             )),
-        ).child(div().mt(px(12.)).child(raw_toggle)).child(divider()).child(section("Live activity", None)).child(
+        ).child(div().mt(px(12.0)).child(raw_toggle)).child(divider()).child(section("Live activity", None)).child(
             div()
                 .flex()
                 .flex_row()
-                .gap(px(8.))
+                .gap(px(8.0))
                 .child(stat_box("REPORTS/s", format_int(mon.mouse.rate as f64)))
                 .child(stat_box("AVG. GAP", format_gap(mon.mouse.avg_gap_ms)))
                 .child(stat_box("PEAK/s", format_int(mon.mouse.peak as f64))),
-        ).child(div().mt(px(10.)).child(sparkline(&self.history, 0xf1f2f4))).child(
+        ).child(div().mt(px(10.0)).child(sparkline(&self.history, 0xf1f2f4))).child(
             div()
-                .mt(px(8.))
+                .mt(px(8.0))
                 .text_size(px(11.5))
                 .text_color(c(DIM))
-                .line_height(px(17.))
+                .line_height(px(17.0))
                 .child(live_note),
         );
 
@@ -501,9 +501,9 @@ impl NorawayApp {
             .flex()
             .flex_row()
             .items_start()
-            .gap(px(16.))
+            .gap(px(16.0))
             .child(left_card)
-            .child(div().flex().flex_col().w(px(430.)).flex_shrink_0().child(devices_card).child(performance_card))
+            .child(div().flex().flex_col().w(px(430.0)).flex_shrink_0().child(devices_card).child(performance_card))
             .into_any_element()
     }
 }
