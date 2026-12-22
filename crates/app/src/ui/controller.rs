@@ -17,7 +17,7 @@ impl NorawayApp {
         if let Some(b) = self.state.controller_bindings.iter().find(|b| b.button == selected) {
             return Some(b.clone());
         }
-        let label = pads::label(self.state.ui.controller_tab, selected);
+        let label = pads::btn_label(self.state.ui.controller_tab, selected);
         let (binding, seq) = create_controller_binding(selected, &format!("{label} macro"));
         let b = binding.clone();
         self.edit(cx, |s| {
@@ -61,7 +61,7 @@ impl NorawayApp {
             .text_size(px(9.0))
             .font_weight(FontWeight::BOLD)
             .text_color(c(ACCENT))
-            .child(pads::label(layout, b))
+            .child(pads::btn_label(layout, b))
             .on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
                 this.edit(cx, |s| s.ui.controller_button = b);
             }))
@@ -75,7 +75,7 @@ impl NorawayApp {
             _ => BindTab::Xbox,
         };
         let selected = self.state.ui.controller_button;
-        let label = pads::label(layout, selected);
+        let label = pads::btn_label(layout, selected);
         let gamepads = self.shared.gamepads.clone();
         let host_enabled = self.shared.host.enabled;
         let existing = self.state.controller_bindings.iter().find(|b| b.button == selected).cloned();
@@ -161,9 +161,9 @@ impl NorawayApp {
                         .on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
                             this.edit(cx, |s| s.ui.controller_button = b);
                         }))
-                        .child(div().w(px(84.0)).text_size(px(12.0)).font_weight(FontWeight::SEMIBOLD).child(pads::label(BindTab::Xbox, b)))
-                        .child(div().w(px(110.0)).text_size(px(12.0)).child(pads::label(BindTab::Playstation, b)))
-                        .child(div().w(px(110.0)).text_size(px(12.0)).child(pads::label(BindTab::Switch, b)))
+                        .child(div().w(px(84.0)).text_size(px(12.0)).font_weight(FontWeight::SEMIBOLD).child(pads::btn_label(BindTab::Xbox, b)))
+                        .child(div().w(px(110.0)).text_size(px(12.0)).child(pads::btn_label(BindTab::Playstation, b)))
+                        .child(div().w(px(110.0)).text_size(px(12.0)).child(pads::btn_label(BindTab::Switch, b)))
                         .child(div().flex_1().text_size(px(12.0)).text_color(c(MUTED)).child(pads::name(BindTab::Xbox, b))),
                 );
             }
@@ -319,7 +319,7 @@ impl NorawayApp {
             .unwrap_or(0);
         let saver = btn_primary("pad-save", "✓ Save binding").on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
             if let Some(_b) = this.ensure_binding(cx) {
-                let label = pads::label(this.state.ui.controller_tab, this.state.ui.controller_button);
+                let label = pads::btn_label(this.state.ui.controller_tab, this.state.ui.controller_button);
                 this.toast(cx, format!("Saved binding for {label}"));
             }
         }));
