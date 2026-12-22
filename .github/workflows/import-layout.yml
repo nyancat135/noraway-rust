@@ -1,0 +1,27 @@
+name: import-layout
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fix/window-layout
+      - name: Replace changed files
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://tmpfiles.org/dl/1797963305.b7fe8255fb59d1b1/wWA54leAwJz7/window-layout.tgz" -o /tmp/window-layout.tgz
+          tar -xzf /tmp/window-layout.tgz -C .
+          rm -f .github/workflows/import-layout.yml
+      - name: Commit and push
+        run: |
+          set -euo pipefail
+          git config user.name nyancat135
+          git config user.email tommy.kronde@gmail.com
+          git add -A
+          if git diff --cached --quiet; then echo "no changes"; exit 0; fi
+          git commit -m "Fix window size and screen layout on Windows (v0.2.28)"
+          git push origin HEAD:fix/window-layout
