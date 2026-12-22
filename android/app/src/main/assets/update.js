@@ -9,7 +9,7 @@
 
   var APP_VERSION = '1.4';
   var RELEASE_VERSION = (typeof window.NORAWAY_RELEASE_VERSION === 'string' && window.NORAWAY_RELEASE_VERSION.trim())
-    ? window.NORAWAY_RELEASE_VERSION.trim().replace(/^v/i, '') : '0.2.24';
+    ? window.NORAWAY_RELEASE_VERSION.trim().replace(/^v/i, '') : '0.2.25';
   var UPDATE_API = 'https://api.github.com/repos/nyancat135/noraway-rust/releases/latest';
   var CHECK_MS = 24 * 60 * 60 * 1000;
   var view = document.getElementById('view');
@@ -313,7 +313,13 @@
 
   function installDownloadedUpdate() {
     var n = nativeBridge();
-    if (!n || !n.installUpdate || !update.downloadedPath) return;
+    if (!n || !n.installUpdate) return;
+    if (!update.downloadedPath) {
+      update.phase = 'available';
+      update.error = 'The update file is not ready. Press Update now to download it again.';
+      refresh(true);
+      return;
+    }
     update.phase = 'installing';
     refresh(true);
     try { n.installUpdate(update.downloadedPath); } catch (e) {
@@ -321,6 +327,12 @@
       refresh(true);
     }
   }
+
+  window.onNativeUpdateInstalling = function () {
+    update.phase = 'installing';
+    update.error = '';
+    refresh(true);
+  };
 
   window.onNativeUpdateCheck = function (json) {
     var res = null;
