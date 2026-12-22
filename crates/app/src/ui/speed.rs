@@ -32,9 +32,9 @@ fn gauge(rate: f32, target: f32, caption: &'static str, sub: String) -> AnyEleme
             canvas(
                 |_bounds, _window, _cx| {},
                 move |bounds, _, window, _cx| {
-                    let ox = bounds.origin.x.0;
-                    let oy = bounds.origin.y.0;
-                    let cx = ox + bounds.size.width.0 / 2.0;
+                    let ox = bounds.origin.x.as_f32();
+                    let oy = bounds.origin.y.as_f32();
+                    let cx = ox + bounds.size.width.as_f32() / 2.0;
                     let cy = oy + 158.0;
                     let r = 118.0f32;
                     // ticks
@@ -81,26 +81,26 @@ fn gauge(rate: f32, target: f32, caption: &'static str, sub: String) -> AnyEleme
         .child(
             div()
                 .absolute()
-                .top(px(84.))
-                .left(px(0.))
-                .right(px(0.))
+                .top(px(84.0))
+                .left(px(0.0))
+                .right(px(0.0))
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap(px(2.))
-                .child(div().text_size(px(40.)).font_weight(FontWeight::BOLD).line_height(px(42.)).child(number))
+                .gap(px(2.0))
+                .child(div().text_size(px(40.0)).font_weight(FontWeight::BOLD).line_height(px(42.0)).child(number))
                 .child(label(caption))
-                .child(div().text_size(px(11.)).text_color(c(DIM)).child(target_text)),
+                .child(div().text_size(px(11.0)).text_color(c(DIM)).child(target_text)),
         )
         .child(
             div()
                 .absolute()
-                .bottom(px(2.))
-                .left(px(0.))
-                .right(px(0.))
+                .bottom(px(2.0))
+                .left(px(0.0))
+                .right(px(0.0))
                 .flex()
                 .justify_center()
-                .child(div().text_size(px(11.)).text_color(c(MUTED)).text_center().child(sub)),
+                .child(div().text_size(px(11.0)).text_color(c(MUTED)).text_center().child(sub)),
         )
         .into_any_element()
 }
@@ -146,17 +146,17 @@ impl NorawayApp {
             ("Trigger travel", "30 %".into(), "8 %", "DEVICE", "mouse software only".into()),
         ];
 
-        let mut table = div().flex().flex_col().gap(px(0.)).rounded(px(12.)).bg(c(INSET)).border_1().border_color(c(BORDER_SOFT)).overflow_hidden();
+        let mut table = div().flex().flex_col().gap(px(0.0)).rounded(px(12.0)).bg(c(INSET)).border_1().border_color(c(BORDER_SOFT)).overflow_hidden();
         let head = div()
             .flex()
             .items_center()
-            .gap(px(10.))
-            .px(px(13.))
-            .py(px(8.))
+            .gap(px(10.0))
+            .px(px(13.0))
+            .py(px(8.0))
             .border_b_1()
             .border_color(c(BORDER_SOFT))
-            .child(div().w(px(150.)).flex_shrink_0().child(label("PROFILE")))
-            .child(div().w(px(170.)).flex_shrink_0().child(label("SAVED")))
+            .child(div().w(px(150.0)).flex_shrink_0().child(label("PROFILE")))
+            .child(div().w(px(170.0)).flex_shrink_0().child(label("SAVED")))
             .child(div().flex_1().child(label("OPTIMIZED")));
         table = table.child(head);
         for (i, (name, saved, optimized, kind, now)) in rows.iter().enumerate() {
@@ -169,30 +169,30 @@ impl NorawayApp {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(10.))
-                    .px(px(13.))
-                    .py(px(8.))
+                    .gap(px(10.0))
+                    .px(px(13.0))
+                    .py(px(8.0))
                     .when(i % 2 == 1, |d| d.bg(ca(0xffffff, 0.015)))
                     .child(
                         div()
-                            .w(px(150.))
+                            .w(px(150.0))
                             .flex_shrink_0()
                             .flex()
                             .flex_col()
-                            .gap(px(1.))
+                            .gap(px(1.0))
                             .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).child(*name))
                             .child(div().text_size(px(10.5)).text_color(c(DIM)).child(format!("now: {now}"))),
                     )
-                    .child(div().w(px(170.)).flex_shrink_0().text_size(px(12.)).text_color(c(MUTED)).child(saved.clone()))
+                    .child(div().w(px(170.0)).flex_shrink_0().text_size(px(12.0)).text_color(c(MUTED)).child(saved.clone()))
                     .child(
                         div()
                             .flex_1()
                             .flex()
                             .items_center()
-                            .gap(px(8.))
+                            .gap(px(8.0))
                             .child(
                                 div()
-                                    .text_size(px(12.))
+                                    .text_size(px(12.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .when(speed.optimized, |d| d.text_color(c(TEXT)))
                                     .when(!speed.optimized, |d| d.text_color(c(MUTED)))
@@ -228,8 +228,8 @@ impl NorawayApp {
         let profile_chip = div()
             .flex()
             .items_center()
-            .gap(px(7.))
-            .child(dot(if speed.applied { GOOD } else { DIM }, 7.))
+            .gap(px(7.0))
+            .child(dot(if speed.applied { GOOD } else { DIM }, 7.0))
             .child(
                 div()
                     .text_size(px(11.5))
@@ -248,8 +248,8 @@ impl NorawayApp {
             .flex_row()
             .flex_wrap()
             .items_center()
-            .gap(px(10.))
-            .mt(px(4.))
+            .gap(px(10.0))
+            .mt(px(4.0))
             .child(profile_chip)
             .child(
                 div()
@@ -266,7 +266,7 @@ impl NorawayApp {
         let speed_note: AnyElement = if speed.note.is_empty() {
             div().into_any_element()
         } else {
-            div().mt(px(9.)).child(note_box(speed.note.clone(), MUTED)).into_any_element()
+            div().mt(px(9.0)).child(note_box(speed.note.clone(), MUTED)).into_any_element()
         };
 
         let left_card = card()
@@ -279,12 +279,12 @@ impl NorawayApp {
                     .child(h2("Noraway sampling"))
                     .child(optimize_btn),
             )
-            .child(div().flex().justify_center().mt(px(4.)).child(gauge(mon.mouse.rate, target, "LIVE INPUT RATE", source_label.to_string())))
+            .child(div().flex().justify_center().mt(px(4.0)).child(gauge(mon.mouse.rate, target, "LIVE INPUT RATE", source_label.to_string())))
             .child(speed_now)
             .child(section("Profile · saved · optimized", None))
             .child(table)
             .child(
-                div().mt(px(12.)).flex().flex_col().gap(px(8.)).child(note_box(
+                div().mt(px(12.0)).flex().flex_col().gap(px(8.0)).child(note_box(
                     "Applied for real on Windows: 1 ms timer period (Windows timer ticks 0.5 ms), High priority for the Noraway app, raw input monitoring, and a 0 ms trigger filter. Each one is measured above as “Now”.",
                     MUTED,
                 ))
@@ -298,8 +298,8 @@ impl NorawayApp {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(12.))
-                    .mt(px(12.))
+                    .gap(px(12.0))
+                    .mt(px(12.0))
                     .child(revert_btn)
                     .child(
                         div()
@@ -320,15 +320,15 @@ impl NorawayApp {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(3.))
+                .gap(px(3.0))
                 .flex_1()
-                .p(px(11.))
-                .rounded(px(12.))
+                .p(px(11.0))
+                .rounded(px(12.0))
                 .bg(c(INSET))
                 .border_1()
                 .border_color(c(BORDER_SOFT))
                 .child(label(l))
-                .child(div().text_size(px(18.)).font_weight(FontWeight::BOLD).child(v))
+                .child(div().text_size(px(18.0)).font_weight(FontWeight::BOLD).child(v))
                 .child(div().text_size(px(10.5)).text_color(c(DIM)).child(sub))
         };
         let perf_card = card().child(
@@ -336,34 +336,34 @@ impl NorawayApp {
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(8.))
+                .gap(px(8.0))
                 .child(h2("Sampling performance"))
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(6.))
-                        .text_size(px(11.))
+                        .gap(px(6.0))
+                        .text_size(px(11.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(if helper_ok { c(GOOD) } else { c(DIM) })
-                        .child(dot(if helper_ok { GOOD } else { DIM }, 6.))
+                        .child(dot(if helper_ok { GOOD } else { DIM }, 6.0))
                         .child(helper_text),
                 ),
         ).child(
             div()
                 .flex()
                 .flex_row()
-                .gap(px(8.))
-                .mt(px(12.))
+                .gap(px(8.0))
+                .mt(px(12.0))
                 .child(stat_box("PREVIOUS RATE", self.prev_rate.map(|r| format_rate(r)).unwrap_or_else(|| "—".to_string()), "before the last Optimize"))
                 .child(stat_box("CURRENT TARGET", format_rate(target), "gauge goal"))
                 .child(stat_box("AVG. CHECK INTERVAL", format_gap(mon.mouse.avg_gap_ms), "between mouse reports")),
         ).child(
             div()
-                .mt(px(9.))
+                .mt(px(9.0))
                 .text_size(px(11.5))
                 .text_color(c(DIM))
-                .line_height(px(17.))
+                .line_height(px(17.0))
                 .child(format!(
                     "Peak mouse rate {} · {} mouse reports and {} key reports counted since start or last reset.",
                     format_rate(mon.mouse.peak as f32),
@@ -395,9 +395,9 @@ impl NorawayApp {
             div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
-                .px(px(10.))
-                .py(px(7.))
+                .gap(px(8.0))
+                .px(px(10.0))
+                .py(px(7.0))
                 .border_b_1()
                 .border_color(c(BORDER_SOFT))
                 .child(
@@ -405,28 +405,28 @@ impl NorawayApp {
                         .flex_1()
                         .flex()
                         .flex_col()
-                        .gap(px(1.))
+                        .gap(px(1.0))
                         .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).child(name))
                         .when_some(sub, |d, s| d.child(div().text_size(px(10.5)).text_color(c(DIM)).truncate().child(s))),
                 )
-                .child(div().w(px(74.)).text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).child(format_int(stat.rate as f64)))
-                .child(div().w(px(82.)).text_size(px(12.)).text_color(c(MUTED)).child(format_gap(stat.avg_gap_ms)))
-                .child(div().w(px(74.)).text_size(px(12.)).text_color(c(MUTED)).child(format_int(stat.peak as f64)))
-                .child(div().w(px(70.)).flex().justify_end().child(activity_badge(status)))
+                .child(div().w(px(74.0)).text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).child(format_int(stat.rate as f64)))
+                .child(div().w(px(82.0)).text_size(px(12.0)).text_color(c(MUTED)).child(format_gap(stat.avg_gap_ms)))
+                .child(div().w(px(74.0)).text_size(px(12.0)).text_color(c(MUTED)).child(format_int(stat.peak as f64)))
+                .child(div().w(px(70.0)).flex().justify_end().child(activity_badge(status)))
         };
         let act_head = div()
             .flex()
             .items_center()
-            .gap(px(8.))
-            .px(px(10.))
-            .py(px(7.))
+            .gap(px(8.0))
+            .px(px(10.0))
+            .py(px(7.0))
             .border_b_1()
             .border_color(c(BORDER_SOFT))
             .child(div().flex_1().child(label("DEVICE")))
-            .child(div().w(px(74.)).child(label("LIVE/s")))
-            .child(div().w(px(82.)).child(label("AVG. GAP")))
-            .child(div().w(px(74.)).child(label("PEAK/s")))
-            .child(div().w(px(70.)).flex().justify_end().child(label("STATUS")));
+            .child(div().w(px(74.0)).child(label("LIVE/s")))
+            .child(div().w(px(82.0)).child(label("AVG. GAP")))
+            .child(div().w(px(74.0)).child(label("PEAK/s")))
+            .child(div().w(px(70.0)).flex().justify_end().child(label("STATUS")));
         let kb_stat = RateStat {
             rate: gamepads.xbox.rate,
             avg_gap_ms: gamepads.xbox.avg_gap_ms,
@@ -442,7 +442,7 @@ impl NorawayApp {
             last_event_at: gamepads.playstation.last_event_at,
         };
         let activity_card = card()
-            .mt(px(16.))
+            .mt(px(16.0))
             .child(
                 div()
                     .flex()
@@ -457,8 +457,8 @@ impl NorawayApp {
             )
             .child(
                 div()
-                    .mt(px(12.))
-                    .rounded(px(12.))
+                    .mt(px(12.0))
+                    .rounded(px(12.0))
                     .bg(c(INSET))
                     .border_1()
                     .border_color(c(BORDER_SOFT))
@@ -484,29 +484,29 @@ impl NorawayApp {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .mt(px(12.))
+                    .mt(px(12.0))
                     .child(label("MOUSE ACTIVITY — LAST 6 SECONDS"))
                     .child(div().text_size(px(11.5)).text_color(c(MUTED)).child(format_rate(mon.mouse.rate))),
             )
-            .child(div().mt(px(6.)).child(sparkline(&self.history, 0xf1f2f4)))
+            .child(div().mt(px(6.0)).child(sparkline(&self.history, 0xf1f2f4)))
             .child(
                 div()
-                    .mt(px(8.))
+                    .mt(px(8.0))
                     .flex()
                     .flex_col()
-                    .gap(px(5.))
+                    .gap(px(5.0))
                     .child(
                         div()
                             .text_size(px(11.5))
                             .text_color(c(DIM))
-                            .line_height(px(17.))
+                            .line_height(px(17.0))
                             .child("Numbers come from one raw input report per device event. Move the mouse to see the rate; a 1000 Hz mouse reports about 1,000 events per second while it moves."),
                     )
                     .child(
                         div()
                             .text_size(px(11.5))
                             .text_color(c(DIM))
-                            .line_height(px(17.))
+                            .line_height(px(17.0))
                             .child("Xbox and PlayStation rows count real button presses from the controller. Xbox-compatible pads are read through XInput; PlayStation and Switch pads are not reported as their own family, so the PlayStation row shows “Offline” unless a tool exposes the pad as an Xbox controller."),
                     ),
             );
@@ -515,9 +515,9 @@ impl NorawayApp {
             .flex()
             .flex_row()
             .items_start()
-            .gap(px(16.))
+            .gap(px(16.0))
             .child(left_card)
-            .child(div().flex().flex_col().w(px(480.)).flex_shrink_0().child(perf_card).child(activity_card))
+            .child(div().flex().flex_col().w(px(480.0)).flex_shrink_0().child(perf_card).child(activity_card))
             .into_any_element()
     }
 }
