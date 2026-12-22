@@ -1,0 +1,39 @@
+name: Apply 038 patch
+
+on:
+  push:
+    branches: [release/0.2.38]
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Apply patch tarball
+        run: |
+          set -euo pipefail
+          if [ ! -f .github/workflows/apply-038.yml ]; then
+            echo "apply file is gone; nothing to do"
+            exit 0
+          fi
+          curl -sL -A "Mozilla/5.0" "https://tmpfiles.org/wSAx4jZ50Exo/noraway-038.tar.gz" -o /tmp/page.html
+          LINK=$(grep -oE 'https://tmpfiles\.org/dl/[A-Za-z0-9.]+/wSAx4jZ50Exo/noraway-038\.tar\.gz' /tmp/page.html | head -1 || true)
+          echo "signed link found: $([ -n "$LINK" ] && echo yes || echo no)"
+          test -n "$LINK"
+          curl -sL -A "Mozilla/5.0" "$LINK" -o /tmp/patch.tgz
+          echo "dcc2644507947a12075c0a1419727d2f343e289637028a5a9ae5ae6213432c5b  /tmp/patch.tgz" | sha256sum -c -
+          tar -xzf /tmp/patch.tgz --exclude .github/workflows/build-all.yml -C .
+          git config user.name "nyancat135"
+          git config user.email "tommy.kronde@gmail.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "no changes to commit"
+            exit 0
+          fi
+          git commit -m "Fix macros, add Run count and optimizer reset defaults; release v0.2.38"
+          git push origin HEAD:release/0.2.38
