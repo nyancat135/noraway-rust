@@ -1,0 +1,31 @@
+name: import-fix
+
+on:
+  push:
+    branches: [fix/topbar-clicks]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out branch
+        uses: actions/checkout@v4
+        with:
+          ref: fix/topbar-clicks
+
+      - name: Fetch and extract changed files
+        run: |
+          curl -fsSL "https://tmpfiles.org/dl/wOANkppUNxrC/fix.tgz" -o /tmp/fix.tgz
+          tar -tzf /tmp/fix.tgz
+          tar -xzf /tmp/fix.tgz -C .
+
+      - name: Commit files
+        run: |
+          git config user.name "nyancat135"
+          git config user.email "tommy.kronde@gmail.com"
+          git add -A
+          if git diff --cached --quiet; then echo "No changes"; else git commit -m "Fix top bar clicks on Windows"; git push; fi
