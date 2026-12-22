@@ -4,7 +4,6 @@
 //! can tell its own synthetic input from real hardware and skip it.
 
 use std::mem::size_of;
-use std::sync::atomic::{AtomicI32, Ordering};
 
 use noraway_core::engine::EmittedAction;
 use noraway_core::keymap::key_name_to_vk;
@@ -13,7 +12,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY,
     KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, MOUSEINPUT, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN,
     MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL,
-    MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, MOUSE_EVENT_FLAGS, MapVirtualKeyW, SendInput, VIRTUAL_KEY,
+    MAP_VIRTUAL_KEY_TYPE, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, MOUSE_EVENT_FLAGS, MapVirtualKeyW, SendInput, VIRTUAL_KEY,
 };
 
 /// Side buttons of the mouse (the `XBUTTON1` / `XBUTTON2` values of `mouseData`).
@@ -21,9 +20,6 @@ const XBUTTON1: u32 = 1;
 const XBUTTON2: u32 = 2;
 
 pub const EXTRA_INFO: usize = 0x4E52_5741; // "NRWA"
-
-pub static INJECTED_KEYS: AtomicI32 = AtomicI32::new(0);
-pub static INJECTED_MOUSE: AtomicI32 = AtomicI32::new(0);
 
 /// Keys that need the extended flag when injected.
 fn is_extended(vk: u16) -> bool {
@@ -37,25 +33,24 @@ fn is_extended(vk: u16) -> bool {
     )
 }
 
-unsafe fn send(mouse: bool, input: INPUT) -> bool {
-    let counter = if mouse { &INJECTED_MOUSE } else { &INJECTED_KEYS };
-    counter.fetch_add(1, Ordering::SeqCst);
+fn send(_mouse: bool, input: INPUT) -> bool {
     let sent = unsafe { SendInput(&[input], size_of::<INPUT>() as i32) };
-    if sent == 0 {
-        counter.fetch_sub(1, Ordering::SeqCst);
-        return false;
-    }
-    true
+    sent != 0
 }
 
 pub fn send_key(vk: u16, down: bool) -> bool {
     unsafe {
-        let scan = MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) as u16;
+        // Games read the hardware scan code, so send the same scan code and
+        // virtual key that a real keyboard sends.
+        let mut scan = MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) as u16;
+        if scan == 0 {
+            scan = MapVirtualKeyW(vk as u32, MAP_VIRTUAL_KEY_TYPE(0)) as u16;
+        }
         let mut flags = KEYBD_EVENT_FLAGS(0);
         if !down {
             flags |= KEYEVENTF_KEYUP;
         }
-        if scan != 0 && is_extended(vk) {
+        if is_extended(vk) {
             flags |= KEYEVENTF_EXTENDEDKEY;
         }
         let mut input = INPUT::default();
@@ -93,7 +88,7 @@ fn send_mouse(flags: MOUSE_EVENT_FLAGS, dx: i32, dy: i32, data: u32) -> bool {
             dwExtraInfo: EXTRA_INFO,
         },
     };
-    unsafe { send(true, input) }
+    send(true, input)
 }
 
 pub fn send_mouse_button(button: MacroMouseButton, down: bool) -> bool {
@@ -109,8 +104,8 @@ pub fn send_mouse_button(button: MacroMouseButton, down: bool) -> bool {
         MacroMouseButton::X2 => {
             send_mouse(if down { MOUSEEVENTF_XDOWN } else { MOUSEEVENTF_XUP }, 0, 0, XBUTTON2)
         }
-        MacroMouseButton::WheelUp => send_mouse(MOUSEEVENTF_WHEEL, 0, 0, 120u32),
-        MacroMouseButton::WheelDown => send_mouse(MOUSEEVENTF_WHEEL, 0, 0, (-120i32) as u32),
+        MacroMouseButton::WheelUp => down && send_mouse(MOUSEEVENTF_WHEEL, 0, 0, 120u32),
+        MacroMouseButton::WheelDown => down && send_mouse(MOUSEEVENTF_WHEEL, 0, 0, (-120i32) as u32),
     }
 }
 

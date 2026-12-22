@@ -222,10 +222,6 @@ fn list_processes() -> Vec<ProcessEntry> {
     list
 }
 
-fn find_game(game: OptimizerGameId) -> Option<ProcessEntry> {
-    let list = list_processes();
-    match_game_process(game, &list)
-}
 
 fn opt_alive(pid: u32) -> bool {
     unsafe {
@@ -507,16 +503,25 @@ impl OptThread {
             None
         };
         let error_code = if phase == OptimizerPhase::Error { Some(s.fail_code) } else { None };
+        // Administrator rights can only be requested when Noraway does not have
+        // them. When it is already elevated, an access-denied answer is the
+        // real limit (a protected game process), not a missing right.
+        let elevated = super::elevate::is_elevated();
+        let admin_required = !elevated && needs_admin(error_code);
         let note = if let Some(n) = &s.note {
             Some(n.clone())
         } else if phase == OptimizerPhase::Error {
-            let label = s.game_id.label();
             let what = if s.active { String::new() } else { format!("{} (PID {})", s.name, s.fail_pid) };
-            let _ = label;
-            Some(format!(
-                "{what}: {}. Noraway keeps watching and tries again every 5 seconds.",
-                describe_optimizer_error(Some(s.fail_code))
-            ))
+            if elevated && error_code == Some(noraway_core::optimizer::ERROR_ACCESS_DENIED) {
+                Some(format!(
+                    "{what}: Windows refused the change (access denied) even though Noraway is running as administrator. The game process is probably protected by its anti-cheat or runs as another user, so Windows does not let Noraway change its priority. Noraway keeps watching."
+                ))
+            } else {
+                Some(format!(
+                    "{what}: {}. Noraway keeps watching and tries again every 5 seconds.",
+                    describe_optimizer_error(Some(s.fail_code))
+                ))
+            }
         } else {
             None
         };
@@ -526,7 +531,7 @@ impl OptThread {
             phase,
             game: game_info,
             noraway_priority: None,
-            admin_required: needs_admin(error_code),
+            admin_required,
             error_code,
             note,
         });
@@ -848,7 +853,7 @@ impl OptThread {
         }
     }
 
-    fn tick_game(&mut self, game: usize) {
+    fn tick_game(&mut self, game: usize, list: &[ProcessEntry]) {
         if !self.states[game].enabled {
             return;
         }
@@ -862,7 +867,7 @@ impl OptThread {
             return;
         }
         let game_id = self.states[game].game_id;
-        if let Some(hit) = find_game(game_id) {
+        if let Some(hit) = match_game_process(game_id, list) {
             let s = &self.states[game];
             if s.last_state == 3 && s.fail_pid == hit.pid {
                 let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
@@ -878,8 +883,14 @@ impl OptThread {
     }
 
     fn tick(&mut self) {
+        // One process snapshot per tick for all games instead of one per game.
+        let any_enabled = self.states.iter().any(|s| s.enabled);
+        if !any_enabled {
+            return;
+        }
+        let list = list_processes();
         for game in 0..GAME_COUNT {
-            self.tick_game(game);
+            self.tick_game(game, &list);
         }
     }
 
@@ -888,8 +899,9 @@ impl OptThread {
         if self.states[game].active {
             self.restore_game(game);
         }
+        let enabled = settings.enabled;
         let s = &mut self.states[game];
-        s.enabled = settings.enabled;
+        s.enabled = enabled;
         s.target_class = target_priority_class(settings.priority);
         s.want_io = settings.io_memory;
         s.want_mem = settings.io_memory;
@@ -902,7 +914,8 @@ impl OptThread {
         s.fail_tick = 0;
         s.last_state = 0;
         s.note = None;
-        self.tick_game(game);
+        let list = if enabled { list_processes() } else { Vec::new() };
+        self.tick_game(game, &list);
         self.publish(game);
     }
 

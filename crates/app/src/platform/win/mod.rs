@@ -4,6 +4,7 @@
 //! no helper executable, no Node, no native addon.
 
 pub mod autostart;
+pub mod elevate;
 pub mod gamepad;
 pub mod input;
 pub mod optimize;
@@ -81,9 +82,28 @@ pub fn start_runtime() -> Runtime {
     });
 
     let shared_engine = shared.clone();
-    thread::spawn(move || {
-        engine_loop(bridge, shared_engine, rx);
-    });
+    thread::Builder::new()
+        .name("noraway-engine".to_string())
+        .spawn(move || {
+            // Macro timing needs 1 ms sleep steps; without it Windows rounds
+            // short sleeps up to about 15.6 ms. The timer period is per process.
+            unsafe {
+                let _ = windows::Win32::Media::timeBeginPeriod(1);
+            }
+            // Keep playback on time even when the game runs at High priority or
+            // the optimizer lowers the rest of Noraway while the game runs.
+            unsafe {
+                let _ = windows::Win32::System::Threading::SetThreadPriority(
+                    windows::Win32::System::Threading::GetCurrentThread(),
+                    windows::Win32::System::Threading::THREAD_PRIORITY_TIME_CRITICAL,
+                );
+            }
+            engine_loop(bridge, shared_engine, rx);
+            unsafe {
+                let _ = windows::Win32::Media::timeEndPeriod(1);
+            }
+        })
+        .expect("noraway engine thread");
 
     make_runtime(shared, tx, Box::new(overlay_handle))
 }

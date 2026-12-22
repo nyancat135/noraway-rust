@@ -3,7 +3,7 @@
 
 use gpui::prelude::*;
 use gpui::*;
-use noraway_core::optimizer::{describe_optimizer_error, io_label, mem_label, needs_admin, phase_label};
+use noraway_core::optimizer::{io_label, mem_label, phase_label};
 use noraway_core::types::*;
 
 use crate::runtime::Command;
@@ -200,13 +200,12 @@ impl NorawayApp {
             if status.note != "—" {
                 text.push_str(&status.note);
             }
-            if status.admin_required || needs_admin(status.error_code) {
-                if let Some(code) = status.error_code {
-                    text = describe_optimizer_error(Some(code));
-                }
+            // Only ask for administrator rights when Noraway does not have them.
+            // When it is elevated, status.note already gives the real reason.
+            if status.admin_required {
                 text.push_str(" Start Noraway as administrator (right-click Noraway → “Run as administrator”), or use an elevated shortcut. Noraway keeps watching and tries again every 5 seconds.");
             }
-            div().mt(px(9.0)).child(note_box(text, if status.admin_required || needs_admin(status.error_code) { WARN } else { MUTED })).into_any_element()
+            div().mt(px(9.0)).child(note_box(text, if status.admin_required || status.phase == OptimizerPhase::Error { WARN } else { MUTED })).into_any_element()
         };
 
 

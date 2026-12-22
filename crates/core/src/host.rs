@@ -73,6 +73,11 @@ pub struct HostStatus {
 
 const MAX_OUTPUT: usize = 80;
 
+/// Shortest time a key or mouse button stays down during playback.
+const MIN_HOLD_MS: u32 = 20;
+/// A step later than this starts a new time base instead of bursting.
+const LATE_REANCHOR_MS: f64 = 15.0;
+
 // ---------- one running sequence ----------
 
 struct SequenceRunner {
@@ -99,6 +104,9 @@ impl SequenceRunner {
         now: f64,
         label: String,
     ) -> Self {
+        // Games read input once per frame (about 16 ms at 60 FPS). A press that
+        // is shorter than 20 ms can fall between two frames and be missed.
+        let hold_floor_ms = hold_floor_ms.max(MIN_HOLD_MS);
         let steps = plan_sequence(&actions, hold_floor_ms);
         Self {
             actions,
@@ -144,6 +152,16 @@ impl SequenceRunner {
                     return false;
                 }
                 self.begin_run(t);
+            }
+            // If the thread woke late, move the time base to the current step.
+            // The rest of the sequence then keeps its real gaps and holds
+            // instead of firing every overdue step in one burst (a click or a
+            // key press that a game can miss).
+            if let Some(step) = self.steps.get(self.idx) {
+                let due = self.run_start + step.at;
+                if now - due > LATE_REANCHOR_MS {
+                    self.run_start = now - step.at;
+                }
             }
             while self.idx < self.steps.len()
                 && self.run_start + self.steps[self.idx].at <= now + 0.5
@@ -844,6 +862,21 @@ mod tests {
         cfg_from_state(&create_default_state(), enabled)
     }
 
+    /// Tick the host every 5 ms from `from_ms` to `to_ms`, like the engine thread does.
+    fn run_until(
+        clock: &FakeClock,
+        host: &mut MacroHost<RecordingSink, &FakeClock>,
+        from_ms: f64,
+        to_ms: f64,
+    ) {
+        let mut t = from_ms;
+        while t <= to_ms {
+            clock.set(t);
+            host.tick();
+            t += 5.0;
+        }
+    }
+
     fn key_events(sink: &RecordingSink) -> Vec<(String, bool)> {
         sink.sent
             .iter()
@@ -890,8 +923,7 @@ mod tests {
         assert!(host.sink().sent.is_empty());
         host.handle_key("S", false);
         assert!(host.is_running("preset:p-double-edit"));
-        clock.set(1000.0);
-        host.tick();
+        run_until(&clock, &mut host, 5.0, 400.0);
         // 13 steps: 6 key/mouse down/up pairs and one mouse pair = 8 presses/releases... count emitted actions
         assert_eq!(host.sink().sent.len(), 8);
         assert!(!host.is_running("preset:p-double-edit"));
@@ -913,8 +945,7 @@ mod tests {
         host.handle_key("F", true);
         host.handle_key("F", false);
         assert!(host.is_running("preset:p-pick-up"));
-        clock.set(500.0);
-        host.tick();
+        run_until(&clock, &mut host, 5.0, 500.0);
         // 30 ms sequence + 20 ms gap -> a run every 50 ms: emits at 0, 30, 50, 80, 100, ...
         let events = key_events(host.sink());
         assert!(events.len() >= 6, "events: {events:?}");
@@ -1081,8 +1112,7 @@ mod tests {
         assert_eq!(host.start_selected(), 6);
         assert_eq!(host.status().running.len(), 6);
         assert_eq!(host.status().message, "Started 6 selected presets.");
-        clock.set(10_000.0);
-        host.tick();
+        run_until(&clock, &mut host, 5.0, 600.0);
         assert!(host.status().running.is_empty());
         let downs = host.sink().sent.iter().filter(|a| a.is_down()).count();
         let ups = host.sink().sent.iter().filter(|a| !a.is_down()).count();
@@ -1193,11 +1223,9 @@ mod tests {
         host.sync(default_cfg(false)); // Test preset works while macros are off
         host.test_preset("p-drag-edit");
         assert!(host.is_running("test:p-drag-edit"));
-        clock.set(200.0);
-        host.tick();
+        run_until(&clock, &mut host, 5.0, 200.0);
         assert_eq!(host.sink().sent.len(), 2); // both still down
-        clock.set(380.0); // 20 ms start delay + 350 ms one-shot hold
-        host.tick();
+        run_until(&clock, &mut host, 205.0, 400.0); // 20 ms start delay + 350 ms one-shot hold
         assert!(!host.is_running("test:p-drag-edit"));
         assert_eq!(
             host.sink().sent,
@@ -1208,6 +1236,82 @@ mod tests {
                 EmittedAction::Key { key: "G".into(), down: false },
             ]
         );
+    }
+
+    #[test]
+    fn late_tick_does_not_burst_overdue_steps() {
+        let clock = FakeClock::new();
+        let mut host = MacroHost::new(RecordingSink::default(), &clock);
+        let mut cfg = default_cfg(true);
+        let seq = cfg.sequences.iter_mut().find(|s| s.id == "seq-pick-up").unwrap();
+        let key = |id: &str, k: &str, down: bool| MacroAction::Key {
+            id: id.to_string(),
+            key: k.to_string(),
+            down,
+        };
+        let delay = |id: &str, ms: u32| MacroAction::Delay {
+            id: id.to_string(),
+            ms,
+        };
+        // F down, 30 ms, F up, 10 ms, left click down, 30 ms, left click up.
+        seq.actions = vec![
+            key("1", "F", true),
+            delay("2", 30),
+            key("3", "F", false),
+            delay("4", 10),
+            MacroAction::Mouse {
+                id: "5".into(),
+                button: MacroMouseButton::Left,
+                down: true,
+            },
+            delay("6", 30),
+            MacroAction::Mouse {
+                id: "7".into(),
+                button: MacroMouseButton::Left,
+                down: false,
+            },
+        ];
+        host.sync(cfg);
+        host.handle_key("F", true);
+        assert_eq!(key_events(host.sink()), vec![("F".to_string(), true)]);
+        // The engine thread wakes 500 ms late (for example while Windows is busy).
+        // The F release goes out now, but the click must keep its 10 ms gap.
+        clock.set(500.0);
+        host.tick();
+        assert_eq!(host.sink().sent.len(), 2);
+        assert_eq!(key_events(host.sink())[1], ("F".to_string(), false));
+        assert!(mouse_events(host.sink()).is_empty(), "click fired in the same burst");
+        clock.set(511.0);
+        host.tick();
+        assert_eq!(mouse_events(host.sink()), vec![(MacroMouseButton::Left, true)]);
+        assert!(host.is_running("preset:p-pick-up"), "click must stay down for 30 ms");
+        clock.set(542.0);
+        host.tick();
+        assert_eq!(
+            mouse_events(host.sink()),
+            vec![(MacroMouseButton::Left, true), (MacroMouseButton::Left, false)]
+        );
+        assert!(!host.is_running("preset:p-pick-up"));
+    }
+
+    #[test]
+    fn zero_delay_press_still_holds_for_games() {
+        let clock = FakeClock::new();
+        let mut host = MacroHost::new(RecordingSink::default(), &clock);
+        let mut cfg = default_cfg(true);
+        let p = cfg.presets.iter_mut().find(|p| p.id == "p-pick-up").unwrap();
+        p.button_hold_ms = 0;
+        let seq = cfg.sequences.iter_mut().find(|s| s.id == "seq-pick-up").unwrap();
+        seq.actions.retain(|a| !matches!(a, MacroAction::Delay { .. }));
+        host.sync(cfg);
+        host.handle_key("F", true);
+        assert_eq!(key_events(host.sink()), vec![("F".to_string(), true)]);
+        clock.set(10.0);
+        host.tick();
+        assert_eq!(key_events(host.sink()).len(), 1, "release came too early");
+        clock.set(25.0);
+        host.tick();
+        assert_eq!(key_events(host.sink()).len(), 2);
     }
 
     #[test]

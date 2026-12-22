@@ -126,6 +126,24 @@ impl NorawayApp {
         }
     }
 
+    /// Re-read the current elevation state, so opening the app as administrator
+    /// (or the token changing) is always shown correctly. Returns true on change.
+    pub fn refresh_admin(&mut self) -> bool {
+        if !admin_supported() {
+            return false;
+        }
+        let elevated = is_admin();
+        if elevated != self.admin_ui.elevated {
+            self.admin_ui.elevated = elevated;
+            if elevated {
+                self.admin_ui.declined = false;
+                self.admin_ui.error = None;
+            }
+            return true;
+        }
+        false
+    }
+
     /// Some(true/false) when this system uses admin rights, None on other systems.
     pub fn admin_state(&self) -> Option<bool> {
         if admin_supported() {

@@ -139,6 +139,7 @@ impl NorawayApp {
                     this.update_preset(&pid, cx, |p| p.enabled = !p.enabled);
                 }));
             let pid2 = p.id.clone();
+            let pid3 = p.id.clone();
             let main = div()
                 .id(SharedString::from(format!("preset-main-{}", p.id)))
                 .flex()
@@ -178,11 +179,28 @@ impl NorawayApp {
                     .child(main)
                     .child(
                         div()
+                            .id(SharedString::from(format!("preset-trig-{}", p.id)))
+                            .px(px(7.0))
+                            .py(px(3.0))
+                            .rounded(px(999.0))
+                            .border_1()
+                            .border_color(c(BORDER))
+                            .bg(c(INSET))
+                            .cursor_pointer()
+                            .hover(|s| s.border_color(c(ACCENT)))
                             .text_size(px(10.5))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(c(DIM))
+                            .text_color(if self.capturing && selected { c(WARN) } else { c(MUTED) })
                             .whitespace_nowrap()
-                            .child(trigger_text),
+                            .child(if self.capturing && selected { "Press a key…".to_string() } else { trigger_text })
+                            .on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                                let id = pid3.clone();
+                                this.cancel_capture(cx);
+                                this.editing = None;
+                                this.open_picker = None;
+                                this.edit(cx, move |s| s.ui.selected_preset_id = id);
+                                this.start_trigger_capture(cx);
+                            })),
                     ),
             );
         }
@@ -375,6 +393,13 @@ impl NorawayApp {
                             .child(rec_btn)
                             .child(div().text_size(px(11.0)).text_color(c(DIM)).line_height(px(16.0)).child(rec_note)),
                     )
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(c(DIM))
+                            .line_height(px(16.0))
+                            .child("In game: keep the game window in front. Windows blocks macro input from a normal app to an administrator game, so start Noraway as administrator too in that case."),
+                    )
                     .child(running_line)
                     .child(message_box),
             );
@@ -469,11 +494,11 @@ impl NorawayApp {
         // Trigger
         let capturing = self.capturing;
         let trigger_text = if capturing {
-            "Press a key, mouse button or wheel… (Esc cancels)".to_string()
+            "Press any key or mouse button now… (Esc cancels)".to_string()
         } else if preset.trigger.code.is_empty() {
-            "Not set — click to set".to_string()
+            "Not set — click here and press a key".to_string()
         } else {
-            describe_trigger(&preset.trigger)
+            format!("{} (click to change)", describe_trigger(&preset.trigger))
         };
         let trigger_field = div()
             .id("trigger-field")
@@ -489,12 +514,13 @@ impl NorawayApp {
             .border_color(if capturing { c(ACCENT) } else { c(BORDER) })
             .cursor_pointer()
             .hover(|s| s.border_color(c(0x4a4b55)))
-            .child(label("TRIGGER"))
+            .child(label("TRIGGER — KEY OR MOUSE BUTTON"))
             .child(
                 div()
                     .text_size(px(13.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .when(capturing, |d| d.text_color(c(WARN)))
+                    .when(!capturing && preset.trigger.code.is_empty(), |d| d.text_color(c(ACCENT)))
                     .child(trigger_text),
             )
             .on_click(cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
@@ -536,6 +562,12 @@ impl NorawayApp {
                     .child(label("PLAYBACK"))
                     .child(playback_seg),
             );
+        let trigger_help = div()
+            .mt(px(6.0))
+            .text_size(px(11.5))
+            .text_color(c(DIM))
+            .line_height(px(17.0))
+            .child("To bind a macro: click TRIGGER (or the key chip in the Presets list), then press the key or mouse button you want. Esc cancels. The binding saves by itself.");
 
         let hold_slider = self.slider(cx, SliderId::Hold, "Button hold");
         let repeat_slider = self.slider(cx, SliderId::Repeat, "Repeat gap");
@@ -697,7 +729,7 @@ impl NorawayApp {
             div().into_any_element()
         };
 
-        let editor = card().flex_1().min_w(px(0.0)).child(editor_head).child(section("Game buttons — what Noraway sends", Some(format!("{} layout", tab.label())))).child(layout_seg).child(game_buttons).child(divider()).child(section("Trigger — what you press", None)).child(trigger_row).child(
+        let editor = card().flex_1().min_w(px(0.0)).child(editor_head).child(section("Game buttons — what Noraway sends", Some(format!("{} layout", tab.label())))).child(layout_seg).child(game_buttons).child(divider()).child(section("Trigger — what you press to run this macro", None)).child(trigger_row).child(trigger_help).child(
             div()
                 .mt(px(8.0))
                 .text_size(px(11.5))
