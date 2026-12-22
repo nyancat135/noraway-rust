@@ -26,7 +26,7 @@ jobs:
           echo "b80dbe53b142f7ce0eaf98ad48a1ca55dbf854777e7bd5952fad35b7e27d82e6  /tmp/bundle.tar.gz" | sha256sum -c -
           mkdir -p /tmp/unpack
           tar -xzf /tmp/bundle.tar.gz -C /tmp/unpack
-          (cd /tmp/unpack && find . -type f | sed 's|^\./||') > /tmp/files.txt
+          (cd /tmp/unpack && find . -type f | sed 's|^\./||') | grep -v '^\.github/workflows/build-all\.yml$' > /tmp/files.txt
           wc -l /tmp/files.txt
           while IFS= read -r p; do
             mkdir -p "$(dirname "$p")"
@@ -39,5 +39,6 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
+          git status --short | head -60
           git commit -m "Add all ideas for v0.2.26"
           git push origin HEAD:feat/all-ideas
