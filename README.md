@@ -92,15 +92,13 @@ cargo build --release -p noraway
 target\release\noraway.exe
 ```
 
-On Linux (core logic tests and Windows-target type check only):
+On Linux (core logic tests only):
 
 ```bash
 cargo test -p noraway-core
-rustup target add x86_64-pc-windows-msvc
-cargo check -p noraway --target x86_64-pc-windows-msvc
 ```
 
-The GitHub Actions workflow [`.github/workflows/build-windows.yml`](.github/workflows/build-windows.yml) runs on every push to `main` and on manual dispatch: sets up Rust stable, runs `cargo test -p noraway-core`, builds `noraway.exe` in release mode, packs `Noraway-<run>-win-x64.exe` and `Noraway-<run>-win-x64.zip`, uploads them as workflow artifacts and publishes a GitHub Release `v0.1.<run number>`.
+The Windows build needs the MSVC toolchain and the Windows SDK; on Linux it runs in GitHub Actions: the workflow [`.github/workflows/build-windows.yml`](.github/workflows/build-windows.yml) runs on every push to `main` and on manual dispatch: sets up Rust stable, runs `cargo test -p noraway-core`, builds `noraway.exe` in release mode, packs `Noraway-<run>-win-x64.exe` and `Noraway-<run>-win-x64.zip`, uploads them as workflow artifacts and publishes a GitHub Release `v0.1.<run number>`.
 
 The build is not code-signed. Windows SmartScreen may show a warning the first time you run it: choose **More info → Run anyway**.
 
@@ -108,10 +106,10 @@ The build is not code-signed. Windows SmartScreen may show a warning the first t
 
 ## What was checked, and what was not
 
-Checked on Linux:
+Checked:
 
-- `cargo test -p noraway-core` — unit tests for the data model, macro engine and scheduling, triggers, key map, formatting, crosshair presets/prims/rasteriser, optimizer rules and status builder, state migration and the old NEAR file fallback.
-- `cargo check -p noraway --target x86_64-pc-windows-msvc` — the whole Windows app, including every Win32 call, type checks.
+- On Linux: `cargo test -p noraway-core` — unit tests for the data model, macro engine and scheduling, triggers, key map, formatting, crosshair presets/prims/rasteriser, optimizer rules and status builder, state migration and the old NEAR file fallback. All tests pass.
+- In GitHub Actions on a Windows runner: `cargo build --release -p noraway` compiles and links the whole Windows app, including every Win32 call, into `noraway.exe` (about 16 MB), and the exe and zip are packed and published. The Linux machine used for this work did not run a Windows-target cross-check: it was too slow there, so the Windows compile result comes from the Windows runner only.
 
 Not checked without a Windows machine:
 
@@ -122,7 +120,7 @@ Not checked without a Windows machine:
 - The crosshair overlay over a real game: click-through, no focus loss, no taskbar button, staying on top, and screen-capture exclusion (`WDA_EXCLUDEFROMCAPTURE` / `WDA_MONITOR`).
 - The Fortnite and Rocket League optimizers on real game processes: priority, threads, I/O and memory priority, the High performance power plan switch and restore, the access-denied path without administrator rights, and crash recovery on the next start.
 - The look of the GPUI screens on Windows (fonts, layout, animations) — the window was not run here.
-- The exe itself: the release build is made by GitHub Actions on a Windows runner.
+- The exe itself: the release build is made by GitHub Actions on a Windows runner, and no one has started it yet.
 
 The release notes list exactly what to check on a Windows PC.
 
