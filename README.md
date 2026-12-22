@@ -14,7 +14,7 @@ This is the second edition of Noraway. The first edition is Electron + TypeScrip
 | --- | --- |
 | Windows 10/11 x64 | Full build. All features. |
 | Linux x64 (Wayland or X11) | Full desktop build. Macros work through a uinput virtual keyboard/mouse. Crosshair overlay is preview-only on Linux. Optimizer changes only Noraway's own process priority. |
-| Android 8.0+ | Phone app. Crosshair presets, custom editor and overlay over other apps are real. Macros are PC only (an Android app cannot send keys to other apps). |
+| Android 8.0+ | Phone app. Crosshair presets, custom editor and overlay over other apps are real. Macros are PC only (an Android app cannot send keys to other apps). The Optimizer tab shows real phone state and does safe in-app boosts. |
 
 ---
 
@@ -131,7 +131,7 @@ What is real on Linux (`crates/app/src/platform/linux/`):
 
 ## Android phone app
 
-The APK is `Noraway-android-debug.apk` in the release. It is built from the same repository: the phone screens are a local web UI in a WebView (`android/app/src/main/assets/`) and the presets, sequences and 70 crosshair presets come from the same Rust core (`cargo run -p noraway-core --example export_phone_state` writes `data.js`). Two small Java classes add the Android side: `MainActivity` (WebView, saved state, overlay permission) and `CrosshairOverlayService` (the overlay window).
+The APK is `Noraway-android-debug.apk` in the release. It is built from the same repository: the phone screens are a local web UI in a WebView (`android/app/src/main/assets/`) and the presets, sequences and 70 crosshair presets come from the same Rust core (`cargo run -p noraway-core --example export_phone_state` writes `data.js`). Three small Java classes add the Android side: `MainActivity` (WebView, saved state, overlay permission, bridge), `CrosshairOverlayService` (the overlay window) and `Perf` (the phone optimizer: read-only phone state, own-cache clear, settings shortcuts).
 
 Install:
 
@@ -147,12 +147,13 @@ What is real on the phone:
 | Crosshair | 70 presets, custom editor (shape, colour, dot, outline, all arm lengths, thickness, gap, opacity, rotation, scale) and live preview on Game / Dark / Bright scenes. |
 | Overlay over other apps | Real. A small transparent, touch-through, not-focusable system window in the centre of the screen (`TYPE_APPLICATION_OVERLAY`), drawn from the same values as the PC overlay. It needs only the "Display over other apps" permission, which the user turns on by hand. |
 | Macros / Fortnite tab | Read-only. The presets and sequences from the PC build are shown with their keys, but they cannot run. A normal Android app cannot send keys or mouse clicks to other apps, and Noraway does not use accessibility or other risky permissions to fake it. The tab says this clearly. |
+| Optimizer | Real phone state: RAM free/total, battery level and charging, battery saver, refresh rate (now and max), CPU cores, temperature (Android thermal status and CPU/battery temperature when the phone lets apps read it). **Optimize** runs a short in-app boost: it clears Noraway's own cache, lowers the overlay update rate (250 ms → 1000 ms) and pauses live preview redraws, then shows a Before / After readout. **Optimize while gaming** starts the boost when the overlay is on or Noraway goes to the background, and restores everything when done. Shortcut buttons open the battery, display, Do Not Disturb, game mode and developer options screens (or show the path in words). Honest limits: Android does not let an app see which other app is in front, raise a game's priority or free other apps' memory, so the app changes only its own work and claims no FPS gains. No root. |
 | Tester | Touch pad with live event count, rate per second and finger count; connected controllers via `navigator.getGamepads()`; the pointer type shows a mouse as "mouse". Raw mouse/keyboard reports are not available to normal Android apps. |
 | Settings | Profile name, UI scaling (85 % – 130 %), reset. Saved on the phone. |
 | Credits | Licences and safety notes. |
 | Permissions | Only `SYSTEM_ALERT_WINDOW`. No internet, no storage, no accessibility. |
 
-It does not work on the phone: macro playback to other apps, global triggers, F10 stop, the game optimizer and the power plan. These are PC features.
+It does not work on the phone: macro playback to other apps, global triggers, F10 stop, and the PC game optimizer (game priority, power plan). These are PC features. The phone Optimizer tab does only what Android allows an app to do (see the row above).
 
 ---
 
@@ -205,13 +206,14 @@ Checked:
 - On Linux: `cargo test -p noraway-core` — unit tests for the data model, macro engine and scheduling, triggers, key map, formatting, crosshair presets/prims/rasteriser, optimizer rules and status builder, state migration and the old NEAR file fallback. All tests pass.
 - In GitHub Actions on a Windows runner: `cargo build --release -p noraway` compiles and links the whole Windows app, including every Win32 call, into `target\release\noraway.exe` (about 16 MB), and the exe and zip are packed and published. The Linux machine used for this work did not run a Windows-target cross-check: it was too slow there, so the Windows compile result comes from the Windows runner only.
 - On Linux: `cargo test -p noraway --bin noraway` (uinput key maps, evdev device classification, button maps, rate window) and `cargo build --release -p noraway` — the whole Linux app compiles and links. The `.tar.gz` and `.deb` packaging steps were run locally and produce a valid package (`dpkg-deb -I` reads the control data).
-- On Linux: the Android APK was built locally with JDK 17 and the Android SDK (build-tools 34.0.0, android-34) with `android/build-apk.sh`; `apksigner verify` reports a valid v2/v3 signature and the APK holds `classes.dex` and the four `assets/` files. The workflow runs the same script on Ubuntu.
+- On Linux: the Android APK was built locally with JDK 17 and the Android SDK (build-tools 34.0.0, android-34) with `android/build-apk.sh`; `apksigner verify` reports a valid v2/v3 signature and the APK holds `classes.dex` and the four `assets/` files. The workflow runs the same script on Ubuntu. The Optimizer tab (Java helper `Perf.java`, bridge methods in `MainActivity`, JS/UI in `app.js`) is part of the same APK build (version 1.1, 41 KB); `app.js` also passes a JavaScript bundle check.
 
 Not checked without a real Android phone or emulator:
 
 - Installing the APK and starting it; the look of the phone screens on a real screen.
 - The overlay window over other apps with the permission on: position, touch pass-through, updates when the crosshair changes, and Android's behaviour when the permission is taken away.
 - Touch tester rates, controller reporting through `navigator.getGamepads()` on real phones, and the UI scale on different screens.
+- The Optimizer tab on a real phone: real RAM, battery, refresh rate, thermal status and CPU/battery temperature values; that clearing the cache frees bytes and the overlay still updates at the lower rate during a boost; that "Optimize while gaming" starts and stops with the overlay and with background/foreground switches; and that each settings shortcut opens the right screen on that phone brand (else the path text shows).
 
 Not checked without a Linux desktop:
 
