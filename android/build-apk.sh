@@ -37,6 +37,12 @@ RELEASE_VERSION="${NORAWAY_VERSION:-$(tr -d '[:space:]' < "$ROOT/android/version
 printf "window.NORAWAY_RELEASE_VERSION = '%s';\n" "$RELEASE_VERSION" > "$ANDROID_DIR/assets/version.js"
 echo "== Release version: $RELEASE_VERSION =="
 
+# Android refuses to install an update with the same or lower versionCode, so
+# every release needs a higher number. 0.2.25 becomes 2025, 0.2.26 becomes 2026.
+VERSION_CODE="$(printf '%s' "$RELEASE_VERSION" | awk -F. '{printf "%d", (($1+0)*1000000)+(($2+0)*1000)+($3+0)}')"
+case "$VERSION_CODE" in ''|0) VERSION_CODE=1 ;; esac
+echo "== Version code: $VERSION_CODE =="
+
 # The phone data comes from the Rust core, so the presets are the same as on PC.
 if [ ! -s "$ANDROID_DIR/assets/data.js" ]; then
   echo "== Exporting presets from noraway-core =="
@@ -70,6 +76,8 @@ echo "== aapt2 link =="
   --java "$OUT_DIR/gen" \
   --min-sdk-version 26 \
   --target-sdk-version 34 \
+  --version-code "$VERSION_CODE" \
+  --version-name "$RELEASE_VERSION" \
   "$OUT_DIR/res/res.zip"
 
 echo "== javac =="

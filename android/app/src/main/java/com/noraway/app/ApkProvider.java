@@ -3,6 +3,7 @@ package com.noraway.app;
 import android.content.ContentProvider;
 import android.content.ContentValues;
 import android.database.Cursor;
+import android.database.MatrixCursor;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
 
@@ -25,7 +26,16 @@ public class ApkProvider extends ContentProvider {
     @Override
     public Cursor query(Uri uri, String[] projection, String selection,
                         String[] selectionArgs, String sortOrder) {
-        return null;
+        // Some installers ask for the name and size before they open the file.
+        MatrixCursor cursor = new MatrixCursor(new String[] {"_display_name", "_size"});
+        String name = uri.getLastPathSegment();
+        if (name != null && !name.isEmpty() && getContext() != null) {
+            File file = new File(new File(getContext().getCacheDir(), "update"), name);
+            if (file.exists() && file.isFile()) {
+                cursor.addRow(new Object[] {name, file.length()});
+            }
+        }
+        return cursor;
     }
 
     @Override

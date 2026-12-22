@@ -1,6 +1,7 @@
 package com.noraway.app;
 
 import android.app.Activity;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -20,6 +21,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -75,6 +77,7 @@ public class MainActivity extends Activity {
         if (pendingApkPath != null && canInstallUpdates()) {
             final String path = pendingApkPath;
             pendingApkPath = null;
+            runJs("window.onNativeUpdateInstalling && window.onNativeUpdateInstalling()");
             installApk(path);
         }
     }
@@ -279,6 +282,7 @@ public class MainActivity extends Activity {
         try {
             URL u = new URL(UPDATE_API);
             HttpURLConnection c = (HttpURLConnection) u.openConnection();
+            c.setInstanceFollowRedirects(true);
             c.setConnectTimeout(10000);
             c.setReadTimeout(20000);
             c.setRequestProperty("User-Agent", "Noraway-Android");
@@ -341,25 +345,34 @@ public class MainActivity extends Activity {
 
     /** Background APK download into the app cache. */
     private void updateDownloadWork(String url, String fileName) {
+        File part = null;
         try {
             File dir = new File(getCacheDir(), "update");
             if (!dir.exists() && !dir.mkdirs()) throw new IOException("Could not make the update folder.");
             String clean = fileName == null ? "Noraway-android-update.apk" : fileName.replaceAll("[^A-Za-z0-9._-]", "_");
             if (clean.isEmpty() || !clean.toLowerCase().endsWith(".apk")) clean = "Noraway-android-update.apk";
             File outFile = new File(dir, clean);
+            File newFile = new File(dir, clean + ".part");
+            part = newFile;
+            if (newFile.exists()) newFile.delete();
+            if (outFile.exists()) outFile.delete();
             URL u = new URL(url);
             HttpURLConnection c = (HttpURLConnection) u.openConnection();
+            c.setInstanceFollowRedirects(true);
             c.setConnectTimeout(15000);
             c.setReadTimeout(60000);
             c.setRequestProperty("User-Agent", "Noraway-Android");
             c.setRequestProperty("Accept", "application/octet-stream");
             int code = c.getResponseCode();
+            if (code == 403 || code == 429) {
+                throw new IOException("GitHub refused the download for now (rate limit). Try again later.");
+            }
             if (code != 200) throw new IOException("GitHub answered with error " + code + ".");
             long total = c.getContentLengthLong();
             long done = 0;
             long lastPct = -2;
             InputStream in = c.getInputStream();
-            FileOutputStream fos = new FileOutputStream(outFile);
+            FileOutputStream fos = new FileOutputStream(newFile);
             try {
                 byte[] buf = new byte[32768];
                 int n;
@@ -377,9 +390,24 @@ public class MainActivity extends Activity {
                 try { fos.close(); } catch (Exception e) { /* ignore */ }
                 try { in.close(); } catch (Exception e) { /* ignore */ }
             }
-            if (total > 0 && done != total) throw new IOException("The download is incomplete.");
+            if (done == 0) throw new IOException("The downloaded update file is empty.");
+            if (total > 0 && done != total) throw new IOException("The download is incomplete. Try again.");
+            // An APK is a ZIP file. Check the first two bytes are "PK", so a web
+            // page or an error message can never reach the install screen.
+            byte[] magic = new byte[2];
+            int got;
+            FileInputStream fis = new FileInputStream(newFile);
+            try { got = fis.read(magic); } finally { fis.close(); }
+            if (got != 2 || magic[0] != 'P' || magic[1] != 'K') {
+                throw new IOException("The downloaded file is not an Android app. Try again, or download the APK from GitHub Releases.");
+            }
+            if (!newFile.renameTo(outFile)) throw new IOException("Could not save the update file.");
+            part = null;
             runJs("window.onNativeUpdateDownloaded && window.onNativeUpdateDownloaded(" + JSONObject.quote(outFile.getAbsolutePath()) + ")");
         } catch (Exception e) {
+            if (part != null) {
+                try { part.delete(); } catch (Exception e2) { /* ignore */ }
+            }
             try {
                 runJs("window.onNativeUpdateError && window.onNativeUpdateError(" + JSONObject.quote(e.getMessage() == null ? "The download failed." : e.getMessage()) + ")");
             } catch (Exception e2) {
@@ -399,9 +427,14 @@ public class MainActivity extends Activity {
         pendingApkPath = null;
         try {
             File file = new File(path);
+            if (!file.exists()) {
+                runJs("window.onNativeUpdateError && window.onNativeUpdateError(" + JSONObject.quote("The downloaded update file is missing. Press Update now to download it again.") + ")");
+                return;
+            }
             Uri uri = Uri.parse("content://" + ApkProvider.AUTHORITY + "/" + Uri.encode(file.getName()));
             Intent i = new Intent(Intent.ACTION_VIEW);
             i.setDataAndType(uri, ApkProvider.MIME_APK);
+            i.setClipData(ClipData.newRawUri(file.getName(), uri));
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(i);
         } catch (Exception e) {

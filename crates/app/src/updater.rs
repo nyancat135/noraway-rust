@@ -5,6 +5,13 @@
 //! it; Linux also falls back to `wget`). The UI receives small events on a
 //! channel and shows the real state: checking, update available, up to date, or
 //! could not check.
+//!
+//! On Windows the downloaded exe cannot overwrite the running exe. A small
+//! PowerShell helper waits for the old process to exit, copies the new exe over
+//! the installed exe and starts it. If the install folder is read-only (for
+//! example Program Files), the helper asks Windows for administrator rights.
+//! The helper writes `update.log` in the update folder so a failed swap can be
+//! read later.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -33,9 +40,9 @@ pub enum UpdaterEvent {
     Checked(Result<UpdateInfo, String>),
     /// Download progress in bytes.
     Progress { done: u64, total: u64 },
-    /// The new version is downloaded and in place. The UI restarts into it.
+    /// The new version is downloaded and ready. The UI starts it and quits.
     Ready { path: PathBuf },
-    /// Download or unpack failed.
+    /// Download, unpack or install failed.
     Failed(String),
 }
 
@@ -54,11 +61,14 @@ fn user_agent() -> String {
     format!("Noraway/{}", app_version())
 }
 
+/// Last line of a program error, cut to 220 characters. The cut is done on a
+/// character boundary so text with non-ASCII letters cannot panic.
 fn clean_stderr(bytes: &[u8]) -> String {
     let text = String::from_utf8_lossy(bytes).trim().to_string();
     let line = text.lines().last().unwrap_or("").trim().to_string();
-    if line.len() > 220 {
-        format!("{}…", &line[..220])
+    if line.chars().count() > 220 {
+        let cut: String = line.chars().take(220).collect();
+        format!("{cut}…")
     } else {
         line
     }
@@ -66,15 +76,26 @@ fn clean_stderr(bytes: &[u8]) -> String {
 
 /// Turn a failed HTTP program result into a plain message.
 fn http_error(stderr: &[u8], fallback: &str) -> String {
-    let text = clean_stderr(stderr).to_ascii_lowercase();
+    let raw = clean_stderr(stderr);
+    let text = raw.to_ascii_lowercase();
     if text.contains("403") || text.contains("429") || text.contains("rate limit") || text.contains("too many requests") {
-        "GitHub refused the update check for now (rate limit). Try again later.".to_string()
-    } else if text.contains("resolve host") || text.contains("could not resolve") || text.contains("name or service not known") || text.contains("temporary failure") {
+        "GitHub refused the request for now (rate limit). Try again later.".to_string()
+    } else if text.contains("resolve host")
+        || text.contains("could not resolve")
+        || text.contains("name or service not known")
+        || text.contains("temporary failure")
+    {
         "Could not reach GitHub. Check the internet connection.".to_string()
+    } else if text.contains("proxy") {
+        format!("Could not reach GitHub through the proxy or firewall. ({raw})")
+    } else if text.contains("timed out") || text.contains("timeout") {
+        "GitHub did not answer in time. Check the internet connection and try again.".to_string()
+    } else if text.contains("connection refused") || text.contains("failed to connect") || text.contains("couldn't connect") {
+        "Could not connect to GitHub. Check the internet connection or firewall.".to_string()
     } else if text.is_empty() {
         fallback.to_string()
     } else {
-        format!("{fallback} ({})", clean_stderr(stderr))
+        format!("{fallback} ({raw})")
     }
 }
 
@@ -151,6 +172,16 @@ fn safe_name(name: &str) -> String {
         "noraway-update".to_string()
     } else {
         cleaned
+    }
+}
+
+/// True when the file starts with the given bytes.
+fn file_starts_with(path: &Path, magic: &[u8]) -> bool {
+    use std::io::Read;
+    let mut head = vec![0u8; magic.len()];
+    match fs::File::open(path).and_then(|mut file| file.read_exact(&mut head)) {
+        Ok(()) => head == magic,
+        Err(_) => false,
     }
 }
 
@@ -256,16 +287,27 @@ pub fn spawn_download(asset: ReleaseAsset, tx: Sender<UpdaterEvent>) {
 fn download_and_prepare(asset: ReleaseAsset, tx: &Sender<UpdaterEvent>) -> Result<PathBuf, String> {
     let dir = update_dir()?;
     let file = dir.join(safe_name(&asset.name));
+    let _ = fs::remove_file(&file);
     download_file(&asset.url, &file, tx)?;
 
     if cfg!(windows) {
-        // The single exe is portable. It runs from the update folder and keeps
-        // the same saved settings in %APPDATA%\Noraway.
+        // Check that GitHub really sent a Windows program and not a web page
+        // or an empty file with an error message.
+        if !file_starts_with(&file, b"MZ") {
+            let _ = fs::remove_file(&file);
+            return Err("The downloaded file is not a Windows program. Try again, or download the update from GitHub Releases.".to_string());
+        }
+        // The single exe is portable. It keeps the same saved settings in
+        // %APPDATA%\Noraway. `launch_restarted` swaps it in for the old exe.
         return Ok(file);
     }
 
     #[cfg(target_os = "linux")]
     {
+        if !file_starts_with(&file, &[0x1f, 0x8b]) {
+            let _ = fs::remove_file(&file);
+            return Err("The downloaded file is not a valid Linux update (tar.gz). Try again, or download the update from GitHub Releases.".to_string());
+        }
         let extract = dir.join("unpacked");
         let _ = fs::remove_dir_all(&extract);
         fs::create_dir_all(&extract).map_err(|e| format!("Could not make the unpack folder ({e})."))?;
@@ -311,15 +353,171 @@ fn download_and_prepare(asset: ReleaseAsset, tx: &Sender<UpdaterEvent>) -> Resul
     }
 }
 
-/// Start the downloaded program. The caller quits Noraway after this succeeds.
+/// Quote a value for a PowerShell single-quoted string.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn ps_quote(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "''"))
+}
+
+/// PowerShell helper that waits for the old Noraway process to exit, copies
+/// the downloaded exe over the installed exe and starts it. If the copy or
+/// start fails, it writes the reason in the log file and tries the downloaded
+/// exe directly.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn build_swap_script(old_pid: u32, new_exe: &Path, target: &Path, log: &Path) -> String {
+    let new_exe = ps_quote(&new_exe.to_string_lossy());
+    let target = ps_quote(&target.to_string_lossy());
+    let log = ps_quote(&log.to_string_lossy());
+    [
+        "$ErrorActionPreference = 'Stop'".to_string(),
+        format!("$oldPid = {old_pid}"),
+        format!("$newExe = {new_exe}"),
+        format!("$target = {target}"),
+        format!("$log = {log}"),
+        "function Write-Note([string]$text) {".to_string(),
+        "  try { Add-Content -LiteralPath $log -Value ((Get-Date).ToString('s') + ' ' + $text) } catch {}".to_string(),
+        "}".to_string(),
+        "try {".to_string(),
+        "  Write-Note ('Update started. Old process ' + $oldPid + '. New file ' + $newExe + '. Target ' + $target)".to_string(),
+        "  $deadline = (Get-Date).AddSeconds(30)".to_string(),
+        "  while ((Get-Date) -lt $deadline) {".to_string(),
+        "    if (-not (Get-Process -Id $oldPid -ErrorAction SilentlyContinue)) { break }".to_string(),
+        "    Start-Sleep -Milliseconds 200".to_string(),
+        "  }".to_string(),
+        "  $copied = $false".to_string(),
+        "  for ($i = 0; $i -lt 40; $i++) {".to_string(),
+        "    try {".to_string(),
+        "      Copy-Item -LiteralPath $newExe -Destination $target -Force -ErrorAction Stop".to_string(),
+        "      $copied = $true".to_string(),
+        "      break".to_string(),
+        "    } catch {".to_string(),
+        "      Start-Sleep -Milliseconds 250".to_string(),
+        "    }".to_string(),
+        "  }".to_string(),
+        "  if (-not $copied) { throw ('Could not replace ' + $target + ' with the downloaded update.') }".to_string(),
+        "  Write-Note 'Copied the new program over the old one.'".to_string(),
+        "  try { Remove-Item -LiteralPath $newExe -Force -ErrorAction SilentlyContinue } catch {}".to_string(),
+        "  Start-Process -FilePath $target".to_string(),
+        "  Write-Note 'Started the new version.'".to_string(),
+        "} catch {".to_string(),
+        "  Write-Note ('Update failed: ' + $_.Exception.Message)".to_string(),
+        "  if (Test-Path -LiteralPath $newExe) {".to_string(),
+        "    try { Start-Process -FilePath $newExe; Write-Note 'Started the downloaded file instead.' } catch { Write-Note ('Could not start the downloaded file either: ' + $_.Exception.Message) }".to_string(),
+        "  }".to_string(),
+        "}".to_string(),
+    ]
+    .join("\n")
+}
+
+/// True when this user can create a file in the folder of the installed exe.
+#[cfg(windows)]
+fn folder_writable(current: &Path) -> bool {
+    let Some(dir) = current.parent() else {
+        return false;
+    };
+    let probe = dir.join(".noraway-update-write-test");
+    match fs::OpenOptions::new().write(true).create(true).truncate(true).open(&probe) {
+        Ok(_) => {
+            let _ = fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// Write the swap helper and start it. Writable folders run the helper as the
+/// current user. Read-only folders (Program Files) ask for administrator
+/// rights through the normal Windows UAC prompt.
+#[cfg(windows)]
+fn windows_swap_and_restart(new_exe: &Path) -> Result<(), String> {
+    use windows::Win32::Foundation::GetLastError;
+    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    use windows::core::{PCWSTR, w};
+
+    const ERROR_CANCELLED: u32 = 1223;
+
+    let current = std::env::current_exe().map_err(|e| format!("Could not find the running Noraway program ({e})."))?;
+    let dir = update_dir()?;
+    let script = dir.join("swap.ps1");
+    let log = dir.join("update.log");
+    let script_text = build_swap_script(std::process::id(), new_exe, &current, &log);
+    fs::write(&script, script_text).map_err(|e| format!("Could not write the update helper ({e})."))?;
+
+    if folder_writable(&current) {
+        let child = command("powershell.exe")
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File"])
+            .arg(&script)
+            .spawn();
+        match child {
+            Ok(_) => Ok(()),
+            Err(e) => Err(format!(
+                "Windows could not start the update helper ({e}). The new version is saved at {}. Log: {}.",
+                new_exe.display(),
+                log.display()
+            )),
+        }
+    } else {
+        let folder = current.parent().map(|p| p.display().to_string()).unwrap_or_default();
+        let args = format!(
+            "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{}\"",
+            script.display()
+        );
+        let program = wide("powershell.exe");
+        let params = wide(&args);
+        let result = unsafe {
+            ShellExecuteW(
+                None,
+                w!("runas"),
+                PCWSTR(program.as_ptr()),
+                PCWSTR(params.as_ptr()),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if result.0 as isize > 32 {
+            Ok(())
+        } else {
+            let code = unsafe { GetLastError().0 };
+            if code == ERROR_CANCELLED {
+                Err(format!(
+                    "Noraway needs administrator rights to replace the program in {folder}. You cancelled the Windows prompt. The new version is still saved at {}. Press Update now to try again.",
+                    new_exe.display()
+                ))
+            } else {
+                Err(format!(
+                    "Windows could not open the administrator prompt to replace the program (error {code}). The new version is saved at {}. Log: {}.",
+                    new_exe.display(),
+                    log.display()
+                ))
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Start the downloaded update. On Windows this starts the swap helper, which
+/// waits for this process to exit, replaces the installed exe and starts it.
+/// The caller quits Noraway only after this succeeds.
 pub fn launch_restarted(path: &Path) -> Result<(), String> {
     if !path.exists() {
-        return Err("The downloaded update file is missing.".to_string());
+        return Err("The downloaded update file is missing. Press Update now to download it again.".to_string());
     }
-    Command::new(path)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("The update downloaded, but the system could not start it ({e})."))
+    #[cfg(windows)]
+    {
+        windows_swap_and_restart(path)
+    }
+    #[cfg(not(windows))]
+    {
+        Command::new(path)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("The update downloaded, but the system could not start it ({e})."))
+    }
 }
 
 #[cfg(test)]
@@ -329,6 +527,61 @@ mod tests {
     #[test]
     fn app_version_is_not_empty() {
         assert!(noraway_core::update::parse_version(app_version()).is_some(), "bad version {}", app_version());
+    }
+
+    #[test]
+    fn swap_script_quotes_paths_with_spaces_and_apostrophes() {
+        let new_exe = Path::new(r"C:\Users\John O'Brien\AppData\Local\Temp\Noraway\update\Noraway-25-win-x64.exe");
+        let target = Path::new(r"C:\Program Files\Noraway\noraway.exe");
+        let log = Path::new(r"C:\Users\John O'Brien\AppData\Local\Temp\Noraway\update\update.log");
+        let script = build_swap_script(4321, new_exe, target, log);
+        assert!(script.contains("$oldPid = 4321"));
+        assert!(script.contains(r"$newExe = 'C:\Users\John O''Brien\AppData\Local\Temp\Noraway\update\Noraway-25-win-x64.exe'"));
+        assert!(script.contains(r"$target = 'C:\Program Files\Noraway\noraway.exe'"));
+        assert!(script.contains("Copy-Item -LiteralPath $newExe -Destination $target -Force"));
+        assert!(script.contains("Start-Process -FilePath $target"));
+        assert!(script.contains("Get-Process -Id $oldPid"));
+        assert!(script.contains("Update failed: "));
+    }
+
+    #[test]
+    fn http_errors_are_plain_and_name_the_reason() {
+        let rate = http_error(b"curl: (22) The requested URL returned error: 403", "fallback");
+        assert!(rate.contains("rate limit"), "{rate}");
+        let dns = http_error(b"curl: (6) Could not resolve host: api.github.com", "fallback");
+        assert!(dns.contains("internet"), "{dns}");
+        let proxy = http_error(b"curl: (56) CONNECT tunnel failed, response 407 via proxy", "fallback");
+        assert!(proxy.contains("proxy"), "{proxy}");
+        let timeout = http_error(b"curl: (28) Operation timed out after 25000 milliseconds", "fallback");
+        assert!(timeout.contains("in time"), "{timeout}");
+        assert_eq!(http_error(b"", "The update download failed."), "The update download failed.");
+        assert!(!rate.to_ascii_lowercase().contains("up to date"));
+    }
+
+    #[test]
+    fn long_non_ascii_stderr_does_not_panic() {
+        let mut bytes = Vec::new();
+        for _ in 0..300 {
+            bytes.extend_from_slice("é".as_bytes());
+        }
+        let text = clean_stderr(&bytes);
+        assert!(text.ends_with('…'));
+        assert!(text.chars().count() <= 221);
+    }
+
+    #[test]
+    fn magic_check_rejects_wrong_files() {
+        let dir = std::env::temp_dir().join(format!("noraway-magic-test-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let file = dir.join("update.exe");
+        fs::write(&file, b"<html>rate limit</html>").unwrap();
+        assert!(!file_starts_with(&file, b"MZ"));
+        fs::write(&file, b"MZ" ).unwrap();
+        assert!(file_starts_with(&file, b"MZ"));
+        let gz = dir.join("update.tar.gz");
+        fs::write(&gz, [0x1f, 0x8b, 0x08, 0x00]).unwrap();
+        assert!(file_starts_with(&gz, &[0x1f, 0x8b]));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// Real network check, not run by default. Run with `--ignored`.
