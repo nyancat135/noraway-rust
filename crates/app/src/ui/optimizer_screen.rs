@@ -3,9 +3,7 @@
 
 use gpui::prelude::*;
 use gpui::*;
-use noraway_core::optimizer::{
-    describe_optimizer_error, io_label, mem_label, needs_admin, phase_label, priority_class_name,
-};
+use noraway_core::optimizer::{describe_optimizer_error, io_label, mem_label, needs_admin, phase_label};
 use noraway_core::types::*;
 
 use crate::runtime::Command;
@@ -272,13 +270,13 @@ impl NorawayApp {
     }
 
     fn status_card(&self, status: &OptimizerStatus, settings: GameOptimizerSettings) -> AnyElement {
-        let label = status.game_id.label();
+        let game_label = status.game_id.label();
         let game = status.game.as_ref();
         let phase = phase_label(status);
         let mut rows: Vec<(String, String, String, &'static str)> = Vec::new();
         rows.push(("State".into(), phase, "Read from the Windows input layer".into(), ""));
         rows.push((
-            format!("{label} process"),
+            format!("{game_label} process"),
             game.map(|g| format!("{} (PID {})", g.name, g.pid)).unwrap_or_else(|| "Not running".to_string()),
             "Found by process name only. No folder is scanned.".into(),
             "",
@@ -329,13 +327,13 @@ impl NorawayApp {
                 if game.map(|g| g.lowered_own).unwrap_or(false) {
                     "Below normal".to_string()
                 } else {
-                    format!("Normal until {label} starts")
+                    format!("Normal until {game_label} starts")
                 }
             } else {
                 "Not changed".to_string()
             },
             if settings.lower_noraway {
-                format!("Lowered while {label} runs so Noraway takes no CPU from the game")
+                format!("Lowered while {game_label} runs so Noraway takes no CPU from the game")
             } else {
                 "Noraway keeps Normal priority (the toggle is off)".into()
             },
@@ -413,7 +411,7 @@ impl NorawayApp {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(h2(format!("Live status · {label}")))
+                    .child(h2(format!("Live status · {game_label}")))
                     .child(badge("Windows input layer", if status.active { GOOD } else { DIM })),
             )
             .child(table)
