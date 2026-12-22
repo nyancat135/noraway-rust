@@ -1,0 +1,523 @@
+//! Noraway speed screen: live measured input numbers, the honest profile table
+//! and the gauge.
+
+use gpui::prelude::*;
+use gpui::*;
+use noraway_core::format::{format_gap, format_int, format_rate};
+use noraway_core::types::*;
+
+use super::theme::*;
+use super::widgets::*;
+use super::NorawayApp;
+
+fn activity_badge(status: &str) -> Div {
+    let color = match status {
+        "Online" => GOOD,
+        "Idle" => WARN,
+        _ => DIM,
+    };
+    badge(status.to_string(), color)
+}
+
+/// Half-circle gauge: ticks, background arc, live arc and the rate in the middle.
+fn gauge(rate: f32, target: f32, caption: &'static str, sub: String) -> AnyElement {
+    let frac = if target > 0.0 { (rate / target).clamp(0.0, 1.0) } else { 0.0 };
+    let number = format_int(rate as f64);
+    let target_text = format!("target {}", format_rate(target));
+    div()
+        .relative()
+        .w(px(340.))
+        .h(px(200.))
+        .child(
+            canvas(
+                |_bounds, _window, _cx| {},
+                move |bounds, _, window, _cx| {
+                    let ox = bounds.origin.x.0;
+                    let oy = bounds.origin.y.0;
+                    let cx = ox + bounds.size.width.0 / 2.0;
+                    let cy = oy + 158.0;
+                    let r = 118.0f32;
+                    // ticks
+                    for i in 0..=30 {
+                        let a = std::f32::consts::PI - (i as f32 / 30.0) * std::f32::consts::PI;
+                        let major = i % 5 == 0;
+                        let r1 = r + 10.0;
+                        let r2 = r + if major { 19.0 } else { 14.0 };
+                        let x1 = cx + a.cos() * r1;
+                        let y1 = cy - a.sin() * r1;
+                        let x2 = cx + a.cos() * r2;
+                        let y2 = cy - a.sin() * r2;
+                        let mut pb = PathBuilder::stroke(px(if major { 2.0 } else { 1.2 }));
+                        pb.move_to(point(px(x1), px(y1)));
+                        pb.line_to(point(px(x2), px(y2)));
+                        if let Ok(path) = pb.build() {
+                            let color = if (i as f32 / 30.0) <= frac { c(ACCENT) } else { c(0x3a3b42) };
+                            window.paint_path(path, color);
+                        }
+                    }
+                    // background arc
+                    let mut pb = PathBuilder::stroke(px(14.0));
+                    pb.move_to(point(px(cx - r), px(cy)));
+                    pb.arc_to(point(px(r), px(r)), px(0.0), false, true, point(px(cx + r), px(cy)));
+                    if let Ok(path) = pb.build() {
+                        window.paint_path(path, c(0x232429));
+                    }
+                    // live arc
+                    if frac > 0.004 {
+                        let a_end = std::f32::consts::PI * (1.0 - frac);
+                        let ex = cx + a_end.cos() * r;
+                        let ey = cy - a_end.sin() * r;
+                        let mut pb = PathBuilder::stroke(px(14.0));
+                        pb.move_to(point(px(cx - r), px(cy)));
+                        pb.arc_to(point(px(r), px(r)), px(0.0), false, true, point(px(ex), px(ey)));
+                        if let Ok(path) = pb.build() {
+                            window.paint_path(path, c(ACCENT));
+                        }
+                    }
+                },
+            )
+            .size_full(),
+        )
+        .child(
+            div()
+                .absolute()
+                .top(px(84.))
+                .left(px(0.))
+                .right(px(0.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(2.))
+                .child(div().text_size(px(40.)).font_weight(FontWeight::BOLD).line_height(px(42.)).child(number))
+                .child(label(caption))
+                .child(div().text_size(px(11.)).text_color(c(DIM)).child(target_text)),
+        )
+        .child(
+            div()
+                .absolute()
+                .bottom(px(2.))
+                .left(px(0.))
+                .right(px(0.))
+                .flex()
+                .justify_center()
+                .child(div().text_size(px(11.)).text_color(c(MUTED)).text_center().child(sub)),
+        )
+        .into_any_element()
+}
+
+impl NorawayApp {
+    pub fn speed_screen(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let mon = self.shared.monitor.clone();
+        let speed = self.shared.speed.clone();
+        let gamepads = self.shared.gamepads.clone();
+        let host_enabled = self.shared.host.enabled;
+        let target: f32 = if self.state.optimize { SAMPLING_TARGET_OPTIMIZED as f32 } else { self.state.mouse.requested_rate_hz as f32 };
+        let source_label = if mon.source.is_raw() {
+            "measured from raw input (one event per device report)"
+        } else {
+            "no input source connected"
+        };
+
+        let mice: Vec<InputDevice> = mon.devices.iter().filter(|d| d.kind == DeviceKind::Mouse).cloned().collect();
+        let keys: Vec<InputDevice> = mon.devices.iter().filter(|d| d.kind == DeviceKind::Keyboard).cloned().collect();
+        let detected_mouse = mice.iter().find(|d| d.active).or_else(|| mice.first()).cloned();
+        let detected_keyboard = keys.iter().find(|d| d.active).or_else(|| keys.first()).cloned();
+
+        // ----- profile rows -----
+        let timer_now = if speed.timer_period_ms.is_some() {
+            format!(
+                "{} ms ticks",
+                speed.timer_resolution_ms.map(|v| format!("{v:.3}")).unwrap_or_else(|| "—".to_string())
+            )
+        } else {
+            "Windows default".to_string()
+        };
+        let rows: [(&'static str, String, &'static str, &'static str, String); 5] = [
+            ("Timer resolution", "Windows default".into(), "0.5 ms ticks (1 ms period)", "APPLIED", timer_now),
+            ("Input priority", "Normal".into(), "High", "APPLIED", speed.priority.clone()),
+            ("Input filter", format!("{FILTER_SAVED_MS} ms"), "0 ms", "APPLIED", format!("{} ms", speed.filter_ms)),
+            (
+                "Sampling target",
+                format!("{} Hz", format_int(self.state.mouse.requested_rate_hz as f64)),
+                "2,000 Hz",
+                "GUIDE",
+                "gauge goal only".into(),
+            ),
+            ("Trigger travel", "30 %".into(), "8 %", "DEVICE", "mouse software only".into()),
+        ];
+
+        let mut table = div().flex().flex_col().gap(px(0.)).rounded(px(12.)).bg(c(INSET)).border_1().border_color(c(BORDER_SOFT)).overflow_hidden();
+        let head = div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .px(px(13.))
+            .py(px(8.))
+            .border_b_1()
+            .border_color(c(BORDER_SOFT))
+            .child(div().w(px(150.)).flex_shrink_0().child(label("PROFILE")))
+            .child(div().w(px(170.)).flex_shrink_0().child(label("SAVED")))
+            .child(div().flex_1().child(label("OPTIMIZED")));
+        table = table.child(head);
+        for (i, (name, saved, optimized, kind, now)) in rows.iter().enumerate() {
+            let kind_color = match *kind {
+                "APPLIED" => GOOD,
+                "GUIDE" => WARN,
+                _ => 0x8ab4f8,
+            };
+            table = table.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .px(px(13.))
+                    .py(px(8.))
+                    .when(i % 2 == 1, |d| d.bg(ca(0xffffff, 0.015)))
+                    .child(
+                        div()
+                            .w(px(150.))
+                            .flex_shrink_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(1.))
+                            .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).child(*name))
+                            .child(div().text_size(px(10.5)).text_color(c(DIM)).child(format!("now: {now}"))),
+                    )
+                    .child(div().w(px(170.)).flex_shrink_0().text_size(px(12.)).text_color(c(MUTED)).child(saved.clone()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .when(speed.optimized, |d| d.text_color(c(TEXT)))
+                                    .when(!speed.optimized, |d| d.text_color(c(MUTED)))
+                                    .child(*optimized),
+                            )
+                            .child(badge(*kind, kind_color)),
+                    ),
+            );
+        }
+
+        let optimize_label = if speed.optimized { "Optimized" } else { "Optimize" };
+        let optimize_btn = if speed.optimized { btn_ghost("speed-optimize", optimize_label) } else { btn_primary("speed-optimize", optimize_label) }.on_click(
+            cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                if this.state.optimize {
+                    return;
+                }
+                this.prev_rate = Some(this.shared.monitor.mouse.rate);
+                this.edit(cx, |s| s.optimize = true);
+                this.runtime.send(crate::runtime::Command::SetSpeed(true));
+                this.toast(cx, "Optimize profile applied: 1 ms timer period, High priority, 0 ms input filter.");
+            }),
+        );
+        let revert_btn = btn_ghost("speed-revert", "Revert changes").on_click(cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+            if !this.state.optimize {
+                return;
+            }
+            let saved_hz = this.state.mouse.requested_rate_hz;
+            this.edit(cx, |s| s.optimize = false);
+            this.runtime.send(crate::runtime::Command::SetSpeed(false));
+            this.toast(cx, format!("Changes reverted. Sampling goal is back to {saved_hz} Hz."));
+        }));
+
+        let profile_chip = div()
+            .flex()
+            .items_center()
+            .gap(px(7.))
+            .child(dot(if speed.applied { GOOD } else { DIM }, 7.))
+            .child(
+                div()
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(if speed.applied { c(GOOD) } else { c(MUTED) })
+                    .child(if speed.applied {
+                        "Profile applied"
+                    } else if speed.optimized {
+                        "Waiting for the input layer"
+                    } else {
+                        "Default profile"
+                    }),
+            );
+        let speed_now = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(10.))
+            .mt(px(4.))
+            .child(profile_chip)
+            .child(
+                div()
+                    .text_size(px(11.5))
+                    .text_color(c(DIM))
+                    .child(format!(
+                        "Now: timer {} · priority {} · filter {} ms",
+                        speed.timer_period_ms.map(|p| format!("{p} ms period")).unwrap_or_else(|| "default".to_string()),
+                        speed.priority,
+                        speed.filter_ms
+                    )),
+            );
+
+        let speed_note: AnyElement = if speed.note.is_empty() {
+            div().into_any_element()
+        } else {
+            div().mt(px(9.)).child(note_box(speed.note.clone(), MUTED)).into_any_element()
+        };
+
+        let left_card = card()
+            .flex_1()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(h2("Noraway sampling"))
+                    .child(optimize_btn),
+            )
+            .child(div().flex().justify_center().mt(px(4.)).child(gauge(mon.mouse.rate, target, "LIVE INPUT RATE", source_label.to_string())))
+            .child(speed_now)
+            .child(section("Profile · saved · optimized", None))
+            .child(table)
+            .child(
+                div().mt(px(12.)).flex().flex_col().gap(px(8.)).child(note_box(
+                    "Applied for real on Windows: 1 ms timer period (Windows timer ticks 0.5 ms), High priority for the Noraway app, raw input monitoring, and a 0 ms trigger filter. Each one is measured above as “Now”.",
+                    MUTED,
+                ))
+                .child(note_box(
+                    "Guide only: Noraway cannot change mouse hardware. Sampling target, report rate and trigger travel are settings for your mouse software (for example Logitech G HUB). Noraway does not overclock anything.",
+                    WARN,
+                ))
+                .child(speed_note),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .mt(px(12.))
+                    .child(revert_btn)
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(c(DIM))
+                            .child(if host_enabled { "Macros are enabled." } else { "Macros are disabled." }),
+                    ),
+            );
+
+        // ----- right column -----
+        let helper_ok = mon.helper_connected;
+        let helper_text = if helper_ok {
+            "Raw Input monitor running".to_string()
+        } else {
+            mon.helper_error.clone().unwrap_or_else(|| "Input monitor not running".to_string())
+        };
+        let stat_box = |l: &'static str, v: String, sub: &'static str| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(3.))
+                .flex_1()
+                .p(px(11.))
+                .rounded(px(12.))
+                .bg(c(INSET))
+                .border_1()
+                .border_color(c(BORDER_SOFT))
+                .child(label(l))
+                .child(div().text_size(px(18.)).font_weight(FontWeight::BOLD).child(v))
+                .child(div().text_size(px(10.5)).text_color(c(DIM)).child(sub))
+        };
+        let perf_card = card().child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(8.))
+                .child(h2("Sampling performance"))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .text_size(px(11.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(if helper_ok { c(GOOD) } else { c(DIM) })
+                        .child(dot(if helper_ok { GOOD } else { DIM }, 6.))
+                        .child(helper_text),
+                ),
+        ).child(
+            div()
+                .flex()
+                .flex_row()
+                .gap(px(8.))
+                .mt(px(12.))
+                .child(stat_box("PREVIOUS RATE", self.prev_rate.map(|r| format_rate(r)).unwrap_or_else(|| "—".to_string()), "before the last Optimize"))
+                .child(stat_box("CURRENT TARGET", format_rate(target), "gauge goal"))
+                .child(stat_box("AVG. CHECK INTERVAL", format_gap(mon.mouse.avg_gap_ms), "between mouse reports")),
+        ).child(
+            div()
+                .mt(px(9.))
+                .text_size(px(11.5))
+                .text_color(c(DIM))
+                .line_height(px(17.))
+                .child(format!(
+                    "Peak mouse rate {} · {} mouse reports and {} key reports counted since start or last reset.",
+                    format_rate(mon.mouse.peak as f32),
+                    format_int(mon.mouse.total as f64),
+                    format_int(mon.keyboard.total as f64)
+                )),
+        );
+
+        // Device activity table
+        let status_for = |stat: &RateStat| -> &'static str {
+            if !mon.source.is_raw() {
+                "Offline"
+            } else if stat.rate > 0.0 {
+                "Online"
+            } else {
+                "Idle"
+            }
+        };
+        let pad_status = |connected: bool, rate: f32, has_event: bool| -> &'static str {
+            if !connected {
+                "Offline"
+            } else if has_event {
+                "Online"
+            } else {
+                "Idle"
+            }
+        };
+        let activity_row = |name: &'static str, sub: Option<String>, stat: &RateStat, status: &'static str| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(10.))
+                .py(px(7.))
+                .border_b_1()
+                .border_color(c(BORDER_SOFT))
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.))
+                        .child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).child(name))
+                        .when_some(sub, |d, s| d.child(div().text_size(px(10.5)).text_color(c(DIM)).truncate().child(s))),
+                )
+                .child(div().w(px(74.)).text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).child(format_int(stat.rate as f64)))
+                .child(div().w(px(82.)).text_size(px(12.)).text_color(c(MUTED)).child(format_gap(stat.avg_gap_ms)))
+                .child(div().w(px(74.)).text_size(px(12.)).text_color(c(MUTED)).child(format_int(stat.peak as f64)))
+                .child(div().w(px(70.)).flex().justify_end().child(activity_badge(status)))
+        };
+        let act_head = div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .px(px(10.))
+            .py(px(7.))
+            .border_b_1()
+            .border_color(c(BORDER_SOFT))
+            .child(div().flex_1().child(label("DEVICE")))
+            .child(div().w(px(74.)).child(label("LIVE/s")))
+            .child(div().w(px(82.)).child(label("AVG. GAP")))
+            .child(div().w(px(74.)).child(label("PEAK/s")))
+            .child(div().w(px(70.)).flex().justify_end().child(label("STATUS")));
+        let kb_stat = RateStat {
+            rate: gamepads.xbox.rate,
+            avg_gap_ms: gamepads.xbox.avg_gap_ms,
+            peak: gamepads.xbox.peak,
+            total: gamepads.xbox.total,
+            last_event_at: gamepads.xbox.last_event_at,
+        };
+        let ps_stat = RateStat {
+            rate: gamepads.playstation.rate,
+            avg_gap_ms: gamepads.playstation.avg_gap_ms,
+            peak: gamepads.playstation.peak,
+            total: gamepads.playstation.total,
+            last_event_at: gamepads.playstation.last_event_at,
+        };
+        let activity_card = card()
+            .mt(px(16.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(h2("Device activity"))
+                    .child(btn_small("reset-stats", "Reset stats", true).on_click(cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                        this.history.clear();
+                        this.runtime.send(crate::runtime::Command::ResetStats);
+                        this.toast(cx, "Stats reset.");
+                    }))),
+            )
+            .child(
+                div()
+                    .mt(px(12.))
+                    .rounded(px(12.))
+                    .bg(c(INSET))
+                    .border_1()
+                    .border_color(c(BORDER_SOFT))
+                    .overflow_hidden()
+                    .child(act_head)
+                    .child(activity_row("Mouse", detected_mouse.map(|d| d.name), &mon.mouse, status_for(&mon.mouse)))
+                    .child(activity_row("Keyboard", detected_keyboard.map(|d| d.name), &mon.keyboard, status_for(&mon.keyboard)))
+                    .child(activity_row(
+                        "Xbox",
+                        Some("XInput controllers".to_string()),
+                        &kb_stat,
+                        pad_status(gamepads.xbox.connected, gamepads.xbox.rate, gamepads.xbox.rate > 0.0),
+                    ))
+                    .child(activity_row(
+                        "PlayStation",
+                        Some("not read by XInput".to_string()),
+                        &ps_stat,
+                        pad_status(gamepads.playstation.connected, gamepads.playstation.rate, gamepads.playstation.rate > 0.0),
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .mt(px(12.))
+                    .child(label("MOUSE ACTIVITY — LAST 6 SECONDS"))
+                    .child(div().text_size(px(11.5)).text_color(c(MUTED)).child(format_rate(mon.mouse.rate))),
+            )
+            .child(div().mt(px(6.)).child(sparkline(&self.history, 0xf1f2f4)))
+            .child(
+                div()
+                    .mt(px(8.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(5.))
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(c(DIM))
+                            .line_height(px(17.))
+                            .child("Numbers come from one raw input report per device event. Move the mouse to see the rate; a 1000 Hz mouse reports about 1,000 events per second while it moves."),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(c(DIM))
+                            .line_height(px(17.))
+                            .child("Xbox and PlayStation rows count real button presses from the controller. Xbox-compatible pads are read through XInput; PlayStation and Switch pads are not reported as their own family, so the PlayStation row shows “Offline” unless a tool exposes the pad as an Xbox controller."),
+                    ),
+            );
+
+        div()
+            .flex()
+            .flex_row()
+            .items_start()
+            .gap(px(16.))
+            .child(left_card)
+            .child(div().flex().flex_col().w(px(480.)).flex_shrink_0().child(perf_card).child(activity_card))
+            .into_any_element()
+    }
+}

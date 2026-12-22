@@ -1,0 +1,490 @@
+//! Optimizer screen: Fortnite and Rocket League cards, live status, Rocket League
+//! tips and the auto start / auto stop description.
+
+use gpui::prelude::*;
+use gpui::*;
+use noraway_core::optimizer::{
+    describe_optimizer_error, io_label, mem_label, needs_admin, phase_label, priority_class_name,
+};
+use noraway_core::types::*;
+
+use crate::runtime::Command;
+use super::theme::*;
+use super::widgets::*;
+use super::{NorawayApp, Picker};
+
+const ROCKET_LEAGUE_TIPS: [(&str, &str); 7] = [
+    (
+        "Turn on Windows Game Mode",
+        "Windows Settings → Gaming → Game Mode → On. Windows then gives the game a little more CPU and GPU attention.",
+    ),
+    (
+        "Set the FPS cap and V-Sync in the game",
+        "In Rocket League: Settings → Video. Try a Frame Rate Limit that matches your monitor (for example 144 or 240) and test V-Sync on and off. A stutter-free cap often feels smoother than the highest possible FPS.",
+    ),
+    (
+        "Pick the right display mode",
+        "In Rocket League: Settings → Video → Window Mode. Try Fullscreen or Borderless; keep the in-game resolution equal to your monitor resolution.",
+    ),
+    (
+        "Close background apps",
+        "Close web browsers, downloads, recorders and other heavy apps before you play, or close them when you are in a match.",
+    ),
+    (
+        "Check your monitor refresh rate",
+        "Windows Settings → System → Display → Advanced display: set the real refresh rate of your monitor (for example 144 Hz or 240 Hz).",
+    ),
+    (
+        "Update your graphics driver",
+        "Install the newest driver from NVIDIA, AMD or Intel with its own app. Driver updates often fix stutter more than any priority change.",
+    ),
+    (
+        "Windows power plan by hand",
+        "If you do not use the power plan switch in this app: Control Panel → Power Options → High performance. The Rocket League switch above can do this for you while the game runs and put the old plan back after.",
+    ),
+];
+
+impl NorawayApp {
+    fn update_optimizer(&mut self, cx: &mut Context<Self>, game: OptimizerGameId, f: impl FnOnce(&mut GameOptimizerSettings)) {
+        self.edit(cx, |s| match game {
+            OptimizerGameId::Fortnite => {
+                let mut g = GameOptimizerSettings::from(&s.optimizer);
+                f(&mut g);
+                s.optimizer = FortniteOptimizerSettings {
+                    enabled: g.enabled,
+                    priority: g.priority,
+                    io_memory: g.io_memory,
+                    lower_noraway: g.lower_noraway,
+                };
+            }
+            OptimizerGameId::RocketLeague => {
+                let mut g = GameOptimizerSettings::from(&s.rocket_league_optimizer);
+                f(&mut g);
+                s.rocket_league_optimizer = RocketLeagueOptimizerSettings {
+                    enabled: g.enabled,
+                    priority: g.priority,
+                    io_memory: g.io_memory,
+                    lower_noraway: g.lower_noraway,
+                    power_plan: g.power_plan,
+                };
+            }
+        });
+        let updated = match game {
+            OptimizerGameId::Fortnite => GameOptimizerSettings::from(&self.state.optimizer),
+            OptimizerGameId::RocketLeague => GameOptimizerSettings::from(&self.state.rocket_league_optimizer),
+        };
+        self.runtime.send(Command::SetOptimizer(game, updated));
+    }
+
+    fn game_card(&mut self, cx: &mut Context<Self>, game: OptimizerGameId, settings: GameOptimizerSettings, status: &OptimizerStatus) -> AnyElement {
+        let label = game.label();
+        let is_rocket = game == OptimizerGameId::RocketLeague;
+        let id = if is_rocket { "rocket-league" } else { "fortnite" };
+        let done_count = status.actions.iter().filter(|a| a.done).count();
+        let phase = phase_label(status);
+        let tone = if status.admin_required || status.phase == OptimizerPhase::Error {
+            WARN
+        } else if status.active {
+            GOOD
+        } else if status.enabled {
+            MUTED
+        } else {
+            DIM
+        };
+
+        let lede = format!(
+            "While {label} runs, Noraway raises the priority of the {label} game process so Windows gives it CPU time first, and lowers its own priority so it takes no CPU from the game.{} Noraway finds the game by process name only. It puts every value back when the game closes, when the switch goes off, or when Noraway closes.",
+            if is_rocket { " It can also switch the Windows power plan to High performance and put the old plan back after." } else { "" }
+        );
+
+        let enabled_toggle = toggle(
+            format!("opt-enable-{id}"),
+            format!("Optimize while {label} runs"),
+            Some(format!("Automatic: starts when {label} starts, stops when {label} closes.").into()),
+            settings.enabled,
+        )
+        .on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+            let on = match game {
+                OptimizerGameId::Fortnite => !this.state.optimizer.enabled,
+                OptimizerGameId::RocketLeague => !this.state.rocket_league_optimizer.enabled,
+            };
+            this.update_optimizer(cx, game, |g| g.enabled = on);
+            this.toast(
+                cx,
+                if on {
+                    format!("{label} optimizer is on. Noraway watches for {label} now.")
+                } else {
+                    format!("{label} optimizer is off. Any change made for {label} is put back.")
+                },
+            );
+        }));
+
+        let safety_line = if is_rocket {
+            "Only process priority, Noraway's own priority and (if enabled) the Windows power plan change. No Rocket League files, config or registry are touched."
+        } else {
+            "Only process priority and Noraway's own priority change. No Fortnite files, config or registry are touched."
+        };
+
+        let mut prio_seg = seg_group();
+        for p in [OptimizerPriority::High, OptimizerPriority::AboveNormal] {
+            prio_seg = prio_seg.child(seg_item(format!("opt-prio-{id}-{}", p.label()), p.label(), settings.priority == p).on_click(
+                cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                    this.update_optimizer(cx, game, |g| g.priority = p);
+                }),
+            ));
+        }
+
+        let io_toggle = toggle(
+            format!("opt-io-{id}"),
+            "Raise I/O and memory priority too",
+            Some(format!("I/O priority High and memory priority High for {label} while it runs.").into()),
+            settings.io_memory,
+        )
+        .on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+            let on = match game {
+                OptimizerGameId::Fortnite => !this.state.optimizer.io_memory,
+                OptimizerGameId::RocketLeague => !this.state.rocket_league_optimizer.io_memory,
+            };
+            this.update_optimizer(cx, game, |g| g.io_memory = on);
+        }));
+        let lower_toggle = toggle(
+            format!("opt-lower-{id}"),
+            "Lower Noraway's own priority while the game runs",
+            Some(format!("Noraway goes to Below normal, then back when {label} closes.").into()),
+            settings.lower_noraway,
+        )
+        .on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+            let on = match game {
+                OptimizerGameId::Fortnite => !this.state.optimizer.lower_noraway,
+                OptimizerGameId::RocketLeague => !this.state.rocket_league_optimizer.lower_noraway,
+            };
+            this.update_optimizer(cx, game, |g| g.lower_noraway = on);
+        }));
+        let mut toggles = div().flex().flex_col().gap(px(12.));
+        toggles = toggles.child(io_toggle).child(lower_toggle);
+        if is_rocket {
+            toggles = toggles.child(
+                toggle(
+                    "opt-power-rocket-league",
+                    "Also switch Windows to High performance power plan",
+                    Some("Windows system power setting, not a game change. The old power plan comes back when Rocket League closes, when the switch goes off, or when Noraway closes. Usually needs administrator rights; the status row says if Windows refused it.".into()),
+                    settings.power_plan,
+                )
+                .on_click(cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                    let on = !this.state.rocket_league_optimizer.power_plan;
+                    this.update_optimizer(cx, OptimizerGameId::RocketLeague, |g| g.power_plan = on);
+                })),
+            );
+        }
+
+        let mut actions = div().flex().flex_col().gap(px(7.));
+        for a in &status.actions {
+            actions = actions.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(9.))
+                    .child(dot(if a.done { GOOD } else { DIM }, 7.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(11.5))
+                            .text_color(if a.done { c(TEXT) } else { c(MUTED) })
+                            .line_height(px(17.))
+                            .child(a.label.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.5))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(if a.done { c(GOOD) } else { c(DIM) })
+                            .child(if a.done { "On" } else { "Idle" }),
+                    ),
+            );
+        }
+
+        let note_el: AnyElement = if status.note.is_empty() {
+            div().into_any_element()
+        } else {
+            let mut text = String::new();
+            if status.note != "—" {
+                text.push_str(&status.note);
+            }
+            if status.admin_required || needs_admin(status.error_code) {
+                if let Some(code) = status.error_code {
+                    text = describe_optimizer_error(Some(code));
+                }
+                text.push_str(" Start Noraway as administrator (right-click Noraway → “Run as administrator”), or use an elevated shortcut. Noraway keeps watching and tries again every 5 seconds.");
+            }
+            div().mt(px(9.)).child(note_box(text, if status.admin_required || needs_admin(status.error_code) { WARN } else { MUTED })).into_any_element()
+        };
+
+        let safety_note = if is_rocket {
+            "No game files touched. Only process priority, Noraway's own priority and (if enabled) the Windows power plan change. No Rocket League files, config or registry are touched. Noraway does not edit, delete, move or add any file in the Rocket League folder, changes no Rocket League, Epic or Steam config or registry key, and does not inject code, hook the game, or read or write game memory. The power plan switch only selects a built-in Windows power plan and puts your old plan back after."
+        } else {
+            "No game files touched. Only process priority and Noraway's own priority change. No Fortnite files, config or registry are touched. Noraway does not edit, delete, move or add any file in the Fortnite folder, changes no Fortnite or Epic config or registry key, and does not inject code, hook the game, or read or write game memory."
+        };
+
+        card()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.))
+                    .child(h2(format!("{label} optimizer")))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(c(tone))
+                            .child(dot(tone, 6.))
+                            .child(phase),
+                    ),
+            )
+            .child(div().mt(px(8.)).text_size(px(11.5)).text_color(c(MUTED)).line_height(px(17.)).child(lede))
+            .child(div().mt(px(12.)).p(px(13.)).rounded(px(12.)).bg(c(INSET)).border_1().border_color(c(BORDER_SOFT)).child(enabled_toggle))
+            .child(
+                div()
+                    .mt(px(8.))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(7.))
+                    .child(dot(GOOD, 6.))
+                    .child(div().flex_1().text_size(px(11.)).text_color(c(MUTED)).child(safety_line)),
+            )
+            .child(section(&format!("{} CPU PRIORITY", label.to_uppercase()), None))
+            .child(prio_seg)
+            .child(div().mt(px(12.)).flex().flex_col().gap(px(12.)).child(toggles))
+            .child(section("WHAT NORAWAY DOES WHILE ACTIVE", Some(format!("{done_count} ACTIVE"))))
+            .child(div().p(px(13.)).rounded(px(12.)).bg(c(INSET)).border_1().border_color(c(BORDER_SOFT)).child(actions))
+            .child(note_el)
+            .child(div().mt(px(9.)).child(note_box(safety_note, WARN)))
+            .child(div().mt(px(9.)).child(note_box(
+                "Honest limit: raising priority can give only a small FPS or smoothness change. It does not remove CPU or GPU bottlenecks. Without administrator rights Windows can refuse the priority change or the power plan switch; the screen then says so plainly.",
+                MUTED,
+            )))
+            .into_any_element()
+    }
+
+    fn status_card(&self, status: &OptimizerStatus, settings: GameOptimizerSettings) -> AnyElement {
+        let label = status.game_id.label();
+        let game = status.game.as_ref();
+        let phase = phase_label(status);
+        let mut rows: Vec<(String, String, String, &'static str)> = Vec::new();
+        rows.push(("State".into(), phase, "Read from the Windows input layer".into(), ""));
+        rows.push((
+            format!("{label} process"),
+            game.map(|g| format!("{} (PID {})", g.name, g.pid)).unwrap_or_else(|| "Not running".to_string()),
+            "Found by process name only. No folder is scanned.".into(),
+            "",
+        ));
+        rows.push((
+            "CPU priority now".into(),
+            game.map(|g| {
+                let now = priority_class_name(g.priority);
+                if g.original_priority != now {
+                    format!("{now} (was {})", g.original_priority)
+                } else {
+                    now
+                }
+            })
+            .unwrap_or_else(|| format!("Goal: {} when the game starts", status.target_priority)),
+            "Set with SetPriorityClass and read back from Windows".into(),
+            "",
+        ));
+        rows.push((
+            "Main thread priority".into(),
+            game.map(|g| if g.thread_changed { "Above normal".to_string() } else { "Not changed".to_string() }).unwrap_or_else(|| "Not changed".to_string()),
+            "Only threads that run at Normal today are raised".into(),
+            "",
+        ));
+        rows.push((
+            "I/O priority".into(),
+            if settings.io_memory {
+                game.map(|g| io_label(g.io_now).to_string()).unwrap_or_else(|| "Goal: High".to_string())
+            } else {
+                "Off".to_string()
+            },
+            if settings.io_memory { "NtSetInformationProcess, ProcessIoPriority".into() } else { "Turn on “Raise I/O and memory priority too”".into() },
+            "",
+        ));
+        rows.push((
+            "Memory priority".into(),
+            if settings.io_memory {
+                game.map(|g| mem_label(g.memory_now).to_string()).unwrap_or_else(|| "Goal: High".to_string())
+            } else {
+                "Off".to_string()
+            },
+            if settings.io_memory { "SetProcessInformation, ProcessMemoryPriority".into() } else { "Turn on “Raise I/O and memory priority too”".into() },
+            "",
+        ));
+        rows.push((
+            "Noraway app + helper".into(),
+            if settings.lower_noraway {
+                if game.map(|g| g.lowered_own).unwrap_or(false) {
+                    "Below normal".to_string()
+                } else {
+                    format!("Normal until {label} starts")
+                }
+            } else {
+                "Not changed".to_string()
+            },
+            if settings.lower_noraway {
+                format!("Lowered while {label} runs so Noraway takes no CPU from the game")
+            } else {
+                "Noraway keeps Normal priority (the toggle is off)".into()
+            },
+            "",
+        ));
+        if status.power_plan_supported {
+            if let Some(plan) = &status.power_plan {
+                rows.push((
+                    "Windows power plan".into(),
+                    if plan.wanted {
+                        if plan.original.is_empty() { plan.current.clone() } else { format!("{} (was {})", plan.current, plan.original) }
+                    } else {
+                        "Off".to_string()
+                    },
+                    if plan.wanted {
+                        "Windows system power setting. The old plan goes back when the game or switch stops.".into()
+                    } else {
+                        "Turn on “Also switch Windows to High performance power plan”".into()
+                    },
+                    "",
+                ));
+            }
+        }
+
+        let mut table = div().flex().flex_col().mt(px(12.)).rounded(px(12.)).bg(c(INSET)).border_1().border_color(c(BORDER_SOFT)).overflow_hidden();
+        table = table.child(
+            div()
+                .flex()
+                .items_center()
+                .px(px(12.))
+                .py(px(7.))
+                .border_b_1()
+                .border_color(c(BORDER_SOFT))
+                .child(div().w(px(210.)).flex_shrink_0().child(label("ITEM")))
+                .child(div().flex_1().child(label("NOW"))),
+        );
+        for (i, (name, value, hint, _)) in rows.iter().enumerate() {
+            table = table.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .px(px(12.))
+                    .py(px(8.))
+                    .when(i % 2 == 1, |d| d.bg(ca(0xffffff, 0.015)))
+                    .child(
+                        div()
+                            .w(px(210.))
+                            .flex_shrink_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(1.))
+                            .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child(name.clone()))
+                            .child(div().text_size(px(10.5)).text_color(c(DIM)).line_height(px(14.)).child(hint.clone())),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .when(status.active, |d| d.text_color(c(TEXT)))
+                            .when(!status.active, |d| d.text_color(c(MUTED)))
+                            .child(value.clone()),
+                    ),
+            );
+        }
+
+        card()
+            .mt(px(16.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(h2(format!("Live status · {label}")))
+                    .child(badge("Windows input layer", if status.active { GOOD } else { DIM })),
+            )
+            .child(table)
+            .into_any_element()
+    }
+
+    pub fn optimizer_screen(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let f_settings = GameOptimizerSettings::from(&self.state.optimizer);
+        let r_settings = GameOptimizerSettings::from(&self.state.rocket_league_optimizer);
+        let f_status = self.shared.optimizer[OptimizerGameId::Fortnite.index()].clone();
+        let r_status = self.shared.optimizer[OptimizerGameId::RocketLeague.index()].clone();
+        let any_active = f_status.phase == OptimizerPhase::Active || r_status.phase == OptimizerPhase::Active;
+
+        let f_card = self.game_card(cx, OptimizerGameId::Fortnite, f_settings.clone(), &f_status);
+        let r_card = self.game_card(cx, OptimizerGameId::RocketLeague, r_settings.clone(), &r_status);
+        let f_status_card = self.status_card(&f_status, f_settings);
+        let r_status_card = self.status_card(&r_status, r_settings);
+
+        let mut tips = div().flex().flex_col().gap(px(10.));
+        for (title, body) in ROCKET_LEAGUE_TIPS {
+            tips = tips.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.))
+                    .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child(title))
+                    .child(div().text_size(px(11.5)).text_color(c(MUTED)).line_height(px(17.)).child(body)),
+            );
+        }
+        let tips_card = card().mt(px(16.)).child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(h2("Rocket League tips"))
+                .child(badge("Read-only advice", MUTED)),
+        ).child(
+            div()
+                .mt(px(6.))
+                .text_size(px(11.5))
+                .text_color(c(MUTED))
+                .child("Safe, reversible things you can do yourself for smoother Rocket League play. Noraway does not change any of these for you."),
+        ).child(div().mt(px(10.)).child(tips));
+
+        let step = |strong: &'static str, text: &'static str, tone: u32| {
+            div()
+                .flex()
+                .flex_row()
+                .items_start()
+                .gap(px(9.))
+                .child(div().mt(px(6.)).child(dot(tone, 6.)))
+                .child(div().flex_1().text_size(px(11.5)).text_color(c(MUTED)).line_height(px(17.)).child(format!("{strong} {text}")))
+        };
+        let steps_card = card().mt(px(16.)).child(h2("Auto start and auto stop")).child(
+            div()
+                .mt(px(12.))
+                .flex()
+                .flex_col()
+                .gap(px(9.))
+                .child(step("Game starts:", "Noraway finds the game process by name within about 0.1 s and raises its priority (and, for Rocket League, switches the power plan if that switch is on). A small status appears here and on the chip.", if any_active { GOOD } else { DIM }))
+                .child(step("Game closes:", "every changed value goes back to the original CPU, thread, I/O and memory priority, the old Windows power plan comes back (Rocket League), and Noraway's own priority comes back too.", DIM))
+                .child(step("Switch goes off:", "changes for that game stop at once and the original values come back. The other game keeps its own switch and settings.", DIM))
+                .child(step("Noraway closes:", "the original values are restored before the app exits and again when the input layer stops.", DIM))
+                .child(step("Crash:", "while a boost is active, the original values (and the old power plan for Rocket League) are saved in noraway-state.json. The next start checks the process name and restores them if the game is still running; a saved power plan is always put back.", MUTED)),
+        );
+
+        let _ = Picker::TriggerKey;
+        div()
+            .flex()
+            .flex_row()
+            .items_start()
+            .gap(px(16.))
+            .child(div().flex().flex_col().flex_1().gap(px(16.)).child(f_card).child(r_card))
+            .child(div().flex().flex_col().w(px(520.)).flex_shrink_0().child(f_status_card).child(r_status_card).child(tips_card).child(steps_card))
+            .into_any_element()
+    }
+}
