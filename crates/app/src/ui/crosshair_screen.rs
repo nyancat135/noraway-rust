@@ -185,8 +185,8 @@ impl NorawayApp {
     fn thumb_canvas(cfg: &CrosshairConfig, scale: f32) -> AnyElement {
         let cfg = cfg.clone();
         div()
-            .size(px(54.))
-            .rounded(px(9.))
+            .size(px(54.0))
+            .rounded(px(9.0))
             .bg(linear_gradient(
                 160.0,
                 linear_color_stop(c(0x1a1b1f), 0.0),
@@ -279,8 +279,8 @@ impl NorawayApp {
         let stage = div()
             .relative()
             .w_full()
-            .h(px(330.))
-            .rounded(px(16.))
+            .h(px(330.0))
+            .rounded(px(16.0))
             .overflow_hidden()
             .border_1()
             .border_color(c(BORDER))
@@ -289,11 +289,11 @@ impl NorawayApp {
             .child(
                 div()
                     .absolute()
-                    .left(px(12.))
-                    .bottom(px(12.))
-                    .px(px(10.))
-                    .py(px(5.))
-                    .rounded(px(999.))
+                    .left(px(12.0))
+                    .bottom(px(12.0))
+                    .px(px(10.0))
+                    .py(px(5.0))
+                    .rounded(px(999.0))
                     .bg(ca(if preview == CrosshairPreviewMode::Bright { 0xfffffff0 } else { 0x0d0d0fcc }, 0.85))
                     .text_size(px(10.5))
                     .font_weight(FontWeight::BOLD)
@@ -303,10 +303,10 @@ impl NorawayApp {
 
         let preset_name = active_preset.as_ref().map(|p| p.name.clone()).unwrap_or_else(|| "Custom crosshair".to_string());
         let caption = div()
-            .mt(px(10.))
+            .mt(px(10.0))
             .text_size(px(11.5))
             .text_color(c(DIM))
-            .line_height(px(17.))
+            .line_height(px(17.0))
             .child(format!(
                 "Live preview of {preset_name}. Pick a preset or change any value and the preview updates at once. Switch between the game scene, a dark background and a bright background to judge the crosshair. The outline flips to the opposite tone so it stays visible on dark and bright areas."
             ));
@@ -326,10 +326,10 @@ impl NorawayApp {
         let toggle_box = div()
             .flex()
             .flex_col()
-            .gap(px(10.))
-            .mt(px(12.))
-            .p(px(14))
-            .rounded(px(12.))
+            .gap(px(10.0))
+            .mt(px(12.0))
+            .p(px(14.0))
+            .rounded(px(12.0))
             .bg(c(INSET))
             .border_1()
             .border_color(c(BORDER_SOFT))
@@ -338,7 +338,7 @@ impl NorawayApp {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(10.))
+                    .gap(px(10.0))
                     .child(badge(if enabled { "Overlay ON" } else { "Overlay OFF" }, if enabled { GOOD } else { DIM }))
                     .child(
                         div()
@@ -357,10 +357,10 @@ impl NorawayApp {
                 .flex()
                 .items_center()
                 .justify_between()
-                .gap(px(12.))
+                .gap(px(12.0))
                 .child(h2("Crosshair"))
                 .child(mode_seg),
-        ).child(div().mt(px(12.)).child(stage)).child(caption).child(toggle_box).child(div().mt(px(12.)).child(ban_note));
+        ).child(div().mt(px(12.0)).child(stage)).child(caption).child(toggle_box).child(div().mt(px(12.0)).child(ban_note));
 
         // ===== presets card =====
         let custom_id = noraway_core::crosshair::CUSTOM_CROSSHAIR_ID.to_string();
@@ -369,9 +369,9 @@ impl NorawayApp {
             .flex()
             .flex_col()
             .items_center()
-            .gap(px(5.))
-            .p(px(6.))
-            .rounded(px(12.))
+            .gap(px(5.0))
+            .p(px(6.0))
+            .rounded(px(12.0))
             .border_1()
             .border_color(if custom { c(ACCENT) } else { ca(ACCENT, 0.0) })
             .bg(if custom { c(0x23242b) } else { ca(ACCENT, 0.0) })
@@ -386,21 +386,21 @@ impl NorawayApp {
             }))
             .child(
                 div()
-                    .size(px(54.))
+                    .size(px(54.0))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(px(9.))
+                    .rounded(px(9.0))
                     .bg(c(0x131418))
                     .border_1()
                     .border_color(c(0x23242a))
-                    .text_size(px(11.))
+                    .text_size(px(11.0))
                     .font_weight(FontWeight::BOLD)
                     .text_color(c(if custom { ACCENT } else { MUTED }))
                     .child("Custom"),
             )
-            .child(div().w(px(82.)).text_center().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).truncate().child("Custom"));
-        let mut tiles = div().flex().flex_row().flex_wrap().gap(px(6.)).mt(px(12.)).child(custom_tile);
+            .child(div().w(px(82.0)).text_center().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).truncate().child("Custom"));
+        let mut tiles = div().flex().flex_row().flex_wrap().gap(px(6.0)).mt(px(12.0)).child(custom_tile);
         for p in &presets {
             let active = xh.selected_id == p.id;
             let pid = p.id.clone();
@@ -412,9 +412,9 @@ impl NorawayApp {
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap(px(5.))
-                    .p(px(6.))
-                    .rounded(px(12.))
+                    .gap(px(5.0))
+                    .p(px(6.0))
+                    .rounded(px(12.0))
                     .border_1()
                     .border_color(if active { c(ACCENT) } else { ca(ACCENT, 0.0) })
                     .bg(if active { c(0x23242b) } else { ca(ACCENT, 0.0) })
@@ -429,7 +429,7 @@ impl NorawayApp {
                     .child(thumb)
                     .child(
                         div()
-                            .w(px(82.))
+                            .w(px(82.0))
                             .text_center()
                             .text_size(px(10.5))
                             .font_weight(FontWeight::SEMIBOLD)
@@ -439,7 +439,7 @@ impl NorawayApp {
                     ),
             );
         }
-        let presets_card = card().mt(px(16.)).child(
+        let presets_card = card().mt(px(16.0)).child(
             div()
                 .flex()
                 .items_center()
@@ -448,10 +448,10 @@ impl NorawayApp {
                 .child(badge(format!("{} ready-made", presets.len()), MUTED)),
         ).child(
             div()
-                .mt(px(6.))
+                .mt(px(6.0))
                 .text_size(px(11.5))
                 .text_color(c(DIM))
-                .line_height(px(17.))
+                .line_height(px(17.0))
                 .child("Click a preset to use it at once. Shapes: dot, plus, cross, T-shape, circle, circle with dot, chevron, brackets, triangle and X — in white, black, green, red, cyan, yellow and pink, small to large, with an outline that works on dark and bright scenes."),
         ).child(tiles);
 
@@ -464,14 +464,14 @@ impl NorawayApp {
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .gap(px(10.))
-                .mt(px(10.))
+                .gap(px(10.0))
+                .mt(px(10.0))
                 .child(
                     div()
                         .flex_1()
                         .text_size(px(11.5))
                         .text_color(c(MUTED))
-                        .line_height(px(16.))
+                        .line_height(px(16.0))
                         .child(format!("You are using {pname}. Change any value below to make a custom copy, or copy it first.")),
                 )
                 .child(btn_small("xh-copy-preset", "Copy to custom", false).flex_shrink_0().on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
@@ -488,8 +488,8 @@ impl NorawayApp {
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .gap(px(10.))
-                .mt(px(10.))
+                .gap(px(10.0))
+                .mt(px(10.0))
                 .child(
                     div()
                         .flex_1()
@@ -508,7 +508,7 @@ impl NorawayApp {
                 .into_any_element()
         };
 
-        let mut shape_grid = div().flex().flex_row().flex_wrap().gap(px(6.));
+        let mut shape_grid = div().flex().flex_row().flex_wrap().gap(px(6.0));
         for (shape, s_label) in CROSSHAIR_SHAPES {
             let active = cfg.shape == shape;
             shape_grid = shape_grid.child(
@@ -540,7 +540,7 @@ impl NorawayApp {
             this.edit_custom(cx, |cfg| cfg.dot = dot);
         }));
         let dot_slider = self.slider(cx, SliderId::DotSize, "Dot size");
-        let dot_row = div().flex().flex_row().items_center().gap(px(14.)).child(dot_toggle).child(boxed().w(px(220.)).child(dot_slider));
+        let dot_row = div().flex().flex_row().items_center().gap(px(14.0)).child(dot_toggle).child(boxed().w(px(220.0)).child(dot_slider));
 
         let arm_top = self.slider(cx, SliderId::ArmTop, "Top arm");
         let arm_bottom = self.slider(cx, SliderId::ArmBottom, "Bottom arm");
@@ -560,17 +560,17 @@ impl NorawayApp {
             this.edit_custom(cx, |cfg| cfg.outline = on);
         }));
         let outline_slider = self.slider(cx, SliderId::OutlineThickness, "Outline thickness");
-        let outline_row = div().flex().flex_row().items_center().gap(px(14.)).child(outline_toggle).child(boxed().w(px(220.)).child(outline_slider));
+        let outline_row = div().flex().flex_row().items_center().gap(px(14.0)).child(outline_toggle).child(boxed().w(px(220.0)).child(outline_slider));
 
-        let mut color_row = div().flex().flex_row().flex_wrap().items_center().gap(px(7.));
+        let mut color_row = div().flex().flex_row().flex_wrap().items_center().gap(px(7.0));
         for (id, c_label, hex) in CROSSHAIR_COLORS {
             let active = cfg.color.eq_ignore_ascii_case(hex);
             let hex_owned = hex.to_string();
             color_row = color_row.child(
                 div()
                     .id(format!("xh-color-{id}"))
-                    .size(px(26.))
-                    .rounded(px(999.))
+                    .size(px(26.0))
+                    .rounded(px(999.0))
                     .bg(crosshair_color(hex, 1.0))
                     .border_2()
                     .border_color(if active { c(ACCENT) } else { c(0x3a3b42) })
@@ -602,25 +602,25 @@ impl NorawayApp {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(10.))
-                .child(div().flex().flex_row().gap(px(10.)).child(boxed().flex_1().child(arm_top)).child(boxed().flex_1().child(arm_bottom)))
-                .child(div().flex().flex_row().gap(px(10.)).child(boxed().flex_1().child(arm_left)).child(boxed().flex_1().child(arm_right)))
-                .child(div().flex().flex_row().gap(px(10.)).child(boxed().flex_1().child(thickness_slider)).child(boxed().flex_1().child(gap_slider))),
+                .gap(px(10.0))
+                .child(div().flex().flex_row().gap(px(10.0)).child(boxed().flex_1().child(arm_top)).child(boxed().flex_1().child(arm_bottom)))
+                .child(div().flex().flex_row().gap(px(10.0)).child(boxed().flex_1().child(arm_left)).child(boxed().flex_1().child(arm_right)))
+                .child(div().flex().flex_row().gap(px(10.0)).child(boxed().flex_1().child(thickness_slider)).child(boxed().flex_1().child(gap_slider))),
         ).child(divider()).child(section("Outline", None)).child(outline_row).child(divider()).child(section("Colour", Some(cfg.color.to_uppercase()))).child(color_row).child(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(10.))
-                .mt(px(12.))
-                .child(div().flex().flex_row().gap(px(10.)).child(boxed().flex_1().child(opacity_slider)).child(boxed().flex_1().child(rotation_slider)))
-                .child(div().flex().flex_row().gap(px(10.)).child(boxed().flex_1().child(scale_slider)).child(
+                .gap(px(10.0))
+                .mt(px(12.0))
+                .child(div().flex().flex_row().gap(px(10.0)).child(boxed().flex_1().child(opacity_slider)).child(boxed().flex_1().child(rotation_slider)))
+                .child(div().flex().flex_row().gap(px(10.0)).child(boxed().flex_1().child(scale_slider)).child(
                     div()
                         .flex_1()
                         .flex()
                         .items_center()
                         .text_size(px(11.5))
                         .text_color(c(DIM))
-                        .line_height(px(17.))
+                        .line_height(px(17.0))
                         .child("Gap moves the arms away from the center. Scale multiplies the whole crosshair. Rotation turns it in degrees."),
                 )),
         );
@@ -630,16 +630,16 @@ impl NorawayApp {
             div()
                 .flex()
                 .flex_row()
-                .gap(px(7.))
+                .gap(px(7.0))
                 .items_start()
-                .child(div().mt(px(7.)).child(dot(MUTED, 4.)))
+                .child(div().mt(px(7.0)).child(dot(MUTED, 4.0)))
                 .child(
                     div()
                         .flex_1()
-                        .child(div().text_size(px(11.5)).text_color(c(MUTED)).line_height(px(17.)).child(format!("{strong} {text}"))),
+                        .child(div().text_size(px(11.5)).text_color(c(MUTED)).line_height(px(17.0)).child(format!("{strong} {text}"))),
                 )
         };
-        let overlay_card = card().mt(px(16.)).child(
+        let overlay_card = card().mt(px(16.0)).child(
             div()
                 .flex()
                 .items_center()
@@ -647,40 +647,40 @@ impl NorawayApp {
                 .child(h2("How the overlay works"))
                 .child(badge("Windows overlay", GOOD)),
         ).child(
-            div().mt(px(10.)).child(note_box(
+            div().mt(px(10.0)).child(note_box(
                 "Real overlay window: Noraway opens a separate transparent window without a frame. It is always on top, never takes focus, ignores the mouse and keyboard (clicks and keys go through to the game) and has no taskbar button. It sits in the center of the primary screen. Exclusive fullscreen games can still cover it; use windowed or borderless fullscreen.",
                 MUTED,
             )),
         ).child(
-            div().mt(px(8.)).child(note_box(
+            div().mt(px(8.0)).child(note_box(
                 "This window is a small raw Win32 layered window on its own thread, not a GPUI window. GPUI has no click-through transparent window on Windows, so only the overlay uses raw Win32 calls; the mask is made by a pure Rust anti-aliased rasteriser.",
                 MUTED,
             )),
         ).child(
             div()
-                .mt(px(8.))
-                .p(px(12))
-                .rounded(px(12.))
+                .mt(px(8.0))
+                .p(px(12.0))
+                .rounded(px(12.0))
                 .bg(c(INSET))
                 .border_1()
                 .border_color(c(BORDER_SOFT))
                 .flex()
                 .flex_col()
-                .gap(px(6.))
+                .gap(px(6.0))
                 .child(label("What is and is not protected"))
                 .child(bullet("Fully external:", "Noraway only draws a transparent window above the screen. It does not inject into the game, does not read game memory, does not hook the game, and puts no files in the game folder or renamed game files."))
                 .child(bullet("Screen capture (Windows 10 version 2004 and newer):", "Noraway asks Windows to keep the overlay out of screen captures with SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE). Screen shares, recordings and clips should not show the crosshair. On older Windows versions the overlay falls back to a black box in captures when Windows allows it."))
                 .child(bullet("Never in front as an active window:", "the overlay cannot take focus, has no taskbar button, and takes no mouse or keyboard input."))
                 .child(bullet("Not protected:", "Noraway cannot hide the app from anti-cheat tools and does not promise that the overlay is undetectable. A crosshair overlay can still break the rules of competitive games and lead to a ban. Exclusive fullscreen games can cover it.")),
         ).child(
-            div().mt(px(8.)).child(note_box(
+            div().mt(px(8.0)).child(note_box(
                 "Saved: the selected preset, your custom values, the preview choice and the on/off state are saved with the rest of your Noraway settings and come back after a restart.",
                 MUTED,
             )),
         ).child(
             div()
-                .mt(px(8.))
-                .text_size(px(11.))
+                .mt(px(8.0))
+                .text_size(px(11.0))
                 .text_color(c(DIM))
                 .child("Crosshair presets, custom editor and overlay are original work of this Rust edition (MIT licence, made for nyancat135). See the README credits."),
         );
@@ -689,9 +689,9 @@ impl NorawayApp {
             .flex()
             .flex_row()
             .items_start()
-            .gap(px(16.))
+            .gap(px(16.0))
             .child(div().flex().flex_col().flex_1().child(preview_card).child(presets_card))
-            .child(div().flex().flex_col().w(px(520.)).flex_shrink_0().child(custom_card).child(overlay_card))
+            .child(div().flex().flex_col().w(px(520.0)).flex_shrink_0().child(custom_card).child(overlay_card))
             .into_any_element()
     }
 }
