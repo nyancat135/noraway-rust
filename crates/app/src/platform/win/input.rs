@@ -13,9 +13,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY,
     KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, MOUSEINPUT, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN,
     MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL,
-    MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, MOUSE_EVENT_FLAGS, MapVirtualKeyW, SendInput, VIRTUAL_KEY, XBUTTON1,
-    XBUTTON2,
+    MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, MOUSE_EVENT_FLAGS, MapVirtualKeyW, SendInput, VIRTUAL_KEY,
 };
+
+/// Side buttons of the mouse (the `XBUTTON1` / `XBUTTON2` values of `mouseData`).
+const XBUTTON1: u32 = 1;
+const XBUTTON2: u32 = 2;
 
 pub const EXTRA_INFO: usize = 0x4E52_5741; // "NRWA"
 
@@ -37,7 +40,7 @@ fn is_extended(vk: u16) -> bool {
 unsafe fn send(mouse: bool, input: INPUT) -> bool {
     let counter = if mouse { &INJECTED_MOUSE } else { &INJECTED_KEYS };
     counter.fetch_add(1, Ordering::SeqCst);
-    let sent = unsafe { SendInput(1, &[input], size_of::<INPUT>() as i32) };
+    let sent = unsafe { SendInput(&[input], size_of::<INPUT>() as i32) };
     if sent == 0 {
         counter.fetch_sub(1, Ordering::SeqCst);
         return false;
@@ -48,7 +51,7 @@ unsafe fn send(mouse: bool, input: INPUT) -> bool {
 pub fn send_key(vk: u16, down: bool) -> bool {
     unsafe {
         let scan = MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) as u16;
-        let mut flags: KEYBD_EVENT_FLAGS = 0;
+        let mut flags = KEYBD_EVENT_FLAGS(0);
         if !down {
             flags |= KEYEVENTF_KEYUP;
         }
@@ -101,10 +104,10 @@ pub fn send_mouse_button(button: MacroMouseButton, down: bool) -> bool {
             send_mouse(if down { MOUSEEVENTF_MIDDLEDOWN } else { MOUSEEVENTF_MIDDLEUP }, 0, 0, 0)
         }
         MacroMouseButton::X1 => {
-            send_mouse(if down { MOUSEEVENTF_XDOWN } else { MOUSEEVENTF_XUP }, 0, 0, XBUTTON1 as u32)
+            send_mouse(if down { MOUSEEVENTF_XDOWN } else { MOUSEEVENTF_XUP }, 0, 0, XBUTTON1)
         }
         MacroMouseButton::X2 => {
-            send_mouse(if down { MOUSEEVENTF_XDOWN } else { MOUSEEVENTF_XUP }, 0, 0, XBUTTON2 as u32)
+            send_mouse(if down { MOUSEEVENTF_XDOWN } else { MOUSEEVENTF_XUP }, 0, 0, XBUTTON2)
         }
         MacroMouseButton::WheelUp => send_mouse(MOUSEEVENTF_WHEEL, 0, 0, 120u32),
         MacroMouseButton::WheelDown => send_mouse(MOUSEEVENTF_WHEEL, 0, 0, (-120i32) as u32),

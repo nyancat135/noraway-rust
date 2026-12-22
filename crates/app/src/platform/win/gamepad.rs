@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use noraway_core::engine::RealClock;
+use noraway_core::engine::{Clock, RealClock};
 use noraway_core::types::PadButton;
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::core::w;
