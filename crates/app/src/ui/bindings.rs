@@ -110,7 +110,7 @@ impl NorawayApp {
         };
 
         // ----- left card: presets and host status -----
-        let mut list = div().flex().flex_col().gap(px(4.));
+        let mut list = div().flex().flex_col().gap(px(4.0));
         for p in &presets {
             let pid = p.id.clone();
             let selected = p.id == preset.id;
@@ -119,16 +119,16 @@ impl NorawayApp {
             let trigger_text = if p.trigger.code.is_empty() { "—".to_string() } else { describe_trigger(&p.trigger) };
             let check = div()
                 .id(SharedString::from(format!("check-{}", p.id)))
-                .size(px(20.))
+                .size(px(20.0))
                 .flex()
                 .items_center()
                 .justify_center()
                 .flex_shrink_0()
-                .rounded(px(7.))
+                .rounded(px(7.0))
                 .border_1()
                 .border_color(if enabled { c(ACCENT) } else { c(0x3a3b42) })
                 .bg(if enabled { c(ACCENT) } else { clear() })
-                .text_size(px(11.))
+                .text_size(px(11.0))
                 .font_weight(FontWeight::BOLD)
                 .text_color(c(ACCENT_INK))
                 .cursor_pointer()
@@ -143,7 +143,7 @@ impl NorawayApp {
                 .flex()
                 .flex_1()
                 .items_center()
-                .gap(px(7.))
+                .gap(px(7.0))
                 .cursor_pointer()
                 .overflow_hidden()
                 .on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
@@ -155,21 +155,21 @@ impl NorawayApp {
                 }))
                 .child(
                     div()
-                        .text_size(px(13.))
+                        .text_size(px(13.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .when(!enabled, |d| d.text_color(c(DIM)))
                         .truncate()
                         .child(p.name.clone()),
                 )
-                .when(running, |d| d.child(dot(GOOD, 6.)));
+                .when(running, |d| d.child(dot(GOOD, 6.0)));
             list = list.child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(9.))
-                    .px(px(9.))
-                    .py(px(7.))
-                    .rounded(px(11.))
+                    .gap(px(9.0))
+                    .px(px(9.0))
+                    .py(px(7.0))
+                    .rounded(px(11.0))
                     .border_1()
                     .when(selected, |d| d.bg(c(0x23242b)).border_color(c(0x36373f)))
                     .when(!selected, |d| d.border_color(clear()))
@@ -214,10 +214,10 @@ impl NorawayApp {
             div()
                 .flex()
                 .items_center()
-                .gap(px(7.))
+                .gap(px(7.0))
                 .text_size(px(11.5))
                 .text_color(c(MUTED))
-                .child(dot(GOOD, 6.))
+                .child(dot(GOOD, 6.0))
                 .child(format!("Running: {}", names.join(", ")))
                 .into_any_element()
         };
@@ -225,22 +225,22 @@ impl NorawayApp {
             div().into_any_element()
         } else {
             div()
-                .p(px(10))
-                .rounded(px(10.))
+                .p(px(10.0))
+                .rounded(px(10.0))
                 .bg(c(INSET))
                 .border_1()
                 .border_color(c(BORDER_SOFT))
                 .text_size(px(11.5))
                 .text_color(c(MUTED))
-                .line_height(px(16.))
+                .line_height(px(16.0))
                 .child(host.message.clone())
                 .into_any_element()
         };
 
         let left = card()
-            .w(px(336.))
+            .w(px(336.0))
             .flex_shrink_0()
-            .gap(px(0.))
+            .gap(px(0.0))
             .child(
                 div()
                     .flex()
@@ -250,18 +250,18 @@ impl NorawayApp {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(9.))
+                            .gap(px(9.0))
                             .child(
                                 div()
-                                    .size(px(26.))
+                                    .size(px(26.0))
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .rounded(px(9.))
+                                    .rounded(px(9.0))
                                     .bg(c(0x1e1f24))
                                     .border_1()
                                     .border_color(c(BORDER))
-                                    .text_size(px(10.))
+                                    .text_size(px(10.0))
                                     .text_color(c(ACCENT))
                                     .child("▶"),
                             )
@@ -273,10 +273,10 @@ impl NorawayApp {
                     ),
             )
             .child(section("Presets", Some(format!("{} presets", presets.len()))))
-            .child(div().flex().flex_col().gap(px(4.)).child(list))
-            .child(div().mt(px(12.)).child(start_selected))
+            .child(div().flex().flex_col().gap(px(4.0)).child(list))
+            .child(div().mt(px(12.0)).child(start_selected))
             .child(
-                div().mt(px(7.)).child(
+                div().mt(px(7.0)).child(
                     div()
                         .text_size(px(11.5))
                         .text_color(c(DIM))
@@ -287,17 +287,17 @@ impl NorawayApp {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(8.))
-                    .mt(px(14.))
-                    .pt(px(14.))
+                    .gap(px(8.0))
+                    .mt(px(14.0))
+                    .pt(px(14.0))
                     .border_t_1()
                     .border_color(c(BORDER_SOFT))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(8.))
-                            .child(dot(if host_enabled { GOOD } else { DIM }, 7.))
+                            .gap(px(8.0))
+                            .child(dot(if host_enabled { GOOD } else { DIM }, 7.0))
                             .child(
                                 div()
                                     .text_size(px(12.5))
@@ -332,7 +332,7 @@ impl NorawayApp {
         let editor_head = div()
             .flex()
             .items_center()
-            .gap(px(12.))
+            .gap(px(12.0))
             .child(name_field)
             .child(include_toggle)
             .child(delete_btn);
@@ -350,12 +350,12 @@ impl NorawayApp {
             ));
         }
         let game_buttons: AnyElement = if tab == BindTab::All {
-            let mut table = div().flex().flex_col().gap(px(5.)).mt(px(9.));
+            let mut table = div().flex().flex_col().gap(px(5.0)).mt(px(9.0));
             let head = div()
                 .flex()
                 .items_center()
-                .gap(px(10.))
-                .child(div().w(px(104.)).child(label("LAYOUT")))
+                .gap(px(10.0))
+                .child(div().w(px(104.0)).child(label("LAYOUT")))
                 .children(GameSlotId::ALL.iter().map(|slot| div().flex_1().child(label(slot.label()))));
             table = table.child(head);
             for layout in LayoutId::ALL {
@@ -364,14 +364,14 @@ impl NorawayApp {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(10.))
-                        .py(px(3.))
-                        .child(div().w(px(104.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child(layout.label()))
+                        .gap(px(10.0))
+                        .py(px(3.0))
+                        .child(div().w(px(104.0)).text_size(px(12.0)).font_weight(FontWeight::SEMIBOLD).child(layout.label()))
                         .children(GameSlotId::ALL.iter().map(|slot| {
                             let v = slots.get(*slot);
                             div()
                                 .flex_1()
-                                .text_size(px(12.))
+                                .text_size(px(12.0))
                                 .text_color(if v.is_empty() { c(DIM) } else { c(TEXT) })
                                 .child(if v.is_empty() { "—".to_string() } else { v.to_string() })
                         })),
@@ -379,14 +379,14 @@ impl NorawayApp {
             }
             table.into_any_element()
         } else if let Some(layout) = tab.layout() {
-            let mut fields = div().flex().flex_row().gap(px(10.)).mt(px(9.));
+            let mut fields = div().flex().flex_row().gap(px(10.0)).mt(px(9.0));
             for slot in GameSlotId::ALL {
                 let f = self.field(cx, Field::Slot(slot), FieldStyle::Input, "—");
                 fields = fields.child(
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(5.))
+                        .gap(px(5.0))
                         .flex_1()
                         .child(label(slot.label()))
                         .child(f),
@@ -411,11 +411,11 @@ impl NorawayApp {
             .id("trigger-field")
             .flex()
             .flex_col()
-            .gap(px(3.))
+            .gap(px(3.0))
             .flex_1()
-            .px(px(13))
-            .py(px(9.))
-            .rounded(px(12.))
+            .px(px(13.0))
+            .py(px(9.0))
+            .rounded(px(12.0))
             .bg(c(INSET))
             .border_1()
             .border_color(if capturing { c(ACCENT) } else { c(BORDER) })
@@ -424,7 +424,7 @@ impl NorawayApp {
             .child(label("TRIGGER"))
             .child(
                 div()
-                    .text_size(px(13.))
+                    .text_size(px(13.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .when(capturing, |d| d.text_color(c(WARN)))
                     .child(trigger_text),
@@ -452,13 +452,13 @@ impl NorawayApp {
             .flex()
             .flex_row()
             .items_end()
-            .gap(px(12.))
+            .gap(px(12.0))
             .child(trigger_field)
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(5.))
+                    .gap(px(5.0))
                     .child(label("PLAYBACK"))
                     .child(playback_seg),
             );
@@ -468,8 +468,8 @@ impl NorawayApp {
         let sliders_row = div()
             .flex()
             .flex_row()
-            .gap(px(12.))
-            .mt(px(14.))
+            .gap(px(12.0))
+            .mt(px(14.0))
             .child(boxed().flex_1().child(hold_slider))
             .child(boxed().flex_1().child(repeat_slider));
 
@@ -479,7 +479,7 @@ impl NorawayApp {
             Some("Wait for the trigger release before the preset runs.".into()),
             preset.confirm_on_release,
         )
-        .mt(px(14.))
+        .mt(px(14.0))
         .on_click(cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
             let pid = this.state.ui.selected_preset_id.clone();
             this.update_preset(&pid, cx, |p| p.confirm_on_release = !p.confirm_on_release);
@@ -503,8 +503,8 @@ impl NorawayApp {
         let actions_row = div()
             .flex()
             .items_center()
-            .gap(px(9.))
-            .mt(px(16.))
+            .gap(px(9.0))
+            .mt(px(16.0))
             .child(test_btn)
             .child(seq_btn)
             .child(div().flex_1().flex().justify_end().child(start_btn));
@@ -519,10 +519,10 @@ impl NorawayApp {
             .flex_row()
             .items_center()
             .justify_between()
-            .gap(px(14))
-            .p(px(12))
-            .mt(px(16.))
-            .rounded(px(12.))
+            .gap(px(14.0))
+            .p(px(12.0))
+            .mt(px(16.0))
+            .rounded(px(12.0))
             .bg(c(INSET))
             .border_1()
             .border_color(c(BORDER_SOFT))
@@ -530,13 +530,13 @@ impl NorawayApp {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(4.))
+                    .gap(px(4.0))
                     .flex_1()
                     .overflow_hidden()
                     .child(label("LAST OUTPUT"))
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(px(12.0))
                             .text_color(c(TEXT))
                             .truncate()
                             .child(output_text),
@@ -547,18 +547,18 @@ impl NorawayApp {
                     .flex()
                     .flex_col()
                     .items_end()
-                    .gap(px(5.))
+                    .gap(px(5.0))
                     .flex_shrink_0()
                     .child(div().text_size(px(11.5)).text_color(c(MUTED)).child(format!("{} runs · {} actions", host.runs, host.actions)))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(6.))
-                            .text_size(px(11.))
+                            .gap(px(6.0))
+                            .text_size(px(11.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(if helper_ok { c(GOOD) } else { c(DIM) })
-                            .child(dot(if helper_ok { GOOD } else { DIM }, 6.))
+                            .child(dot(if helper_ok { GOOD } else { DIM }, 6.0))
                             .child(helper_text),
                     ),
             );
@@ -569,9 +569,9 @@ impl NorawayApp {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(10.))
-                    .mt(px(18.))
-                    .pt(px(16.))
+                    .gap(px(10.0))
+                    .mt(px(18.0))
+                    .pt(px(16.0))
                     .border_t_1()
                     .border_color(c(BORDER_SOFT))
                     .child(section(
@@ -583,7 +583,7 @@ impl NorawayApp {
                         div()
                             .text_size(px(11.5))
                             .text_color(c(DIM))
-                            .line_height(px(17.))
+                            .line_height(px(17.0))
                             .child("Pad actions are sent as the keyboard key next to them, because Windows SendInput cannot press controller buttons. Changes save as you type."),
                     )
                     .into_any_element()
@@ -594,12 +594,12 @@ impl NorawayApp {
             div().into_any_element()
         };
 
-        let editor = card().flex_1().min_w(px(0.)).child(editor_head).child(section("Game buttons — what Noraway sends", Some(format!("{} layout", tab.label())))).child(layout_seg).child(game_buttons).child(divider()).child(section("Trigger — what you press", None)).child(trigger_row).child(
+        let editor = card().flex_1().min_w(px(0.0)).child(editor_head).child(section("Game buttons — what Noraway sends", Some(format!("{} layout", tab.label())))).child(layout_seg).child(game_buttons).child(divider()).child(section("Trigger — what you press", None)).child(trigger_row).child(
             div()
-                .mt(px(8.))
+                .mt(px(8.0))
                 .text_size(px(11.5))
                 .text_color(c(DIM))
-                .line_height(px(17.))
+                .line_height(px(17.0))
                 .child(preset.playback.hint()),
         ).child(sliders_row).child(confirm_toggle).child(actions_row).child(output_strip).child(sequence_panel);
 
@@ -607,8 +607,8 @@ impl NorawayApp {
             .flex()
             .flex_row()
             .items_start()
-            .gap(px(16.))
-            .child(div().flex().flex_col().gap(px(0.)).child(left))
+            .gap(px(16.0))
+            .child(div().flex().flex_col().gap(px(0.0)).child(left))
             .child(editor)
             .into_any_element()
     }
