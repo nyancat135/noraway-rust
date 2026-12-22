@@ -571,13 +571,15 @@ impl NorawayApp {
 
         let hold_slider = self.slider(cx, SliderId::Hold, "Button hold");
         let repeat_slider = self.slider(cx, SliderId::Repeat, "Repeat gap");
+        let run_slider = self.slider(cx, SliderId::RunCount, "Run count");
         let sliders_row = div()
             .flex()
             .flex_row()
             .gap(px(12.0))
             .mt(px(14.0))
             .child(boxed().flex_1().min_w(px(0.0)).child(hold_slider))
-            .child(boxed().flex_1().min_w(px(0.0)).child(repeat_slider));
+            .child(boxed().flex_1().min_w(px(0.0)).child(repeat_slider))
+            .child(boxed().flex_1().min_w(px(0.0)).child(run_slider));
 
         let confirm_toggle: AnyElement = if preset.hold_until_release {
             // Not used while the preset holds keys: the trigger release stops
@@ -616,6 +618,11 @@ impl NorawayApp {
         }));
         let playback_hint = if preset.hold_until_release {
             "Hold: hold the trigger to drag. The keys stay down while you hold. Let go to stop.".to_string()
+        } else if preset.playback == PlaybackMode::Tap && preset.repeat_count > 1 {
+            format!(
+                "Tap: runs {} times per trigger press, {} ms between runs. Run count 1 = once.",
+                preset.repeat_count, preset.repeat_gap_ms
+            )
         } else {
             preset.playback.hint().to_string()
         };

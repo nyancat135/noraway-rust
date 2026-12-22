@@ -134,6 +134,7 @@ pub enum Field {
 pub enum SliderId {
     Hold,
     Repeat,
+    RunCount,
     DotSize,
     ArmTop,
     ArmBottom,
@@ -772,6 +773,10 @@ impl NorawayApp {
                 let v = self.selected_preset().map(|p| p.repeat_gap_ms).unwrap_or(5) as f32;
                 (v, 0.0, 500.0)
             }
+            SliderId::RunCount => {
+                let v = self.selected_preset().map(|p| p.repeat_count.max(1)).unwrap_or(1) as f32;
+                (v, 1.0, 50.0)
+            }
             SliderId::DotSize => (cfg.dot_size, 1.0, 20.0),
             SliderId::ArmTop => (cfg.arm_top, 0.0, 60.0),
             SliderId::ArmBottom => (cfg.arm_bottom, 0.0, 60.0),
@@ -808,6 +813,14 @@ impl NorawayApp {
         let (value, _, _) = self.slider_range(id);
         match id {
             SliderId::Hold | SliderId::Repeat | SliderId::PadGap | SliderId::Delay(..) => format!("{} ms", value.round() as i64),
+            SliderId::RunCount => {
+                let n = value.round() as i64;
+                if n <= 1 {
+                    "Once".to_string()
+                } else {
+                    format!("{n} times")
+                }
+            }
             SliderId::Opacity => format!("{}%", value.round() as i64),
             SliderId::Rotation => format!("{}°", value.round() as i64),
             SliderId::Scale => format!("{:.2}×", value),
@@ -837,6 +850,15 @@ impl NorawayApp {
                 self.edit(cx, |s| {
                     if let Some(p) = s.presets.iter_mut().find(|p| p.id == pid) {
                         p.repeat_gap_ms = v;
+                    }
+                });
+            }
+            SliderId::RunCount => {
+                let v = raw.round().clamp(1.0, 50.0) as u32;
+                let pid = self.state.ui.selected_preset_id.clone();
+                self.edit(cx, |s| {
+                    if let Some(p) = s.presets.iter_mut().find(|p| p.id == pid) {
+                        p.repeat_count = v;
                     }
                 });
             }

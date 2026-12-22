@@ -99,7 +99,8 @@ pub fn key_name_to_vk(name: &str) -> Option<u32> {
         _ => {
             let bytes = name.as_bytes();
             if bytes.len() == 1 {
-                let c = bytes[0];
+                // Single letters are accepted in lower case too ("f" -> "F").
+                let c = bytes[0].to_ascii_uppercase();
                 if c.is_ascii_uppercase() || c.is_ascii_digit() {
                     c as u32
                 } else {
@@ -240,6 +241,15 @@ mod tests {
     fn f10_is_stop_key() {
         assert_eq!(key_name_to_vk(STOP_KEY), Some(VK_F10));
         assert_eq!(vk_to_key_name(VK_F10), Some("F10"));
+    }
+
+    #[test]
+    fn lowercase_letter_names_map_to_the_same_vk() {
+        assert_eq!(key_name_to_vk("f"), Some(0x46));
+        assert_eq!(key_name_to_vk("f"), key_name_to_vk("F"));
+        assert_eq!(key_name_to_vk("5"), Some(0x35));
+        assert_eq!(key_name_to_vk("-"), None);
+        assert_eq!(key_name_to_vk("foo"), None);
     }
 
     #[test]
