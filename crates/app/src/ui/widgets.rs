@@ -352,3 +352,8 @@ pub fn sparkline(data: &[f32], color_hex: u32) -> AnyElement {
         )
         .into_any_element()
 }
+
+/// Quadratic ease-out: fast start, soft land. Used by the toast pill.
+pub fn ease_out_quad(t: f32) -> f32 {
+    1.0 - (1.0 - t) * (1.0 - t)
+}

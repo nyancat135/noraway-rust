@@ -11,6 +11,10 @@ mod platform;
 mod runtime;
 mod ui;
 
+/// The pad helpers are also reachable as `super::pads` from inside the UI module.
+#[allow(unused_imports)]
+pub use ui::pads;
+
 use gpui::prelude::*;
 use gpui::*;
 use gpui_platform::application;
