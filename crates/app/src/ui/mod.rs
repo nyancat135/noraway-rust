@@ -36,6 +36,11 @@ use widgets::*;
 
 pub const WINDOW_W: f32 = 1360.0;
 pub const WINDOW_H: f32 = 880.0;
+pub const MIN_WINDOW_W: f32 = 1140.0;
+pub const MIN_WINDOW_H: f32 = 760.0;
+/// Design width of a screen: the 1360 window width minus the 22 px side padding.
+/// Screens stay this wide and are centred when the window is wider.
+pub const CONTENT_MAX_W: f32 = 1316.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
@@ -1147,17 +1152,21 @@ impl NorawayApp {
                 }))
         };
 
-        // Only the empty spacer between the tabs and the right-hand buttons is a
-        // window drag area. On Windows a Drag area answers the hit test with
-        // HTCAPTION, so any button inside a Drag area would get no clicks.
+        // The top bar keeps the earlier layout: logo and tabs on the left with
+        // the same sizes and spacing, the update/admin chip and the window
+        // buttons on the right. Only the empty space between the tabs and the
+        // right-hand buttons is a window drag area. On Windows a Drag area
+        // answers the hit test with HTCAPTION, so any button inside a Drag area
+        // would get no clicks.
         div()
             .flex()
             .flex_row()
             .items_center()
+            .justify_between()
             .h(px(64.0))
             .px(px(22.0))
             .flex_shrink_0()
-            .child(div().flex().flex_shrink_0().items_center().gap(px(18.0)).child(logo).child(tabs))
+            .child(div().flex().flex_row().flex_1().items_center().gap(px(18.0)).child(logo).child(tabs))
             .child(
                 div()
                     .id("titlebar-drag")
@@ -1178,6 +1187,7 @@ impl NorawayApp {
             .child(
                 div()
                     .flex()
+                    .flex_shrink_0()
                     .items_center()
                     .gap(px(4.0))
                     .child(win_btn("win-min", WindowControlArea::Min, "–", false, cx))
@@ -1451,23 +1461,30 @@ impl Render for NorawayApp {
         let content = div()
             .id("content")
             .flex_1()
+            .flex()
+            .flex_col()
+            .items_center()
             .overflow_y_scroll()
             .px(px(22.0))
             .pb(px(26.0))
             .pt(px(4.0));
-        let content = if animate {
-            content
-                .child(
-                    div().child(body).with_animation(
-                        ElementId::Name(SharedString::from(anim_key)),
-                        Animation::new(Duration::from_millis(190)).with_easing(ease_out_quad),
-                        |el, delta| el.opacity(delta).mt(px(8.0 * (1.0 - delta))),
-                    ),
+        let framed = if animate {
+            div()
+                .child(body)
+                .with_animation(
+                    ElementId::Name(SharedString::from(anim_key)),
+                    Animation::new(Duration::from_millis(190)).with_easing(ease_out_quad),
+                    |el, delta| el.opacity(delta).mt(px(8.0 * (1.0 - delta))),
                 )
                 .into_any_element()
         } else {
-            content.child(body).into_any_element()
+            body
         };
+        // Keep every screen at its design width and centre it when the window
+        // is wider (for example maximised), so cards and columns do not stretch.
+        let content = content
+            .child(div().flex().flex_col().w_full().max_w(px(CONTENT_MAX_W)).child(framed))
+            .into_any_element();
         div()
             .relative()
             .size_full()
