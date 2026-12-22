@@ -324,8 +324,8 @@ pub fn sparkline(data: &[f32], color_hex: u32) -> AnyElement {
             canvas(
                 |_bounds, _window, _cx| {},
                 move |bounds, _, window, _cx| {
-                    let w = bounds.size.width.0;
-                    let h = bounds.size.height.0;
+                    let w = bounds.size.width.as_f32();
+                    let h = bounds.size.height.as_f32();
                     let n = 90.0f32;
                     let slot = w / n;
                     // baseline

@@ -1,7 +1,7 @@
 //! Colours and type sizes shared by every screen. Same palette as the
 //! Electron Noraway (src/styles.css).
 
-use gpui::{Hsla, Rgba, rgb, rgba};
+use gpui::{Hsla, rgb};
 
 pub const BG: u32 = 0x0d0d0f;
 pub const CARD: u32 = 0x17181b;
@@ -32,8 +32,8 @@ pub fn ca(hex: u32, alpha: f32) -> Hsla {
     h
 }
 
-pub fn clear() -> Rgba {
-    rgba(0x00000000)
+pub fn clear() -> Hsla {
+    ca(0x000000, 0.0)
 }
 
 pub const RADIUS: f32 = 16.0;
