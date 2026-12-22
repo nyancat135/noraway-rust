@@ -443,7 +443,13 @@ impl NorawayApp {
                 seg_item(format!("playback-{}", mode.label()), mode.label(), active).on_click(
                     cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
                         let pid = this.state.ui.selected_preset_id.clone();
-                        this.update_preset(&pid, cx, |p| p.playback = mode);
+                        this.update_preset(&pid, cx, |p| {
+                            p.playback = mode;
+                            // Hold until release only works as a Hold preset.
+                            if mode != PlaybackMode::Hold {
+                                p.hold_until_release = false;
+                            }
+                        });
                     }),
                 ),
             );
@@ -468,22 +474,51 @@ impl NorawayApp {
         let sliders_row = div()
             .flex()
             .flex_row()
-            .gap(px(10.0))
+            .gap(px(12.0))
             .mt(px(14.0))
             .child(boxed().flex_1().child(hold_slider))
             .child(boxed().flex_1().child(repeat_slider));
 
-        let confirm_toggle = toggle(
-            "confirm-toggle",
-            "Confirm on release",
-            Some("Wait for the trigger release before the preset runs.".into()),
-            preset.confirm_on_release,
+        let confirm_toggle: AnyElement = if preset.hold_until_release {
+            // Not used while the preset holds keys: the trigger release stops
+            // the preset and sends the key releases.
+            div().into_any_element()
+        } else {
+            toggle(
+                "confirm-toggle",
+                "Confirm on release",
+                Some("Wait for the trigger release before the preset runs.".into()),
+                preset.confirm_on_release,
+            )
+            .mt(px(14.0))
+            .on_click(cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                let pid = this.state.ui.selected_preset_id.clone();
+                this.update_preset(&pid, cx, |p| p.confirm_on_release = !p.confirm_on_release);
+            }))
+            .into_any_element()
+        };
+        let hold_toggle = toggle(
+            "hold-toggle",
+            "Hold until release — hold the button to drag",
+            Some("Press and hold the trigger: keys stay down while you hold. Let go to stop.".into()),
+            preset.hold_until_release,
         )
         .mt(px(14.0))
         .on_click(cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
             let pid = this.state.ui.selected_preset_id.clone();
-            this.update_preset(&pid, cx, |p| p.confirm_on_release = !p.confirm_on_release);
+            this.update_preset(&pid, cx, |p| {
+                p.hold_until_release = !p.hold_until_release;
+                if p.hold_until_release {
+                    p.playback = PlaybackMode::Hold;
+                    p.confirm_on_release = false;
+                }
+            });
         }));
+        let playback_hint = if preset.hold_until_release {
+            "Hold: hold the trigger to drag. The keys stay down while you hold. Let go to stop.".to_string()
+        } else {
+            preset.playback.hint().to_string()
+        };
 
         let pid_test = preset.id.clone();
         let test_btn = btn_ghost("test-preset", "Test preset").on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
@@ -600,8 +635,8 @@ impl NorawayApp {
                 .text_size(px(11.5))
                 .text_color(c(DIM))
                 .line_height(px(17.0))
-                .child(preset.playback.hint()),
-        ).child(sliders_row).child(confirm_toggle).child(actions_row).child(output_strip).child(sequence_panel);
+                .child(playback_hint),
+        ).child(sliders_row).child(confirm_toggle).child(hold_toggle).child(actions_row).child(output_strip).child(sequence_panel);
 
         div()
             .flex()
