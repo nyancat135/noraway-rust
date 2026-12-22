@@ -21,7 +21,7 @@ import android.webkit.WebViewClient;
  * style.css) with the same presets and crosshair data as the PC build, made by
  * the Rust core (assets/data.js). This activity adds the small native bridge:
  * saved state in SharedPreferences, the overlay permission and the crosshair
- * overlay service.
+ * overlay service, plus the phone optimizer helpers in Perf.
  */
 public class MainActivity extends Activity {
     private WebView web;
@@ -53,6 +53,15 @@ public class MainActivity extends Activity {
         if (web != null) {
             web.evaluateJavascript(
                 "window.onNativeResume && window.onNativeResume()", null);
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (web != null) {
+            web.evaluateJavascript(
+                "window.onNativePause && window.onNativePause()", null);
         }
     }
 
@@ -104,6 +113,28 @@ public class MainActivity extends Activity {
             }
             startService(i);
             return true;
+        }
+
+        // ----- performance optimizer (read-only phone state, own cache, settings shortcuts) -----
+
+        @JavascriptInterface
+        public String perfSnapshot() {
+            return Perf.snapshot(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public boolean gameForegroundReadable() {
+            return Perf.gameForegroundReadable();
+        }
+
+        @JavascriptInterface
+        public long clearOwnCache() {
+            return Perf.clearOwnCache(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public boolean openSetting(String name) {
+            return Perf.openSetting(MainActivity.this, name == null ? "" : name);
         }
     }
 }
