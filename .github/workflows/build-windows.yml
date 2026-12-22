@@ -42,6 +42,17 @@ jobs:
           Get-Content build.log | Where-Object { $_ -match '^\S+: (error|fatal)' -or $_ -match '^error' } | Select-Object -First 40 | ForEach-Object { Write-Host "::error::$_" }
           if ($code -ne 0) { exit $code }
 
+      - name: Publish build log for diagnosis
+        if: failure()
+        shell: pwsh
+        run: |
+          if (!(Test-Path build.log)) { exit 0 }
+          Copy-Item build.log "$env:RUNNER_TEMP\ci-build.log"
+          $blob = git hash-object -w "$env:RUNNER_TEMP\ci-build.log"
+          $tree = "100644 blob $blob`tbuild.log" | git mktree
+          $commit = git commit-tree $tree -m "Build log for run ${{ github.run_number }}"
+          git push -f origin "${commit}:refs/heads/ci-log"
+
       - name: Check the exe exists
         shell: pwsh
         run: |
