@@ -6,6 +6,7 @@
 
 use noraway_core::crosshair::{build_presets, create_default_crosshair};
 use noraway_core::presets::create_default_state;
+use noraway_core::theme::styles_json;
 
 fn main() {
     let state = create_default_state();
@@ -15,6 +16,7 @@ fn main() {
         "state": state,
         "crosshairPresets": build_presets(),
         "crosshairDefaults": create_default_crosshair(),
+        "themes": styles_json(),
     });
     println!(
         "{}",

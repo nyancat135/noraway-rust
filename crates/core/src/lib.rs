@@ -13,4 +13,5 @@ pub mod keymap;
 pub mod optimizer;
 pub mod presets;
 pub mod state;
+pub mod theme;
 pub mod types;
