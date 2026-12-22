@@ -8,6 +8,8 @@ pub const KEY_NAMES: &[&str] = &[
     "Backspace", "CapsLock", "Shift", "Ctrl", "Alt", "Up", "Down", "Left", "Right", "Insert",
     "Delete", "Home", "End", "PageUp", "PageDown", "Minus", "Equal", "Comma", "Period", "Slash",
     "Semicolon", "Quote", "BracketLeft", "BracketRight", "Backslash", "Backquote",
+    "Num0", "Num1", "Num2", "Num3", "Num4", "Num5", "Num6", "Num7", "Num8", "Num9", "Multiply",
+    "Add", "Subtract", "Decimal", "Divide", "Pause", "PrintScreen", "NumLock", "ScrollLock",
 ];
 
 /// Keys that can be chosen for macro actions (no F10: that is the stop key).
@@ -15,7 +17,7 @@ pub const MACRO_KEY_CHOICES: &[&str] = &[
     "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S",
     "T", "U", "V", "W", "X", "Y", "Z", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "Space",
     "Enter", "Tab", "Escape", "Shift", "Ctrl", "Alt", "Up", "Down", "Left", "Right", "F1", "F2",
-    "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F11", "F12",
+    "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F11", "F12", "Pause", "PrintScreen",
 ];
 
 pub const STOP_KEY: &str = "F10";
@@ -75,6 +77,25 @@ pub fn key_name_to_vk(name: &str) -> Option<u32> {
         "BracketRight" => 0xdd,
         "Backslash" => 0xdc,
         "Backquote" => 0xc0,
+        "Num0" => 0x60,
+        "Num1" => 0x61,
+        "Num2" => 0x62,
+        "Num3" => 0x63,
+        "Num4" => 0x64,
+        "Num5" => 0x65,
+        "Num6" => 0x66,
+        "Num7" => 0x67,
+        "Num8" => 0x68,
+        "Num9" => 0x69,
+        "Multiply" => 0x6a,
+        "Add" => 0x6b,
+        "Subtract" => 0x6d,
+        "Decimal" => 0x6e,
+        "Divide" => 0x6f,
+        "Pause" => 0x13,
+        "PrintScreen" => 0x2c,
+        "NumLock" => 0x90,
+        "ScrollLock" => 0x91,
         _ => {
             let bytes = name.as_bytes();
             if bytes.len() == 1 {
@@ -130,6 +151,22 @@ pub fn vk_to_key_name(vk: u32) -> Option<&'static str> {
         0xdd => "BracketRight",
         0xdc => "Backslash",
         0xc0 => "Backquote",
+        0x13 => "Pause",
+        0x2c => "PrintScreen",
+        0x90 => "NumLock",
+        0x91 => "ScrollLock",
+        0x60..=0x69 => {
+            return Some(
+                [
+                    "Num0", "Num1", "Num2", "Num3", "Num4", "Num5", "Num6", "Num7", "Num8", "Num9",
+                ][(vk - 0x60) as usize],
+            );
+        }
+        0x6a => "Multiply",
+        0x6b => "Add",
+        0x6d => "Subtract",
+        0x6e => "Decimal",
+        0x6f => "Divide",
         0x30..=0x39 => {
             return Some(
                 [

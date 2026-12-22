@@ -127,6 +127,8 @@ pub fn plan_sequence(actions: &[MacroAction], hold_floor_ms: u32) -> Vec<Planned
                 continue;
             }
             MacroAction::Pad { key, .. } if key.is_empty() => continue, // pad action without a keyboard fallback sends nothing
+            // A wheel step is one event: the recorded "release" must not turn one notch into two.
+            MacroAction::Mouse { button, down, .. } if is_wheel_button(*button) && !*down => continue,
             _ => {}
         }
         let emitted = match a {

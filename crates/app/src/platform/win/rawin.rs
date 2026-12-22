@@ -24,7 +24,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{PCWSTR, s, w};
 
 use super::FILTER_MS;
-use super::input::{INJECTED_KEYS, INJECTED_MOUSE};
+use super::input::EXTRA_INFO;
 use crate::runtime::{Command, InputEvent, InputSource, Shared};
 
 const RID_INPUT: u32 = 0x1000_0003;
@@ -227,8 +227,8 @@ unsafe fn handle_raw_input(lparam: LPARAM) {
     match header.dw_type {
         0 /* RIM_TYPEMOUSE */ => {
             let mouse = unsafe { *(payload as *const RawMouse) };
-            if INJECTED_MOUSE.load(Ordering::SeqCst) > 0 {
-                INJECTED_MOUSE.fetch_sub(1, Ordering::SeqCst);
+            // Synthetic input from SendInput has no device handle and carries our tag.
+            if h == 0 || mouse.extra_info == EXTRA_INFO as u32 {
                 return;
             }
             let buttons = mouse.button_flags;
@@ -278,8 +278,8 @@ unsafe fn handle_raw_input(lparam: LPARAM) {
         }
         1 /* RIM_TYPEKEYBOARD */ => {
             let kb = unsafe { *(payload as *const RawKeyboard) };
-            if INJECTED_KEYS.load(Ordering::SeqCst) > 0 {
-                INJECTED_KEYS.fetch_sub(1, Ordering::SeqCst);
+            // Synthetic input from SendInput has no device handle and carries our tag.
+            if h == 0 || kb.extra_info == EXTRA_INFO as u32 {
                 return;
             }
             if kb.vkey == 0 {

@@ -90,67 +90,90 @@ pub fn name(layout: BindTab, b: PadButton) -> &'static str {
     }
 }
 
-/// Hotspot centre and size in percent of the picture box: (left%, top%, width%, height%, is_rect).
-/// The pictures are 1184 x 880 (aspect 1.345). Hotspots sit on the real buttons of each picture.
+/// Hotspot centre and size in percent of the picture box: (centre-x%, centre-y%, width%, height%, is_rect).
+/// The pictures are 640 x 475 (aspect 1.347). The centres are measured on the
+/// real buttons of each picture (see `hotspot` below for the left/top box).
+const XBOX_BOXES: [(f32, f32, f32, f32, bool); 16] = [
+    (70.4, 41.2, 6.6, 8.8, false), // a
+    (75.2, 34.6, 6.4, 8.6, false), // b
+    (65.3, 34.6, 6.4, 8.6, false), // x
+    (70.4, 27.4, 6.4, 8.6, false), // y
+    (33.8, 17.3, 9.0, 5.6, true),  // lb
+    (65.0, 17.3, 9.0, 5.6, true),  // rb
+    (26.8, 16.6, 6.5, 5.2, true),  // lt
+    (73.2, 16.6, 6.5, 5.2, true),  // rt
+    (43.6, 34.6, 5.6, 7.0, false), // back
+    (55.7, 34.6, 5.6, 7.0, false), // start
+    (29.2, 33.2, 11.0, 15.0, false), // ls
+    (60.4, 50.0, 11.0, 15.0, false), // rs
+    (40.5, 45.7, 5.0, 6.2, false), // up
+    (40.5, 56.3, 5.0, 6.2, false), // down
+    (36.2, 50.8, 5.0, 6.2, false), // left
+    (44.8, 50.8, 5.0, 6.2, false), // right
+];
+const PLAYSTATION_BOXES: [(f32, f32, f32, f32, bool); 16] = [
+    (72.5, 45.8, 6.2, 8.4, false),
+    (77.9, 38.2, 6.2, 8.4, false),
+    (67.3, 38.2, 6.2, 8.4, false),
+    (72.5, 31.0, 6.2, 8.4, false),
+    (29.8, 22.6, 8.5, 4.6, true),
+    (70.0, 22.6, 8.5, 4.6, true),
+    (24.0, 22.0, 6.0, 4.6, true),
+    (75.8, 22.0, 6.0, 4.6, true),
+    (34.8, 29.0, 4.6, 5.6, false),
+    (65.4, 29.0, 4.6, 5.6, false),
+    (39.2, 53.5, 11.0, 15.0, false),
+    (61.2, 53.2, 11.0, 15.0, false),
+    (27.9, 33.2, 4.8, 6.2, false),
+    (27.9, 44.0, 4.8, 6.2, false),
+    (23.7, 38.3, 4.8, 6.2, false),
+    (32.1, 38.3, 4.8, 6.2, false),
+];
+const SWITCH_BOXES: [(f32, f32, f32, f32, bool); 16] = [
+    (74.2, 40.7, 6.2, 8.4, false),
+    (79.4, 33.0, 6.2, 8.4, false),
+    (69.0, 33.0, 6.2, 8.4, false),
+    (74.2, 26.3, 6.2, 8.4, false),
+    (29.6, 16.4, 8.0, 5.0, true),
+    (68.4, 16.4, 8.0, 5.0, true),
+    (23.8, 15.8, 5.5, 5.0, true),
+    (73.8, 15.8, 5.5, 5.0, true),
+    (40.7, 32.3, 5.2, 6.0, false),
+    (65.7, 23.7, 4.6, 6.4, false),
+    (26.0, 32.0, 11.0, 15.0, false),
+    (61.7, 50.5, 11.0, 15.0, false),
+    (36.9, 45.5, 4.8, 6.2, false),
+    (36.9, 56.3, 4.8, 6.2, false),
+    (32.9, 50.5, 4.8, 6.2, false),
+    (40.9, 50.5, 4.8, 6.2, false),
+];
+
+/// Hotspot box in percent of the picture box: (left%, top%, width%, height%, is_rect).
+/// The label sits on the centre of the real button.
 pub fn hotspot(layout: BindTab, b: PadButton) -> (f32, f32, f32, f32, bool) {
-    const XBOX: [(f32, f32, f32, f32, bool); 16] = [
-        (71.2, 41.7, 6.4, 8.6, false),   // a
-        (75.3, 35.5, 6.4, 8.6, false),   // b
-        (64.6, 34.7, 6.4, 8.6, false),   // x
-        (70.9, 27.3, 6.4, 8.6, false),   // y
-        (35.2, 18.0, 12.0, 5.6, true),   // lb
-        (64.8, 18.0, 12.0, 5.6, true),   // rb
-        (25.2, 16.6, 11.5, 5.6, true),   // lt
-        (74.8, 16.6, 11.5, 5.6, true),   // rt
-        (43.7, 34.7, 5.6, 7.5, false),   // back
-        (55.7, 34.9, 5.6, 7.5, false),   // start
-        (29.3, 32.7, 11.5, 15.5, false), // ls
-        (60.4, 50.2, 11.5, 15.5, false), // rs
-        (40.6, 46.4, 5.2, 7.0, false),   // up
-        (40.6, 56.8, 5.2, 7.0, false),   // down
-        (36.9, 51.6, 5.6, 6.2, false),   // left
-        (44.4, 51.6, 5.6, 6.2, false),   // right
-    ];
-    const PLAYSTATION: [(f32, f32, f32, f32, bool); 16] = [
-        (72.6, 46.6, 6.4, 8.6, false),
-        (77.9, 39.4, 6.4, 8.6, false),
-        (67.3, 39.2, 6.4, 8.6, false),
-        (73.1, 32.0, 6.4, 8.6, false),
-        (32.0, 22.0, 12.0, 4.8, true),
-        (68.0, 22.0, 12.0, 4.8, true),
-        (25.5, 20.2, 11.0, 4.8, true),
-        (74.5, 20.2, 11.0, 4.8, true),
-        (34.9, 28.4, 4.4, 6.0, false),
-        (66.1, 28.4, 4.4, 6.0, false),
-        (39.0, 54.0, 11.5, 15.5, false),
-        (61.7, 53.6, 11.5, 15.5, false),
-        (28.1, 30.7, 5.4, 7.3, false),
-        (28.1, 43.8, 5.4, 7.3, false),
-        (23.9, 38.9, 6.2, 7.0, false),
-        (32.3, 38.9, 6.2, 7.0, false),
-    ];
-    const SWITCH: [(f32, f32, f32, f32, bool); 16] = [
-        (74.7, 42.3, 6.4, 8.6, false),
-        (80.1, 34.1, 6.4, 8.6, false),
-        (69.0, 33.8, 6.4, 8.6, false),
-        (74.3, 26.4, 6.4, 8.6, false),
-        (32.1, 16.8, 12.0, 5.0, true),
-        (68.4, 16.8, 12.0, 5.0, true),
-        (24.1, 15.0, 11.0, 5.0, true),
-        (76.0, 15.0, 11.0, 5.0, true),
-        (40.7, 32.6, 4.8, 6.4, false),
-        (65.8, 23.9, 4.8, 6.4, false),
-        (25.1, 32.2, 11.5, 15.5, false),
-        (61.5, 50.8, 11.5, 15.5, false),
-        (36.7, 46.0, 5.4, 7.3, false),
-        (36.7, 56.5, 5.4, 7.3, false),
-        (33.0, 51.4, 6.2, 7.0, false),
-        (40.6, 51.4, 6.2, 7.0, false),
-    ];
     let i = idx(b);
-    match layout {
-        BindTab::Playstation => PLAYSTATION[i],
-        BindTab::Switch => SWITCH[i],
-        _ => XBOX[i],
+    let (cx, cy, w, h, rect) = match layout {
+        BindTab::Playstation => PLAYSTATION_BOXES[i],
+        BindTab::Switch => SWITCH_BOXES[i],
+        _ => XBOX_BOXES[i],
+    };
+    (cx - w / 2.0, cy - h / 2.0, w, h, rect)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_hotspot_stays_inside_the_picture() {
+        for layout in [BindTab::Xbox, BindTab::Playstation, BindTab::Switch] {
+            for b in PadButton::ALL {
+                let (x, y, w, h, _) = hotspot(layout, b);
+                assert!(x >= 0.0 && y >= 0.0, "{layout:?} {b:?} starts outside: {x},{y}");
+                assert!(x + w <= 100.0, "{layout:?} {b:?} ends right of the picture");
+                assert!(y + h <= 100.0, "{layout:?} {b:?} ends below the picture");
+                assert!(w > 0.0 && h > 0.0);
+            }
+        }
     }
 }

@@ -409,6 +409,9 @@ impl NorawayApp {
             return;
         }
         self.poll_updates(cx);
+        if self.refresh_admin() {
+            cx.notify();
+        }
         let snap = self.runtime.snapshot();
         let old = &self.shared;
         let changed = snap.host != old.host
@@ -471,7 +474,9 @@ impl NorawayApp {
                                 p.trigger = t;
                             }
                         });
-                        self.toast(cx, format!("{text} is now the trigger."));
+                        // Write the new trigger to disk at once so it survives a close or crash.
+                        self.save_now();
+                        self.toast(cx, format!("{text} is now the trigger. Saved."));
                     }
                     None => {
                         self.toast(cx, "Trigger capture cancelled.");

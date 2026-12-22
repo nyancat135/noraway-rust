@@ -274,11 +274,23 @@ struct EngineState {
     record_start: f64,
     record_steps: Vec<RecordedStep>,
     record_seq: u64,
+    /// Last snapshot written to `Shared`, so an unchanged status does not
+    /// lock the shared mutex on every mouse event.
+    last_published: Option<HostStatus>,
+    last_publish_ms: f64,
 }
 
 impl EngineState {
-    fn publish(&self) {
+    fn publish(&mut self) {
         let status = self.host.status();
+        if self.last_published.as_ref() == Some(&status) {
+            let now = self.clock.now_ms();
+            if now - self.last_publish_ms < 250.0 {
+                return;
+            }
+        }
+        self.last_publish_ms = self.clock.now_ms();
+        self.last_published = Some(status.clone());
         if let Ok(mut s) = self.shared.lock() {
             s.host = status;
         }
@@ -529,6 +541,8 @@ pub fn engine_loop(bridge: Box<dyn PlatformBridge>, shared: Arc<Mutex<Shared>>, 
         record_start: 0.0,
         record_steps: Vec::new(),
         record_seq: 0,
+        last_published: None,
+        last_publish_ms: 0.0,
     };
     loop {
         st.publish();
