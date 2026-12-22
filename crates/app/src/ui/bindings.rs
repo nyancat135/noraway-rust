@@ -619,7 +619,7 @@ impl NorawayApp {
                             .text_size(px(11.5))
                             .text_color(c(DIM))
                             .line_height(px(17.0))
-                            .child("Pad actions are sent as the keyboard key next to them, because Windows SendInput cannot press controller buttons. Changes save as you type."),
+                            .child("Pad actions are sent as the keyboard key next to them, because the input API cannot press controller buttons. Changes save as you type."),
                     )
                     .into_any_element()
             } else {
