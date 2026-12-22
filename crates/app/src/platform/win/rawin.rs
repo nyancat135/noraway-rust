@@ -9,7 +9,7 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 
-use noraway_core::engine::RealClock;
+use noraway_core::engine::{Clock, RealClock};
 use noraway_core::types::{DeviceKind, InputDevice, RateStat};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
@@ -21,7 +21,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassW, SetTimer, TranslateMessage,
     WINDOW_EX_STYLE, WINDOW_STYLE, WNDCLASSW, MSG,
 };
-use windows::core::{PCWSTR, w};
+use windows::core::{PCWSTR, s, w};
 
 use super::FILTER_MS;
 use super::input::{INJECTED_KEYS, INJECTED_MOUSE};
@@ -207,7 +207,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 
 unsafe fn handle_raw_input(lparam: LPARAM) {
     let mut buf = [0u64; 16];
-    let mut size = size_of::<u64>() * buf.len();
+    let mut size: u32 = (size_of::<u64>() * buf.len()) as u32;
     let got = unsafe {
         GetRawInputData(
             windows::Win32::UI::Input::HRAWINPUT(lparam.0 as *mut core::ffi::c_void),
@@ -489,12 +489,9 @@ struct SetupApi {
 unsafe impl Send for SetupApi {}
 unsafe impl Sync for SetupApi {}
 
-fn load_proc<T: Copy>(module: isize, name: &std::ffi::CStr) -> Option<T> {
+fn load_proc<T: Copy>(module: isize, name: windows::core::PCSTR) -> Option<T> {
     unsafe {
-        let proc = GetProcAddress(
-            windows::Win32::Foundation::HMODULE(module as *mut core::ffi::c_void),
-            windows::core::PCSTR(name.as_ptr() as *const u8),
-        )?;
+        let proc = GetProcAddress(windows::Win32::Foundation::HMODULE(module as *mut core::ffi::c_void), name)?;
         let f: T = std::mem::transmute_copy(&proc);
         Some(f)
     }
@@ -508,13 +505,13 @@ fn setup_api() -> Option<&'static SetupApi> {
         let a = setupapi.0 as isize;
         let c = cfgmgr.0 as isize;
         Some(SetupApi {
-            get_class_devs: load_proc(a, c"SetupDiGetClassDevsW")?,
-            enum_device_info: load_proc(a, c"SetupDiEnumDeviceInfo")?,
-            get_instance_id: load_proc(a, c"SetupDiGetDeviceInstanceIdW")?,
-            destroy_list: load_proc(a, c"SetupDiDestroyDeviceInfoList")?,
-            cm_locate: load_proc(c, c"CM_Locate_DevNodeW")?,
-            cm_get_property: load_proc(c, c"CM_Get_DevNode_Registry_PropertyW")?,
-            cm_get_parent: load_proc(c, c"CM_Get_Parent")?,
+            get_class_devs: load_proc(a, s!("SetupDiGetClassDevsW"))?,
+            enum_device_info: load_proc(a, s!("SetupDiEnumDeviceInfo"))?,
+            get_instance_id: load_proc(a, s!("SetupDiGetDeviceInstanceIdW"))?,
+            destroy_list: load_proc(a, s!("SetupDiDestroyDeviceInfoList"))?,
+            cm_locate: load_proc(c, s!("CM_Locate_DevNodeW"))?,
+            cm_get_property: load_proc(c, s!("CM_Get_DevNode_Registry_PropertyW"))?,
+            cm_get_parent: load_proc(c, s!("CM_Get_Parent"))?,
         })
     })
     .as_ref()
