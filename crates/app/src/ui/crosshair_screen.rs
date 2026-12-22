@@ -627,10 +627,11 @@ impl NorawayApp {
                     div()
                         .flex_1()
                         .flex()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .child(label("GAP · SCALE · ROTATION"))
-                        .child(div().text_size(px(11.5)).text_color(c(DIM)).line_height(px(17.0)).child("Gap moves the arms away from the center. Scale multiplies the whole crosshair. Rotation turns it in degrees.")),
+                        .items_center()
+                        .text_size(px(11.5))
+                        .text_color(c(DIM))
+                        .line_height(px(17.0))
+                        .child("Gap moves the arms away from the center. Scale multiplies the whole crosshair. Rotation turns it in degrees."),
                 )),
         );
 
