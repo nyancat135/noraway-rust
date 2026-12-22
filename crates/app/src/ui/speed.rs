@@ -19,9 +19,62 @@ fn activity_badge(status: &str) -> Div {
     badge(status.to_string(), color)
 }
 
+/// Paint one short segment as the bounding quad of a thick line. Only plain
+/// axis-aligned quads are used (no GPU path tessellation), so the gauge draws
+/// the same on every Windows graphics driver.
+fn paint_thick_segment(window: &mut Window, x1: f32, y1: f32, x2: f32, y2: f32, thickness: f32, color: Hsla) {
+    let dx = x2 - x1;
+    let dy = y2 - y1;
+    let len = (dx * dx + dy * dy).sqrt();
+    if !(len.is_finite() && len > 0.0001) {
+        return;
+    }
+    let half = thickness * 0.5;
+    let nx = -dy / len * half;
+    let ny = dx / len * half;
+    let min_x = (x1 + nx).min(x1 - nx).min(x2 + nx).min(x2 - nx);
+    let max_x = (x1 + nx).max(x1 - nx).max(x2 + nx).max(x2 - nx);
+    let min_y = (y1 + ny).min(y1 - ny).min(y2 + ny).min(y2 - ny);
+    let max_y = (y1 + ny).max(y1 - ny).max(y2 + ny).max(y2 - ny);
+    if !(min_x.is_finite() && max_x.is_finite() && min_y.is_finite() && max_y.is_finite()) {
+        return;
+    }
+    window.paint_quad(fill(
+        Bounds::new(
+            point(px(min_x), px(min_y)),
+            size(px((max_x - min_x).max(0.5)), px((max_y - min_y).max(0.5))),
+        ),
+        color,
+    ));
+}
+
+/// Paint an arc band (radians, 0 = right, PI = left, upper half circle) as a
+/// chain of short overlapping segments, each drawn as a plain quad.
+fn paint_arc_band(window: &mut Window, cx: f32, cy: f32, r: f32, from: f32, to: f32, thickness: f32, color: Hsla) {
+    let span = to - from;
+    if !(span.is_finite() && r.is_finite() && cx.is_finite() && cy.is_finite()) || span.abs() < 0.0005 {
+        return;
+    }
+    let steps = ((span.abs() * r / 2.5).ceil() as usize).clamp(1, 400);
+    let step = span / steps as f32;
+    let mut prev = (cx + from.cos() * r, cy - from.sin() * r);
+    for i in 1..=steps {
+        let a = from + step * i as f32;
+        let next = (cx + a.cos() * r, cy - a.sin() * r);
+        paint_thick_segment(window, prev.0, prev.1, next.0, next.1, thickness, color);
+        prev = next;
+    }
+}
+
 /// Half-circle gauge: ticks, background arc, live arc and the rate in the middle.
+/// Draws with plain quads only (no `PathBuilder` / `paint_path`), the same way
+/// the activity sparkline draws, so it shows on every Windows GPU driver.
 fn gauge(rate: f32, target: f32, caption: &'static str, sub: String) -> AnyElement {
-    let frac = if target > 0.0 { (rate / target).clamp(0.0, 1.0) } else { 0.0 };
+    let frac = if target.is_finite() && rate.is_finite() && target > 0.0 {
+        (rate / target).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     let number = format_int(rate as f64);
     let target_text = format!("target {}", format_rate(target));
     div()
@@ -32,10 +85,13 @@ fn gauge(rate: f32, target: f32, caption: &'static str, sub: String) -> AnyEleme
             canvas(
                 |_bounds, _window, _cx| {},
                 move |bounds, _, window, _cx| {
-                    let ox = bounds.origin.x.as_f32();
-                    let oy = bounds.origin.y.as_f32();
-                    let cx = ox + bounds.size.width.as_f32() / 2.0;
-                    let cy = oy + 158.0;
+                    let bw = bounds.size.width.as_f32();
+                    let bh = bounds.size.height.as_f32();
+                    if !(bw.is_finite() && bh.is_finite()) || bw < 2.0 || bh < 2.0 {
+                        return;
+                    }
+                    let cx = bounds.origin.x.as_f32() + bw / 2.0;
+                    let cy = bounds.origin.y.as_f32() + 158.0;
                     let r = 118.0f32;
                     // ticks
                     for i in 0..=30 {
@@ -43,36 +99,23 @@ fn gauge(rate: f32, target: f32, caption: &'static str, sub: String) -> AnyEleme
                         let major = i % 5 == 0;
                         let r1 = r + 10.0;
                         let r2 = r + if major { 19.0 } else { 14.0 };
-                        let x1 = cx + a.cos() * r1;
-                        let y1 = cy - a.sin() * r1;
-                        let x2 = cx + a.cos() * r2;
-                        let y2 = cy - a.sin() * r2;
-                        let mut pb = PathBuilder::stroke(px(if major { 2.0 } else { 1.2 }));
-                        pb.move_to(point(px(x1), px(y1)));
-                        pb.line_to(point(px(x2), px(y2)));
-                        if let Ok(path) = pb.build() {
-                            let color = if (i as f32 / 30.0) <= frac { c(ACCENT) } else { c(0x3a3b42) };
-                            window.paint_path(path, color);
-                        }
+                        let color = if (i as f32 / 30.0) <= frac { c(ACCENT) } else { c(0x3a3b42) };
+                        paint_thick_segment(
+                            window,
+                            cx + a.cos() * r1,
+                            cy - a.sin() * r1,
+                            cx + a.cos() * r2,
+                            cy - a.sin() * r2,
+                            if major { 2.0 } else { 1.3 },
+                            color,
+                        );
                     }
                     // background arc
-                    let mut pb = PathBuilder::stroke(px(14.0));
-                    pb.move_to(point(px(cx - r), px(cy)));
-                    pb.arc_to(point(px(r), px(r)), px(0.0), false, true, point(px(cx + r), px(cy)));
-                    if let Ok(path) = pb.build() {
-                        window.paint_path(path, c(0x232429));
-                    }
+                    paint_arc_band(window, cx, cy, r, std::f32::consts::PI, 0.0, 14.0, c(0x232429));
                     // live arc
                     if frac > 0.004 {
                         let a_end = std::f32::consts::PI * (1.0 - frac);
-                        let ex = cx + a_end.cos() * r;
-                        let ey = cy - a_end.sin() * r;
-                        let mut pb = PathBuilder::stroke(px(14.0));
-                        pb.move_to(point(px(cx - r), px(cy)));
-                        pb.arc_to(point(px(r), px(r)), px(0.0), false, true, point(px(ex), px(ey)));
-                        if let Ok(path) = pb.build() {
-                            window.paint_path(path, c(ACCENT));
-                        }
+                        paint_arc_band(window, cx, cy, r, std::f32::consts::PI, a_end, 14.0, c(ACCENT));
                     }
                 },
             )
