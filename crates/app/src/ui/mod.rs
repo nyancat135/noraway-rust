@@ -12,6 +12,7 @@ pub mod pads;
 pub mod sequence_editor;
 pub mod speed;
 pub mod theme;
+pub mod updates;
 pub mod widgets;
 
 use std::cell::Cell;
@@ -29,6 +30,7 @@ use noraway_core::types::*;
 
 use crate::runtime::{Command, Runtime, Shared};
 use theme::*;
+use updates::{AdminUi, UpdateUi};
 use widgets::*;
 
 pub const WINDOW_W: f32 = 1360.0;
@@ -177,6 +179,11 @@ pub struct NorawayApp {
     pub prev_rate: Option<f32>,
     /// Counts tab switches so the page animation plays again.
     anim_seq: u64,
+    /// In-app update state and the background check/download channel.
+    pub update_ui: UpdateUi,
+    /// Windows administrator question state.
+    pub admin_ui: AdminUi,
+    shutdown_done: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -211,6 +218,9 @@ impl NorawayApp {
             history: Vec::new(),
             prev_rate: None,
             anim_seq: 0,
+            update_ui: UpdateUi::new(),
+            admin_ui: AdminUi::new(),
+            shutdown_done: false,
             _subscriptions: Vec::new(),
         };
 
@@ -236,6 +246,7 @@ impl NorawayApp {
             app.runtime.send(Command::SetSpeed(true));
         }
         app.shared = app.runtime.snapshot();
+        app.init_updates(cx);
 
         // Poll the runtime about 25 times per second.
         cx.spawn(async move |this, cx| {
@@ -300,7 +311,11 @@ impl NorawayApp {
         self.save_due = None;
     }
 
-    fn shutdown(&mut self) {
+    pub fn shutdown(&mut self) {
+        if self.shutdown_done {
+            return;
+        }
+        self.shutdown_done = true;
         if self.capturing || self.pad_capture {
             self.runtime.send(Command::SetCapture(false));
         }
@@ -327,6 +342,7 @@ impl NorawayApp {
     // ---------- poll loop ----------
 
     fn poll(&mut self, cx: &mut Context<Self>) {
+        self.poll_updates(cx);
         let snap = self.runtime.snapshot();
         let old = &self.shared;
         let changed = snap.host != old.host
@@ -1054,6 +1070,14 @@ impl NorawayApp {
                 div()
                     .flex()
                     .items_center()
+                    .gap(px(10.0))
+                    .mr(px(6.0))
+                    .child(self.header_update_chip(cx)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
                     .gap(px(4.0))
                     .child(win_btn("win-min", WindowControlArea::Min, "–", false, cx))
                     .child(win_btn("win-max", WindowControlArea::Max, "□", false, cx))
@@ -1205,6 +1229,26 @@ impl NorawayApp {
                 cx.notify();
             }),
         );
+        let update_notice = div()
+            .mt(px(4.0))
+            .p(px(14.0))
+            .rounded(px(12.0))
+            .bg(c(INSET))
+            .border_1()
+            .border_color(c(BORDER_SOFT))
+            .child(self.update_notice(cx, "start-update"));
+        let admin_notice = if updates::admin_supported() {
+            div()
+                .p(px(14.0))
+                .rounded(px(12.0))
+                .bg(c(INSET))
+                .border_1()
+                .border_color(c(BORDER_SOFT))
+                .child(self.admin_notice(cx, "start"))
+                .into_any_element()
+        } else {
+            div().into_any_element()
+        };
 
         div()
             .flex()
@@ -1245,6 +1289,8 @@ impl NorawayApp {
                             )
                             .child(welcome)
                             .child(div().flex().items_center().gap(px(10.0)).child(unlock).child(another))
+                            .child(update_notice)
+                            .child(admin_notice)
                             .child(
                                 div()
                                     .text_size(px(11.5))
@@ -1267,10 +1313,25 @@ impl Render for NorawayApp {
                 Screen::Fortnite => self.fortnite_screen(cx),
                 Screen::Controller => self.controller_screen(cx),
                 Screen::Speed => self.speed_screen(cx),
-                Screen::Optimizer => self.optimizer_screen(cx),
+                Screen::Optimizer => {
+                    let screen = self.optimizer_screen(cx);
+                    let admin = self.admin_card(cx, "optimizer");
+                    div().flex().flex_col().gap(px(16.0)).child(admin).child(screen).into_any_element()
+                }
                 Screen::Mouse => self.mouse_screen(cx),
                 Screen::Crosshair => self.crosshair_screen(cx),
-                Screen::Appearance => self.appearance_screen(cx),
+                Screen::Appearance => {
+                    let screen = self.appearance_screen(cx);
+                    let update = self.update_card(cx);
+                    let admin = self.admin_card(cx, "theme");
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(update)
+                        .child(div().mt(px(16.0)).child(admin))
+                        .child(div().mt(px(16.0)).child(screen))
+                        .into_any_element()
+                }
             }
         };
         let toast = self.toast_element();
@@ -1308,6 +1369,7 @@ impl Render for NorawayApp {
             .font_family("Segoe UI")
             .overflow_hidden()
             .child(self.header(cx))
+            .child(self.update_banner(cx))
             .child(content)
             .child(div().size(px(0.0)).child(listener))
             .child(toast)
