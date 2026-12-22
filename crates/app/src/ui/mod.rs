@@ -1,6 +1,7 @@
 //! The main GPUI view: window layout, header, start screen, input handling,
 //! the poll loop and shared helpers for every screen.
 
+pub mod appearance;
 pub mod bindings;
 pub mod controller;
 pub mod crosshair_screen;
@@ -42,10 +43,11 @@ pub enum Screen {
     Optimizer,
     Mouse,
     Crosshair,
+    Appearance,
 }
 
 impl Screen {
-    pub const ALL: [Screen; 7] = [
+    pub const ALL: [Screen; 8] = [
         Screen::Bindings,
         Screen::Fortnite,
         Screen::Controller,
@@ -53,6 +55,7 @@ impl Screen {
         Screen::Optimizer,
         Screen::Mouse,
         Screen::Crosshair,
+        Screen::Appearance,
     ];
 
     pub fn tab(self) -> &'static str {
@@ -64,6 +67,40 @@ impl Screen {
             Screen::Optimizer => "Optimizer",
             Screen::Mouse => "Mouse",
             Screen::Crosshair => "Crosshair",
+            Screen::Appearance => "Theme",
+        }
+    }
+}
+
+/// The six colours of the Custom style that can be edited on the Theme screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThemeColorSlot {
+    Bg,
+    Card,
+    Accent,
+    Accent2,
+    Text,
+    Border,
+}
+
+impl ThemeColorSlot {
+    pub const ALL: [ThemeColorSlot; 6] = [
+        ThemeColorSlot::Bg,
+        ThemeColorSlot::Card,
+        ThemeColorSlot::Accent,
+        ThemeColorSlot::Accent2,
+        ThemeColorSlot::Text,
+        ThemeColorSlot::Border,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ThemeColorSlot::Bg => "Background",
+            ThemeColorSlot::Card => "Card",
+            ThemeColorSlot::Accent => "Accent",
+            ThemeColorSlot::Accent2 => "Accent 2",
+            ThemeColorSlot::Text => "Text",
+            ThemeColorSlot::Border => "Border",
         }
     }
 }
@@ -77,6 +114,7 @@ pub enum Field {
     BindingName,
     Slot(GameSlotId),
     Hex,
+    ThemeColor(ThemeColorSlot),
 }
 
 /// Sliders that can be dragged.
@@ -137,6 +175,8 @@ pub struct NorawayApp {
     save_due: Option<Instant>,
     pub history: Vec<f32>,
     pub prev_rate: Option<f32>,
+    /// Counts tab switches so the page animation plays again.
+    anim_seq: u64,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -170,8 +210,12 @@ impl NorawayApp {
             save_due: None,
             history: Vec::new(),
             prev_rate: None,
+            anim_seq: 0,
             _subscriptions: Vec::new(),
         };
+
+        // Apply the saved UI colour style before the first frame.
+        theme::apply_theme(&app.state.theme);
 
         // Push the saved settings to the engine and to the optimizer watcher.
         app.push_sync();
@@ -242,6 +286,7 @@ impl NorawayApp {
     }
 
     pub fn after_change(&mut self, cx: &mut Context<Self>) {
+        theme::apply_theme(&self.state.theme);
         self.push_sync();
         self.push_overlay();
         self.dirty = true;
@@ -451,6 +496,7 @@ impl NorawayApp {
                 self.selected_preset().map(|p| p.game_buttons.for_layout(layout).get(*slot).to_string())
             }
             Field::Hex => Some(self.effective_crosshair().color),
+            Field::ThemeColor(slot) => Some(slot.get(&self.state.theme.custom)),
         }
     }
 
@@ -459,7 +505,7 @@ impl NorawayApp {
             return;
         };
         self.edit_text = match field {
-            Field::Hex => text.trim_start_matches('#').to_uppercase(),
+            Field::Hex | Field::ThemeColor(_) => text.trim_start_matches('#').to_uppercase(),
             _ => text,
         };
         self.editing = Some(field);
@@ -495,7 +541,7 @@ impl NorawayApp {
             }
         }
         match field {
-            Field::Hex => {
+            Field::Hex | Field::ThemeColor(_) => {
                 self.edit_text.retain(|c| c.is_ascii_hexdigit());
                 self.edit_text.truncate(6);
                 let text = self.edit_text.clone();
@@ -561,6 +607,17 @@ impl NorawayApp {
                     return;
                 }
                 self.edit_custom(cx, |cfg| cfg.color = hex);
+            }
+            Field::ThemeColor(slot) => {
+                let Some(hex) = noraway_core::theme::normalize_hex(text) else {
+                    return;
+                };
+                let slot = *slot;
+                self.edit(cx, |s| {
+                    slot.set(&mut s.theme.custom, hex);
+                    // Editing a custom colour switches the UI to Custom so the change shows at once.
+                    s.theme.style = noraway_core::theme::ThemeStyle::Custom;
+                });
             }
         }
     }
@@ -906,6 +963,9 @@ impl NorawayApp {
             tabs = tabs.child(
                 seg_item(format!("tab-{}", screen.tab()), screen.tab(), active).on_click(
                     cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _window, cx| {
+                        if this.screen != screen {
+                            this.anim_seq += 1;
+                        }
                         this.cancel_capture(cx);
                         this.editing = None;
                         this.open_picker = None;
@@ -943,7 +1003,12 @@ impl NorawayApp {
                     .border_color(c(BORDER))
                     .text_size(px(16.0))
                     .font_weight(FontWeight::BOLD)
-                    .child("N"),
+                    .child("N")
+                    .with_animation(
+                        ElementId::Name(SharedString::from("logo-in")),
+                        Animation::new(Duration::from_millis(360)).with_easing(ease_out_quad),
+                        |el, delta| el.opacity(delta),
+                    ),
             )
             .child(
                 div()
@@ -1205,10 +1270,33 @@ impl Render for NorawayApp {
                 Screen::Optimizer => self.optimizer_screen(cx),
                 Screen::Mouse => self.mouse_screen(cx),
                 Screen::Crosshair => self.crosshair_screen(cx),
+                Screen::Appearance => self.appearance_screen(cx),
             }
         };
         let toast = self.toast_element();
         let listener = self.drag_listener(cx);
+        let animate = self.state.theme.animations;
+        let anim_key = format!("screen-{}-{}", self.screen.tab(), self.anim_seq);
+        let content = div()
+            .id("content")
+            .flex_1()
+            .overflow_y_scroll()
+            .px(px(22.0))
+            .pb(px(26.0))
+            .pt(px(4.0));
+        let content = if animate {
+            content
+                .child(
+                    div().child(body).with_animation(
+                        ElementId::Name(SharedString::from(anim_key)),
+                        Animation::new(Duration::from_millis(190)).with_easing(ease_out_quad),
+                        |el, delta| el.opacity(delta).mt(px(8.0 * (1.0 - delta))),
+                    ),
+                )
+                .into_any_element()
+        } else {
+            content.child(body).into_any_element()
+        };
         div()
             .relative()
             .size_full()
@@ -1220,16 +1308,7 @@ impl Render for NorawayApp {
             .font_family("Segoe UI")
             .overflow_hidden()
             .child(self.header(cx))
-            .child(
-                div()
-                    .id("content")
-                    .flex_1()
-                    .overflow_y_scroll()
-                    .px(px(22.0))
-                    .pb(px(26.0))
-                    .pt(px(4.0))
-                    .child(body),
-            )
+            .child(content)
             .child(div().size(px(0.0)).child(listener))
             .child(toast)
     }
