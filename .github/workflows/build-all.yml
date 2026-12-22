@@ -236,17 +236,17 @@ jobs:
             - `Noraway-${{ github.run_number }}-win-x64.zip` — the same exe with README and LICENSE.
             - `Noraway-${{ github.run_number }}-linux-x64.tar.gz` — Linux x64 binary with README and LICENSE. Extract and run `./noraway`.
             - `noraway_0.2.${{ github.run_number }}_amd64.deb` — Debian/Ubuntu package. Install with `sudo apt install ./noraway_0.2.${{ github.run_number }}_amd64.deb` (or `sudo dpkg -i`).
-            - `Noraway-android-debug.apk` — Android 8.0+ phone app (release 0.2.38, versionCode 2038; in-app updates, the Optimizer tab, UI colour styles, animations, the PC icon, crosshair gallery, crosshair share codes, per-orientation overlay size and an Android 13+ Quick Settings tile), debug-signed. Copy it to the phone, allow "Install unknown apps" for the file manager or browser, tap it and install.
+            - `Noraway-android-debug.apk` — Android 8.0+ phone app (release 0.2.38, versionCode 2038; in-app updates, Optimizer, colour styles, animations, gallery, share codes and Quick Settings tile), debug-signed. Copy it to the phone, allow "Install unknown apps" for the file manager or browser, tap it and install.
 
             **What is new in 0.2.38**
-            - Macros: a one-shot run (Tap, Test preset, Start selected) lets go of any key or mouse button its sequence pressed and did not release, so nothing stays held down.
+            - Macros: a one-shot run (Tap, Test preset, Start selected) releases any key or mouse button its sequence held down, so nothing stays stuck.
             - Macros: Tap presets have a new Run count slider (1–50 runs per trigger press; Repeat gap applies between runs).
-            - Macros: lower-case triggers (`f`) now fire, and lower-case key steps are sent as the upper-case key. A Repeat gap of 0 ms on a looping macro can no longer freeze the macro engine.
+            - Macros: lower-case triggers (`f`) now fire, and lower-case keys are sent as the upper-case key. A Repeat gap of 0 ms no longer freezes a looping macro.
             - Optimizer: each game card has a Reset defaults button.
-            - Includes 0.2.37: the Noraway speed gauge uses plain rectangles; controller labels sit on the real buttons; injected input is skipped by its tag; admin state is read live.
+            - Includes 0.2.37: speed gauge drawn with plain rectangles; controller labels on the real buttons; injected input skipped by tag; live admin state.
 
             **What was new in 0.2.26 and 0.2.27 (still included)**
-            - PC: preset export/import and named profiles, tray icon with Close to tray / Start minimized / Start with Windows, custom macro toggle key (F1–F9, F11, F12 or Off; F10 still stops everything), macro recorder (simple key and mouse steps, no random delays), 4-step first-run tour, Diagnostics card with Copy report, Valorant / CS2 / Apex Legends optimizer cards (priority-only, like Fortnite and Rocket League), 60-second speed graph, update schedule (On launch / Weekly / Off), crosshair share codes, `--version` and `--smoke-check` with a Windows smoke-check script in CI.
+            - PC: preset export/import and named profiles, tray icon (Close to tray / Start minimized / Start with Windows), custom macro toggle key (F1–F9, F11, F12 or Off), macro recorder, 4-step first-run tour, Diagnostics card with Copy report, Valorant / CS2 / Apex Legends optimizer cards (priority-only), 60-second speed graph, update schedule, crosshair share codes, `--version` and `--smoke-check` with a Windows smoke-check script in CI.
             - Phone: crosshair gallery with search and filters, Quick Settings tile (Android 13+), portrait and landscape overlay size, crosshair share codes that work with the PC build.
 
             **Windows notes**
