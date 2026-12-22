@@ -142,7 +142,7 @@ impl NorawayApp {
             let main = div()
                 .id(SharedString::from(format!("preset-main-{}", p.id)))
                 .flex()
-                .flex_1()
+                .flex_1().min_w(px(0.0))
                 .items_center()
                 .gap(px(7.0))
                 .cursor_pointer()
@@ -438,7 +438,7 @@ impl NorawayApp {
                         .children(GameSlotId::ALL.iter().map(|slot| {
                             let v = slots.get(*slot);
                             div()
-                                .flex_1()
+                                .flex_1().min_w(px(0.0))
                                 .text_size(px(12.0))
                                 .text_color(if v.is_empty() { c(DIM) } else { c(TEXT) })
                                 .child(if v.is_empty() { "—".to_string() } else { v.to_string() })
@@ -455,7 +455,7 @@ impl NorawayApp {
                         .flex()
                         .flex_col()
                         .gap(px(5.0))
-                        .flex_1()
+                        .flex_1().min_w(px(0.0))
                         .child(label(slot.label()))
                         .child(f),
                 );
@@ -480,7 +480,7 @@ impl NorawayApp {
             .flex()
             .flex_col()
             .gap(px(3.0))
-            .flex_1()
+            .flex_1().min_w(px(0.0))
             .px(px(13.0))
             .py(px(9.0))
             .rounded(px(12.0))
@@ -544,8 +544,8 @@ impl NorawayApp {
             .flex_row()
             .gap(px(12.0))
             .mt(px(14.0))
-            .child(boxed().flex_1().child(hold_slider))
-            .child(boxed().flex_1().child(repeat_slider));
+            .child(boxed().flex_1().min_w(px(0.0)).child(hold_slider))
+            .child(boxed().flex_1().min_w(px(0.0)).child(repeat_slider));
 
         let confirm_toggle: AnyElement = if preset.hold_until_release {
             // Not used while the preset holds keys: the trigger release stops
@@ -634,7 +634,7 @@ impl NorawayApp {
                     .flex()
                     .flex_col()
                     .gap(px(4.0))
-                    .flex_1()
+                    .flex_1().min_w(px(0.0))
                     .overflow_hidden()
                     .child(label("LAST OUTPUT"))
                     .child(

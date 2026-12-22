@@ -98,7 +98,7 @@ impl NorawayApp {
                             .flex()
                             .flex_col()
                             .gap(px(2.))
-                            .flex_1()
+                            .flex_1().min_w(px(0.0))
                             .child(
                                 div()
                                     .flex()
@@ -162,7 +162,7 @@ impl NorawayApp {
                     .gap(px(10.))
                     .child(
                         div()
-                            .flex_1()
+                            .flex_1().min_w(px(0.0))
                             .child(self.field(cx, Field::ProfileDraft, FieldStyle::Input, "Profile name (for example Fortnite or Rocket League)")),
                     )
                     .child(save),

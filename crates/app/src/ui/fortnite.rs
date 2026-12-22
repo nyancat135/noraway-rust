@@ -62,7 +62,7 @@ impl NorawayApp {
                         .flex()
                         .flex_col()
                         .gap(px(5.0))
-                        .flex_1()
+                        .flex_1().min_w(px(0.0))
                         .child(label("PRESET LIBRARY"))
                         .child(h1("Fortnite"))
                         .child(
@@ -242,6 +242,8 @@ impl NorawayApp {
         div()
             .flex()
             .flex_col()
+            .w_full()
+            .min_w(px(0.0))
             .child(head)
             .child(grid)
             .child(

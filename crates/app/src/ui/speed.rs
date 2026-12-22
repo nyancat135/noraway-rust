@@ -186,7 +186,7 @@ impl NorawayApp {
                     .child(div().w(px(170.0)).flex_shrink_0().text_size(px(12.0)).text_color(c(MUTED)).child(saved.clone()))
                     .child(
                         div()
-                            .flex_1()
+                            .flex_1().min_w(px(0.0))
                             .flex()
                             .items_center()
                             .gap(px(8.0))
@@ -274,7 +274,7 @@ impl NorawayApp {
         };
 
         let left_card = card()
-            .flex_1()
+            .flex_1().min_w(px(0.0))
             .child(
                 div()
                     .flex()
@@ -406,7 +406,7 @@ impl NorawayApp {
                 .border_color(c(BORDER_SOFT))
                 .child(
                     div()
-                        .flex_1()
+                        .flex_1().min_w(px(0.0))
                         .flex()
                         .flex_col()
                         .gap(px(1.0))

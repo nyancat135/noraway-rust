@@ -88,8 +88,9 @@ impl NorawayApp {
         // ----- picture with hotspots -----
         let mut picture = div()
             .relative()
-            .w(px(660.0))
-            .h(px(491.0))
+            .w_full()
+            .max_w(px(660.0))
+            .aspect_ratio(660.0 / 491.0)
             .flex_shrink_0()
             .child(img(pads::picture(layout)).absolute().top(px(0.0)).left(px(0.0)).w_full().h_full());
         for b in pads::ORDER {
@@ -114,7 +115,7 @@ impl NorawayApp {
             .child(h2("Controller"))
             .child(tabs_seg);
 
-        let mut left_card = card().flex_1().child(left_head).child(
+        let mut left_card = card().flex_1().min_w(px(0.0)).child(left_head).child(
             div()
                 .flex()
                 .flex_col()
@@ -164,7 +165,7 @@ impl NorawayApp {
                         .child(div().w(px(84.0)).text_size(px(12.0)).font_weight(FontWeight::SEMIBOLD).child(pads::btn_label(BindTab::Xbox, b)))
                         .child(div().w(px(110.0)).text_size(px(12.0)).child(pads::btn_label(BindTab::Playstation, b)))
                         .child(div().w(px(110.0)).text_size(px(12.0)).child(pads::btn_label(BindTab::Switch, b)))
-                        .child(div().flex_1().text_size(px(12.0)).text_color(c(MUTED)).child(pads::name(BindTab::Xbox, b))),
+                        .child(div().flex_1().min_w(px(0.0)).text_size(px(12.0)).text_color(c(MUTED)).child(pads::name(BindTab::Xbox, b))),
                 );
             }
             left_card = left_card.child(table);
@@ -245,7 +246,7 @@ impl NorawayApp {
                         div()
                             .id(format!("binding-row-{}", b.id))
                             .flex()
-                            .flex_1()
+                            .flex_1().min_w(px(0.0))
                             .items_center()
                             .gap(px(9.0))
                             .cursor_pointer()
@@ -254,7 +255,7 @@ impl NorawayApp {
                                 this.edit(cx, |s| s.ui.controller_button = button);
                             }))
                             .child(chip(pads::name(BindTab::Xbox, b.button)))
-                            .child(div().flex_1().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).truncate().child(b.name.clone()))
+                            .child(div().flex_1().min_w(px(0.0)).text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).truncate().child(b.name.clone()))
                             .child(div().text_size(px(11.0)).text_color(c(DIM)).whitespace_nowrap().child(meta)),
                     )
                     .child(
@@ -355,7 +356,7 @@ impl NorawayApp {
                     .gap(px(14.0))
                     .mt(px(12.0))
                     .child(div().flex().flex_col().gap(px(5.0)).child(label("PLAYBACK")).child(pb_seg))
-                    .child(div().flex().flex_col().gap(px(5.0)).flex_1().child(label("REPEAT GAP")).child(gap_slider)),
+                    .child(div().flex().flex_col().gap(px(5.0)).flex_1().min_w(px(0.0)).child(label("REPEAT GAP")).child(gap_slider)),
             )
             .child(section("Sequence", Some(format!("{actions_count} actions"))))
             .child(self.sequence_editor(cx))
@@ -368,7 +369,7 @@ impl NorawayApp {
                     .child(saver)
                     .child(
                         div()
-                            .flex_1()
+                            .flex_1().min_w(px(0.0))
                             .text_size(px(11.5))
                             .text_color(c(DIM))
                             .line_height(px(16.0))
@@ -384,6 +385,15 @@ impl NorawayApp {
                     .child("Noraway plays controller macros as keyboard and mouse input. A Pad action sends the keyboard key shown next to it, because the input API cannot press controller buttons."),
             );
 
-        div().flex().flex_row().items_start().gap(px(16.0)).child(left_card).child(editor).into_any_element()
+        div()
+            .flex()
+            .flex_row()
+            .items_start()
+            .gap(px(16.0))
+            .w_full()
+            .min_w(px(0.0))
+            .child(left_card)
+            .child(editor)
+            .into_any_element()
     }
 }

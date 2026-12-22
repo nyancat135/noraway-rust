@@ -478,7 +478,7 @@ impl NorawayApp {
                 .mt(px(10.0))
                 .child(
                     div()
-                        .flex_1()
+                        .flex_1().min_w(px(0.0))
                         .text_size(px(11.5))
                         .text_color(c(MUTED))
                         .line_height(px(16.0))
@@ -502,7 +502,7 @@ impl NorawayApp {
                 .mt(px(10.0))
                 .child(
                     div()
-                        .flex_1()
+                        .flex_1().min_w(px(0.0))
                         .text_size(px(11.5))
                         .text_color(c(MUTED))
                         .child("Your own values are saved automatically and used by the overlay."),
@@ -540,7 +540,7 @@ impl NorawayApp {
             ),
             cfg.dot || cfg.shape == CrosshairShape::Dot || cfg.shape == CrosshairShape::CircleDot,
         )
-        .flex_1()
+        .flex_1().min_w(px(0.0))
         .on_click(cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
             let shape = this.effective_crosshair().shape;
             if shape == CrosshairShape::Dot || shape == CrosshairShape::CircleDot {
@@ -564,7 +564,7 @@ impl NorawayApp {
             Some("Draws a thin edge in the opposite tone (black behind light colours, white behind dark colours).".into()),
             cfg.outline,
         )
-        .flex_1()
+        .flex_1().min_w(px(0.0))
         .on_click(cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
             let on = !this.effective_crosshair().outline;
             this.edit_custom(cx, |cfg| cfg.outline = on);
@@ -663,7 +663,7 @@ impl NorawayApp {
                 .child(div().flex().flex_row().gap(px(10.0)).child(boxed().flex_1().child(opacity_slider)).child(boxed().flex_1().child(rotation_slider)))
                 .child(div().flex().flex_row().gap(px(10.0)).child(boxed().flex_1().child(scale_slider)).child(
                     div()
-                        .flex_1()
+                        .flex_1().min_w(px(0.0))
                         .flex()
                         .items_center()
                         .text_size(px(11.5))
@@ -683,7 +683,7 @@ impl NorawayApp {
                 .child(div().mt(px(7.0)).child(dot(MUTED, 4.0)))
                 .child(
                     div()
-                        .flex_1()
+                        .flex_1().min_w(px(0.0))
                         .child(div().text_size(px(11.5)).text_color(c(MUTED)).line_height(px(17.0)).child(format!("{strong} {text}"))),
                 )
         };
@@ -745,7 +745,7 @@ impl NorawayApp {
             .flex_row()
             .items_start()
             .gap(px(16.0))
-            .child(div().flex().flex_col().flex_1().child(preview_card).child(presets_card))
+            .child(div().flex().flex_col().flex_1().min_w(px(0.0)).child(preview_card).child(presets_card))
             .child(div().flex().flex_col().w(px(520.0)).flex_shrink_0().child(custom_card).child(overlay_card))
             .into_any_element()
     }

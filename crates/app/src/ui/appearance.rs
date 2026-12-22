@@ -109,7 +109,7 @@ impl NorawayApp {
                         .text_color(c(MUTED))
                         .child(slot.label()),
                 )
-                .child(div().flex_1().child(self.field(cx, Field::ThemeColor(*slot), FieldStyle::Input, "#rrggbb")));
+                .child(div().flex_1().min_w(px(0.0)).child(self.field(cx, Field::ThemeColor(*slot), FieldStyle::Input, "#rrggbb")));
             custom_rows = custom_rows.child(row);
             let _ = i;
         }
@@ -199,7 +199,7 @@ impl NorawayApp {
                     .flex_row()
                     .gap(px(18.))
                     .items_start()
-                    .child(div().flex_1().child(custom_rows))
+                    .child(div().flex_1().min_w(px(0.0)).child(custom_rows))
                     .child(div().w(px(300.)).flex_shrink_0().child(preview)),
             )
             .child(

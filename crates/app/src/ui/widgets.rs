@@ -185,7 +185,7 @@ pub fn toggle(id: impl Into<SharedString>, title: impl Into<SharedString>, hint:
                 .flex()
                 .flex_col()
                 .gap(px(2.))
-                .flex_1()
+                .flex_1().min_w(px(0.0))
                 .child(
                     div()
                         .text_size(px(13.))
@@ -291,7 +291,7 @@ pub fn note_box(text: impl Into<SharedString>, tone: u32) -> Div {
         .text_color(c(MUTED))
         .line_height(px(18.))
         .child(div().mt(px(6.)).child(dot(tone, 6.)))
-        .child(div().flex_1().child(text.into()))
+        .child(div().flex_1().min_w(px(0.0)).child(text.into()))
 }
 
 /// Key-value row used on info cards.
