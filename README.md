@@ -14,7 +14,7 @@ This is the second edition of Noraway. The first edition is Electron + TypeScrip
 | --- | --- |
 | Windows 10/11 x64 | Full build. All features. |
 | Linux x64 (Wayland or X11) | Full desktop build. Macros work through a uinput virtual keyboard/mouse. Crosshair overlay is preview-only on Linux. Optimizer changes only Noraway's own process priority. |
-| Android 8.0+ | Phone app. Crosshair presets, custom editor and overlay over other apps are real. Macros are PC only (an Android app cannot send keys to other apps). The Optimizer tab shows real phone state and does safe in-app boosts. The app icon is the PC icon artwork. |
+| Android 8.0+ | Phone app. Crosshair presets, custom editor and overlay over other apps are real. Macros are PC only (an Android app cannot send keys to other apps). |
 
 ---
 
@@ -46,7 +46,19 @@ This is the second edition of Noraway. The first edition is Electron + TypeScrip
 | Mouse | Mouse picture with assignable buttons, live activity and the detected mouse name. |
 | Crosshair | 70 ready-made presets, a full custom editor with a live preview (Game scene / Dark / Bright) and a real overlay window. |
 | Optimizer | Fortnite and Rocket League cards with their own switch and saved settings. |
+| UI style | 15 built-in colour styles plus Custom (six colour values), on the Theme tab (phone: Settings → UI colour style). Saved in the state file. |
+| Animations | Page slide and fade, logo entrance, switch slide and toast pill. A switch on the Theme tab turns them off; GPUI also respects reduced motion. |
 | State | Saved to `%APPDATA%\Noraway\noraway-state.json`. If that file does not exist, the old Electron file `%APPDATA%\NEAR\near-state.json` is read once and then saved under the new name. |
+
+### UI colour styles and animations
+
+The PC build has a **Theme** tab; the phone app has the same styles in **Settings → UI colour style**. Both use the list from the Rust core (`crates/core/src/theme.rs`), so the names and colours are the same everywhere.
+
+- **15 built-in styles:** Noraway dark (the default), Midnight blue, Neon purple, Cyber teal, Crimson, Emerald, Amber, Pink magenta, Ice white, Light mode, Ocean, Sunset, Purple gold, Carbon black, Miku teal pink. Every style sets background, card, accent, accent 2, text, muted text, borders and glow.
+- **Custom (the 16th):** the user picks six colours — background, card, accent, accent 2, text and border. Non-picked values (muted text, glow, borders and ink on buttons) are derived from them. The phone shows a live preview and a Reset custom colours button; the PC build shows a preview and the same reset button. On the PC build the six colours are hex text fields (GPUI has no colour picker widget).
+- **Saved:** the style, the custom colours and the animation switch live in the state file (`%APPDATA%\Noraway\noraway-state.json` on Windows, `~/.config/Noraway/` on Linux, SharedPreferences on the phone) and come back after a restart. Old state files without a theme get the dark default.
+- **Desktop (GPUI) limits:** the palette is applied through `c()` / `ca()` in `crates/app/src/ui/theme.rs`, so every card, label, button, slider, sparkline and preview frame follows the style. A few colours are drawn from fixed values on purpose: the GAME / DARK / BRIGHT crosshair preview backgrounds, the status colours (good, warn, danger) and the Windows close-button hover. Button press-scale and per-card stagger are phone-only because GPUI 0.3 has no press state for non-interactive elements; the desktop has page slide/fade, logo entrance, switch knob slide and toast entrance, and GPUI turns them off automatically when the OS asks for reduced motion.
+- **Animations:** phone: page slide and fade, cards ease in with a small stagger, buttons scale on press, toggles slide, the active tab and live meters pulse softly, the crosshair preview eases toward new slider values, and the logo plays an entrance on launch. They use opacity and transform only, `prefers-reduced-motion` turns them off, and the **UI animations** switch turns them off by hand. The crosshair overlay itself never moves: it is a still picture in its own window.
 
 ### Noraway speed — what is real and what is a guide
 
@@ -146,7 +158,6 @@ Install:
 - Adaptive icon `res/mipmap-anydpi-v26/ic_launcher.xml` (and `ic_launcher_round.xml`): the white "N" as the foreground (`mipmap-*/ic_launcher_foreground.png`, centred and kept inside the 66 dp safe zone, nothing stretched), the artwork's own dark gradient as the background (`drawable/ic_launcher_background.xml`, `#1e1f25 → #111216 → #08080a`), and a monochrome "N" (`drawable/ic_launcher_monochrome.xml`) for the Android 13+ themed icons.
 
 The PNGs are not stored in the repository. `android/build-apk.sh` runs `android/make_icons.py` (Python standard library only) before every build. That script draws the same shapes, colours and gradients as `android/icon.svg` and writes the five legacy icons, the five foreground PNGs and `assets/icon.png` (192 px).
-
 - In-app header logo and page icon: `assets/icon.png` (192 px, shown at 28 dp in the top bar).
 - Overlay notification icon: `drawable/ic_stat_noraway.xml`, a white "N" vector used by the small ongoing "Crosshair overlay is on" notification of `CrosshairOverlayService`. On Android 13+ that notification shows only if the user allows notifications; the overlay works the same without it.
 
@@ -161,7 +172,7 @@ What is real on the phone:
 | Macros / Fortnite tab | Read-only. The presets and sequences from the PC build are shown with their keys, but they cannot run. A normal Android app cannot send keys or mouse clicks to other apps, and Noraway does not use accessibility or other risky permissions to fake it. The tab says this clearly. |
 | Optimizer | Real phone state: RAM free/total, battery level and charging, battery saver, refresh rate (now and max), CPU cores, temperature (Android thermal status and CPU/battery temperature when the phone lets apps read it). **Optimize** runs a short in-app boost: it clears Noraway's own cache, lowers the overlay update rate (250 ms → 1000 ms) and pauses live preview redraws, then shows a Before / After readout. **Optimize while gaming** starts the boost when the overlay is on or Noraway goes to the background, and restores everything when done. Shortcut buttons open the battery, display, Do Not Disturb, game mode and developer options screens (or show the path in words). Honest limits: Android does not let an app see which other app is in front, raise a game's priority or free other apps' memory, so the app changes only its own work and claims no FPS gains. No root. |
 | Tester | Touch pad with live event count, rate per second and finger count; connected controllers via `navigator.getGamepads()`; the pointer type shows a mouse as "mouse". Raw mouse/keyboard reports are not available to normal Android apps. |
-| Settings | Profile name, UI scaling (85 % – 130 %), reset. Saved on the phone. |
+| Settings | Profile name, UI colour style (15 built-in styles plus Custom with six colour pickers, live preview and Reset custom colours), UI animations switch, UI scaling (85 % – 130 %), reset. Saved on the phone and comes back after a restart. |
 | Credits | Licences and safety notes. |
 | Permissions | Only `SYSTEM_ALERT_WINDOW`. No internet, no storage, no accessibility. No notification permission is requested. |
 
@@ -173,7 +184,7 @@ It does not work on the phone: macro playback to other apps, global triggers, F1
 
 - `crates/app/src/platform/win/` — Windows (raw input, SendInput, overlay, optimizer, XInput).
 - `crates/app/src/platform/linux/` — Linux (uinput input, evdev monitor and gamepads, priority, no-op overlay).
-- `android/` — Android app (Java + assets + `build-apk.sh` + `icon.svg` + `make_icons.py`).
+- `android/` — Android app (Java + assets + `build-apk.sh`).
 - `crates/app/src/platform/mod.rs` picks the layer with `cfg`.
 
 ---
@@ -215,14 +226,14 @@ The build is not code-signed. Windows SmartScreen may show a warning the first t
 
 Checked:
 
-- On Linux: `cargo test -p noraway-core` — unit tests for the data model, macro engine and scheduling, triggers, key map, formatting, crosshair presets/prims/rasteriser, optimizer rules and status builder, state migration and the old NEAR file fallback. All tests pass.
+- On Linux: `cargo test -p noraway-core` — unit tests for the data model, macro engine and scheduling, triggers, key map, formatting, crosshair presets/prims/rasteriser, optimizer rules and status builder, state migration, the old NEAR file fallback and the theme storage (all 15 built-in palettes are valid hex, Custom colours resolve, unknown styles and bad colours fall back, the theme survives save and load, old state files get the dark default). All 71 tests pass.
 - In GitHub Actions on a Windows runner: `cargo build --release -p noraway` compiles and links the whole Windows app, including every Win32 call, into `target\release\noraway.exe` (about 16 MB), and the exe and zip are packed and published. The Linux machine used for this work did not run a Windows-target cross-check: it was too slow there, so the Windows compile result comes from the Windows runner only.
-- On Linux: `cargo test -p noraway --bin noraway` (uinput key maps, evdev device classification, button maps, rate window) and `cargo build --release -p noraway` — the whole Linux app compiles and links. The `.tar.gz` and `.deb` packaging steps were run locally and produce a valid package (`dpkg-deb -I` reads the control data).
-- On Linux: the Android APK was built locally with JDK 17 and the Android SDK (build-tools 34.0.0, android-34) with `android/build-apk.sh`; `apksigner verify` reports a valid v2/v3 signature and the APK holds `classes.dex` and the four `assets/` files. The workflow runs the same script on Ubuntu. The Optimizer tab (Java helper `Perf.java`, bridge methods in `MainActivity`, JS/UI in `app.js`) is part of the same APK build; `app.js` also passes a JavaScript bundle check. The launcher icons are made from `android/icon.svg` (the PC edition's `assets/icon.svg`) by `android/make_icons.py` inside `android/build-apk.sh`, then `aapt2` packs the mipmaps, the adaptive icon XML, the two vector drawables and `assets/icon.png` into the same APK (version 1.2, 84 KB). The build prints every icon size it writes. The foreground PNG's opaque area was compared with the artwork: it is centred and its height is about 46 % of the canvas, inside the 66 dp safe zone.
+- On Linux: `cargo test -p noraway --bin noraway` (uinput key maps, evdev device classification, button maps, rate window) and `cargo build --release -p noraway` — the whole Linux app compiles and links, including the theme mapping, the Theme screen and the GPUI animations. The `.tar.gz` and `.deb` packaging steps were run locally and produce a valid package (`dpkg-deb -I` reads the control data).
+- On Linux: the Android APK was built locally with JDK 17 and the Android SDK (build-tools 34.0.0, android-34) with `android/build-apk.sh`; `apksigner verify` reports a valid v2/v3 signature and the APK holds `classes.dex` and the four `assets/` files. The workflow runs the same script on Ubuntu. The Optimizer tab (Java helper `Perf.java`, bridge methods in `MainActivity`, JS/UI in `app.js`) is part of the same APK build; `app.js` also passes a JavaScript bundle check. The launcher icons are made from `android/icon.svg` (the PC edition's `assets/icon.svg`) by `android/make_icons.py` inside `android/build-apk.sh`, then `aapt2` packs the mipmaps, the adaptive icon XML, the two vector drawables and `assets/icon.png` into the same APK (version 1.3, 92 KB). The build prints every icon size it writes. The foreground PNG's opaque area was compared with the artwork: it is centred and its height is about 46 % of the canvas, inside the 66 dp safe zone.
 
 Not checked without a real Android phone or emulator:
 
-- Installing the APK and starting it; the look of the phone screens on a real screen.
+- Installing the APK and starting it; the look of the phone screens on a real screen, including the theme switch on every tab, the colour pickers, the animations and the reduced-motion behaviour. (The phone page was loaded in a headless browser and checked there: no script errors, all 16 styles apply, Custom colours and Reset work, the animation switch toggles the no-anim class, and the style survives a reload.)
 - The overlay window over other apps with the permission on: position, touch pass-through, updates when the crosshair changes, and Android's behaviour when the permission is taken away.
 - Touch tester rates, controller reporting through `navigator.getGamepads()` on real phones, and the UI scale on different screens.
 - The Optimizer tab on a real phone: real RAM, battery, refresh rate, thermal status and CPU/battery temperature values; that clearing the cache frees bytes and the overlay still updates at the lower rate during a boost; that "Optimize while gaming" starts and stops with the overlay and with background/foreground switches; and that each settings shortcut opens the right screen on that phone brand (else the path text shows).
@@ -243,7 +254,7 @@ Not checked without a Windows machine:
 - XInput controller detection and the controller bindings with a physical pad.
 - The crosshair overlay over a real game: click-through, no focus loss, no taskbar button, staying on top, and screen-capture exclusion (`WDA_EXCLUDEFROMCAPTURE` / `WDA_MONITOR`).
 - The Fortnite and Rocket League optimizers on real game processes: priority, threads, I/O and memory priority, the High performance power plan switch and restore, the access-denied path without administrator rights, and crash recovery on the next start.
-- The look of the GPUI screens on Windows (fonts, layout, animations) — the window was not run here.
+- The look of the GPUI screens on Windows (fonts, layout, the Theme screen and the animations) — the window was not run here. On Linux the code compiles, but no desktop session was available to look at the window either.
 - The exe itself: the release build is made by GitHub Actions on a Windows runner.
 
 The release notes list exactly what to check on a Windows PC.
@@ -254,7 +265,6 @@ The release notes list exactly what to check on a Windows PC.
 
 - **Code, UI and the Rust overlay rasteriser:** made for Noraway (nyancat135), MIT licence. Ported from the Electron edition (https://github.com/nyancat135/near-input-app), which is the reference for the look, the texts and the behaviour.
 - **Crosshair presets, custom editor and overlay:** original Noraway work (nyancat135), MIT licence.
-- **App icon:** the Noraway icon artwork (`assets/icon.svg` in the Electron edition, copied to `android/icon.svg`), original Noraway work (nyancat135), MIT licence.
 - **Controller pictures** (`crates/app/assets/pads/pad-xbox.webp`, `pad-playstation.webp`, `pad-switch.webp`): original illustrations made for Noraway, copied unchanged from `src/assets/` of the Electron edition. They are not third-party photos, and no brand asset or logo file is included.
 - **Macro engine, optimizer rules and state format:** ported from the Electron edition's `src/shared/` and `native/noraway-optimizer.c`.
 - **Fonts:** the UI uses the system font stack; no font files are bundled.
