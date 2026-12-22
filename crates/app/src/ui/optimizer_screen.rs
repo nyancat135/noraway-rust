@@ -160,7 +160,7 @@ impl NorawayApp {
             };
             this.update_optimizer(cx, game, |g| g.lower_noraway = on);
         }));
-        let mut toggles = div().flex().flex_col().gap(px(12.));
+        let mut toggles = div().flex().flex_col().gap(px(12.0));
         toggles = toggles.child(io_toggle).child(lower_toggle);
         if is_rocket {
             toggles = toggles.child(
@@ -177,20 +177,20 @@ impl NorawayApp {
             );
         }
 
-        let mut actions = div().flex().flex_col().gap(px(7.));
+        let mut actions = div().flex().flex_col().gap(px(7.0));
         for a in &status.actions {
             actions = actions.child(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(9.))
-                    .child(dot(if a.done { GOOD } else { DIM }, 7.))
+                    .gap(px(9.0))
+                    .child(dot(if a.done { GOOD } else { DIM }, 7.0))
                     .child(
                         div()
                             .flex_1()
                             .text_size(px(11.5))
                             .text_color(if a.done { c(TEXT) } else { c(MUTED) })
-                            .line_height(px(17.))
+                            .line_height(px(17.0))
                             .child(a.label.clone()),
                     )
                     .child(
@@ -216,7 +216,7 @@ impl NorawayApp {
                 }
                 text.push_str(" Start Noraway as administrator (right-click Noraway → “Run as administrator”), or use an elevated shortcut. Noraway keeps watching and tries again every 5 seconds.");
             }
-            div().mt(px(9.)).child(note_box(text, if status.admin_required || needs_admin(status.error_code) { WARN } else { MUTED })).into_any_element()
+            div().mt(px(9.0)).child(note_box(text, if status.admin_required || needs_admin(status.error_code) { WARN } else { MUTED })).into_any_element()
         };
 
         let safety_note = if is_rocket {
@@ -231,40 +231,40 @@ impl NorawayApp {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(px(8.))
+                    .gap(px(8.0))
                     .child(h2(format!("{label} optimizer")))
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(6.))
-                            .text_size(px(11.))
+                            .gap(px(6.0))
+                            .text_size(px(11.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(c(tone))
-                            .child(dot(tone, 6.))
+                            .child(dot(tone, 6.0))
                             .child(phase),
                     ),
             )
-            .child(div().mt(px(8.)).text_size(px(11.5)).text_color(c(MUTED)).line_height(px(17.)).child(lede))
-            .child(div().mt(px(12.)).p(px(13.)).rounded(px(12.)).bg(c(INSET)).border_1().border_color(c(BORDER_SOFT)).child(enabled_toggle))
+            .child(div().mt(px(8.0)).text_size(px(11.5)).text_color(c(MUTED)).line_height(px(17.0)).child(lede))
+            .child(div().mt(px(12.0)).p(px(13.0)).rounded(px(12.0)).bg(c(INSET)).border_1().border_color(c(BORDER_SOFT)).child(enabled_toggle))
             .child(
                 div()
-                    .mt(px(8.))
+                    .mt(px(8.0))
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap(px(7.))
-                    .child(dot(GOOD, 6.))
-                    .child(div().flex_1().text_size(px(11.)).text_color(c(MUTED)).child(safety_line)),
+                    .gap(px(7.0))
+                    .child(dot(GOOD, 6.0))
+                    .child(div().flex_1().text_size(px(11.0)).text_color(c(MUTED)).child(safety_line)),
             )
             .child(section(&format!("{} CPU PRIORITY", label.to_uppercase()), None))
             .child(prio_seg)
-            .child(div().mt(px(12.)).flex().flex_col().gap(px(12.)).child(toggles))
+            .child(div().mt(px(12.0)).flex().flex_col().gap(px(12.0)).child(toggles))
             .child(section("WHAT NORAWAY DOES WHILE ACTIVE", Some(format!("{done_count} ACTIVE"))))
-            .child(div().p(px(13.)).rounded(px(12.)).bg(c(INSET)).border_1().border_color(c(BORDER_SOFT)).child(actions))
+            .child(div().p(px(13.0)).rounded(px(12.0)).bg(c(INSET)).border_1().border_color(c(BORDER_SOFT)).child(actions))
             .child(note_el)
-            .child(div().mt(px(9.)).child(note_box(safety_note, WARN)))
-            .child(div().mt(px(9.)).child(note_box(
+            .child(div().mt(px(9.0)).child(note_box(safety_note, WARN)))
+            .child(div().mt(px(9.0)).child(note_box(
                 "Honest limit: raising priority can give only a small FPS or smoothness change. It does not remove CPU or GPU bottlenecks. Without administrator rights Windows can refuse the priority change or the power plan switch; the screen then says so plainly.",
                 MUTED,
             )))
@@ -286,7 +286,7 @@ impl NorawayApp {
         rows.push((
             "CPU priority now".into(),
             game.map(|g| {
-                let now = priority_class_name(g.priority);
+                let now = g.priority.clone();
                 if g.original_priority != now {
                     format!("{now} (was {})", g.original_priority)
                 } else {
@@ -346,7 +346,10 @@ impl NorawayApp {
                 rows.push((
                     "Windows power plan".into(),
                     if plan.wanted {
-                        if plan.original.is_empty() { plan.current.clone() } else { format!("{} (was {})", plan.current, plan.original) }
+                        match &plan.original {
+                            Some(orig) if !orig.is_empty() => format!("{} (was {})", plan.current, orig),
+                            _ => plan.current.clone(),
+                        }
                     } else {
                         "Off".to_string()
                     },
@@ -360,16 +363,16 @@ impl NorawayApp {
             }
         }
 
-        let mut table = div().flex().flex_col().mt(px(12.)).rounded(px(12.)).bg(c(INSET)).border_1().border_color(c(BORDER_SOFT)).overflow_hidden();
+        let mut table = div().flex().flex_col().mt(px(12.0)).rounded(px(12.0)).bg(c(INSET)).border_1().border_color(c(BORDER_SOFT)).overflow_hidden();
         table = table.child(
             div()
                 .flex()
                 .items_center()
-                .px(px(12.))
-                .py(px(7.))
+                .px(px(12.0))
+                .py(px(7.0))
                 .border_b_1()
                 .border_color(c(BORDER_SOFT))
-                .child(div().w(px(210.)).flex_shrink_0().child(label("ITEM")))
+                .child(div().w(px(210.0)).flex_shrink_0().child(label("ITEM")))
                 .child(div().flex_1().child(label("NOW"))),
         );
         for (i, (name, value, hint, _)) in rows.iter().enumerate() {
@@ -377,24 +380,24 @@ impl NorawayApp {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(10.))
-                    .px(px(12.))
-                    .py(px(8.))
+                    .gap(px(10.0))
+                    .px(px(12.0))
+                    .py(px(8.0))
                     .when(i % 2 == 1, |d| d.bg(ca(0xffffff, 0.015)))
                     .child(
                         div()
-                            .w(px(210.))
+                            .w(px(210.0))
                             .flex_shrink_0()
                             .flex()
                             .flex_col()
-                            .gap(px(1.))
-                            .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child(name.clone()))
-                            .child(div().text_size(px(10.5)).text_color(c(DIM)).line_height(px(14.)).child(hint.clone())),
+                            .gap(px(1.0))
+                            .child(div().text_size(px(12.0)).font_weight(FontWeight::SEMIBOLD).child(name.clone()))
+                            .child(div().text_size(px(10.5)).text_color(c(DIM)).line_height(px(14.0)).child(hint.clone())),
                     )
                     .child(
                         div()
                             .flex_1()
-                            .text_size(px(12.))
+                            .text_size(px(12.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .when(status.active, |d| d.text_color(c(TEXT)))
                             .when(!status.active, |d| d.text_color(c(MUTED)))
@@ -404,7 +407,7 @@ impl NorawayApp {
         }
 
         card()
-            .mt(px(16.))
+            .mt(px(16.0))
             .child(
                 div()
                     .flex()
@@ -429,18 +432,18 @@ impl NorawayApp {
         let f_status_card = self.status_card(&f_status, f_settings);
         let r_status_card = self.status_card(&r_status, r_settings);
 
-        let mut tips = div().flex().flex_col().gap(px(10.));
+        let mut tips = div().flex().flex_col().gap(px(10.0));
         for (title, body) in ROCKET_LEAGUE_TIPS {
             tips = tips.child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(1.))
-                    .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child(title))
-                    .child(div().text_size(px(11.5)).text_color(c(MUTED)).line_height(px(17.)).child(body)),
+                    .gap(px(1.0))
+                    .child(div().text_size(px(12.0)).font_weight(FontWeight::SEMIBOLD).child(title))
+                    .child(div().text_size(px(11.5)).text_color(c(MUTED)).line_height(px(17.0)).child(body)),
             );
         }
-        let tips_card = card().mt(px(16.)).child(
+        let tips_card = card().mt(px(16.0)).child(
             div()
                 .flex()
                 .items_center()
@@ -449,27 +452,27 @@ impl NorawayApp {
                 .child(badge("Read-only advice", MUTED)),
         ).child(
             div()
-                .mt(px(6.))
+                .mt(px(6.0))
                 .text_size(px(11.5))
                 .text_color(c(MUTED))
                 .child("Safe, reversible things you can do yourself for smoother Rocket League play. Noraway does not change any of these for you."),
-        ).child(div().mt(px(10.)).child(tips));
+        ).child(div().mt(px(10.0)).child(tips));
 
         let step = |strong: &'static str, text: &'static str, tone: u32| {
             div()
                 .flex()
                 .flex_row()
                 .items_start()
-                .gap(px(9.))
-                .child(div().mt(px(6.)).child(dot(tone, 6.)))
-                .child(div().flex_1().text_size(px(11.5)).text_color(c(MUTED)).line_height(px(17.)).child(format!("{strong} {text}")))
+                .gap(px(9.0))
+                .child(div().mt(px(6.0)).child(dot(tone, 6.0)))
+                .child(div().flex_1().text_size(px(11.5)).text_color(c(MUTED)).line_height(px(17.0)).child(format!("{strong} {text}")))
         };
-        let steps_card = card().mt(px(16.)).child(h2("Auto start and auto stop")).child(
+        let steps_card = card().mt(px(16.0)).child(h2("Auto start and auto stop")).child(
             div()
-                .mt(px(12.))
+                .mt(px(12.0))
                 .flex()
                 .flex_col()
-                .gap(px(9.))
+                .gap(px(9.0))
                 .child(step("Game starts:", "Noraway finds the game process by name within about 0.1 s and raises its priority (and, for Rocket League, switches the power plan if that switch is on). A small status appears here and on the chip.", if any_active { GOOD } else { DIM }))
                 .child(step("Game closes:", "every changed value goes back to the original CPU, thread, I/O and memory priority, the old Windows power plan comes back (Rocket League), and Noraway's own priority comes back too.", DIM))
                 .child(step("Switch goes off:", "changes for that game stop at once and the original values come back. The other game keeps its own switch and settings.", DIM))
@@ -482,9 +485,9 @@ impl NorawayApp {
             .flex()
             .flex_row()
             .items_start()
-            .gap(px(16.))
-            .child(div().flex().flex_col().flex_1().gap(px(16.)).child(f_card).child(r_card))
-            .child(div().flex().flex_col().w(px(520.)).flex_shrink_0().child(f_status_card).child(r_status_card).child(tips_card).child(steps_card))
+            .gap(px(16.0))
+            .child(div().flex().flex_col().flex_1().gap(px(16.0)).child(f_card).child(r_card))
+            .child(div().flex().flex_col().w(px(520.0)).flex_shrink_0().child(f_status_card).child(r_status_card).child(tips_card).child(steps_card))
             .into_any_element()
     }
 }
