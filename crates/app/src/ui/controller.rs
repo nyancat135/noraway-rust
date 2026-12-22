@@ -209,7 +209,7 @@ impl NorawayApp {
                 .text_size(px(11.5))
                 .text_color(c(DIM))
                 .line_height(px(17.0))
-                .child("Connect an Xbox-compatible controller by USB or Bluetooth and press a button. Noraway reads controllers through XInput (xinput1_4.dll), so they show live numbers in the Xbox row on Noraway speed. A PlayStation or Switch pad needs a tool like DS4Windows or Steam Input to appear as an Xbox controller.")
+                .child("Connect an Xbox-compatible controller by USB or Bluetooth and press a button. On Windows Noraway reads controllers through XInput (xinput1_4.dll); on Linux it reads gamepad buttons from the kernel input devices (/dev/input). A PlayStation or Switch pad needs a tool like DS4Windows or Steam Input to appear as an Xbox controller on Windows.")
                 .into_any_element()
         } else {
             div()
@@ -381,7 +381,7 @@ impl NorawayApp {
                     .text_size(px(11.5))
                     .text_color(c(DIM))
                     .line_height(px(17.0))
-                    .child("Noraway plays controller macros as keyboard and mouse input. A Pad action sends the keyboard key shown next to it, because Windows SendInput cannot press controller buttons."),
+                    .child("Noraway plays controller macros as keyboard and mouse input. A Pad action sends the keyboard key shown next to it, because the input API cannot press controller buttons."),
             );
 
         div().flex().flex_row().items_start().gap(px(16.0)).child(left_card).child(editor).into_any_element()
