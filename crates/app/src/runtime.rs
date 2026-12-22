@@ -15,8 +15,9 @@ use noraway_core::crosshair::active_crosshair_config;
 use noraway_core::engine::{Clock, EmittedAction, RealClock};
 use noraway_core::format::mouse_to_trigger;
 use noraway_core::host::{ActionSink, HostConfig, HostStatus, MacroHost};
-use noraway_core::keymap::{STOP_KEY, vk_to_key_name};
+use noraway_core::keymap::{STOP_KEY, key_name_to_vk, toggle_key_valid, vk_to_key_name};
 use noraway_core::optimizer::{empty_optimizer_status, normalize_plan_guid};
+use noraway_core::recorder::{RECORD_MAX_MS, RECORD_MAX_STEPS, RecordedInput, RecordedStep};
 use noraway_core::types::*;
 
 // ---------- snapshots the UI reads ----------
@@ -81,8 +82,8 @@ pub struct Shared {
     pub host: HostStatus,
     pub monitor: MonitorSnapshot,
     pub speed: SpeedStatus,
-    pub optimizer: [OptimizerStatus; 2],
-    pub pending: [Option<OptimizerPendingRestore>; 2],
+    pub optimizer: [OptimizerStatus; 5],
+    pub pending: [Option<OptimizerPendingRestore>; 5],
     pub gamepads: GamepadsState,
     /// Controller button chosen while "Set trigger" is waiting.
     pub pad_capture: bool,
@@ -91,6 +92,12 @@ pub struct Shared {
     /// Trigger captured while the Bindings screen waits for a key or mouse button.
     /// (seq, trigger, cancelled)
     pub capture_hit: Option<(u64, Option<PresetTrigger>)>,
+    /// True while the macro recorder listens for key and mouse steps.
+    pub recording: bool,
+    /// Steps recorded so far in the current recording.
+    pub record_steps: usize,
+    /// Finished recording: (seq, steps). The UI turns it into a new sequence.
+    pub record_hit: Option<(u64, Vec<RecordedStep>)>,
 }
 
 impl Default for Shared {
@@ -99,18 +106,20 @@ impl Default for Shared {
             host: HostStatus::default(),
             monitor: MonitorSnapshot::default(),
             speed: SpeedStatus::default(),
-            optimizer: [
-                empty_optimizer_status(
-                    OptimizerGameId::Fortnite,
-                    &GameOptimizerSettings::from(&FortniteOptimizerSettings::default()),
-                ),
-                empty_optimizer_status(
-                    OptimizerGameId::RocketLeague,
-                    &GameOptimizerSettings::from(&RocketLeagueOptimizerSettings::default()),
-                ),
-            ],
-            pending: [None, None],
+            optimizer: std::array::from_fn(|i| {
+                let game = OptimizerGameId::ALL[i];
+                let settings = if game == OptimizerGameId::RocketLeague {
+                    GameOptimizerSettings::from(&RocketLeagueOptimizerSettings::default())
+                } else {
+                    GameOptimizerSettings::from(&FortniteOptimizerSettings::default())
+                };
+                empty_optimizer_status(game, &settings)
+            }),
+            pending: std::array::from_fn(|_| None),
             gamepads: GamepadsState::default(),
+            recording: false,
+            record_steps: 0,
+            record_hit: None,
             pad_capture: false,
             pad_capture_seq: 0,
             pad_capture_hit: None,
@@ -134,6 +143,11 @@ pub enum Command {
     Sync(HostConfig),
     SetEnabled(bool),
     SetCapture(bool),
+    /// Choose the key that turns macros on and off (empty = no toggle key).
+    SetToggleKey(String),
+    /// Start or stop the macro recorder.
+    StartRecording,
+    StopRecording,
     TestPreset(String),
     StartSelected,
     StopAll(String),
@@ -198,6 +212,9 @@ impl Runtime {
                 pad_capture_seq: s.pad_capture_seq,
                 pad_capture_hit: s.pad_capture_hit.clone(),
                 capture_hit: s.capture_hit.clone(),
+                recording: s.recording,
+                record_steps: s.record_steps,
+                record_hit: s.record_hit.clone(),
             },
             Err(p) => Shared {
                 host: p.into_inner().host.clone(),
@@ -251,6 +268,12 @@ struct EngineState {
     capture_armed_after: f64,
     capture_seq: u64,
     capture_pad: bool,
+    toggle_key_vk: Option<u32>,
+    recording: bool,
+    recording_armed_after: f64,
+    record_start: f64,
+    record_steps: Vec<RecordedStep>,
+    record_seq: u64,
 }
 
 impl EngineState {
@@ -270,6 +293,49 @@ impl EngineState {
         }
     }
 
+    fn record_step(&mut self, input: RecordedInput) {
+        let now = self.clock.now_ms();
+        let at = ((now - self.record_start).max(0.0).round() as u32).min(RECORD_MAX_MS);
+        self.record_steps.push(RecordedStep { at_ms: at, input });
+        if let Ok(mut s) = self.shared.lock() {
+            s.record_steps = self.record_steps.len();
+        }
+    }
+
+    fn check_recording_limits(&mut self, now: f64) {
+        if self.record_steps.len() >= RECORD_MAX_STEPS || now - self.record_start >= RECORD_MAX_MS as f64 {
+            self.finish_recording();
+        }
+    }
+
+    /// End the recording and hand the steps to the UI.
+    fn finish_recording(&mut self) {
+        if !self.recording {
+            return;
+        }
+        self.recording = false;
+        self.record_seq += 1;
+        let steps = std::mem::take(&mut self.record_steps);
+        if let Ok(mut s) = self.shared.lock() {
+            s.recording = false;
+            s.record_steps = 0;
+            s.record_hit = Some((self.record_seq, steps));
+        }
+    }
+
+    /// Drop the recording (Escape) without using it.
+    fn cancel_recording(&mut self) {
+        if !self.recording {
+            return;
+        }
+        self.recording = false;
+        self.record_steps.clear();
+        if let Ok(mut s) = self.shared.lock() {
+            s.recording = false;
+            s.record_steps = 0;
+        }
+    }
+
     fn handle_input(&mut self, ev: InputEvent) {
         let now = self.clock.now_ms();
         match ev {
@@ -283,6 +349,9 @@ impl EngineState {
                     if self.capture_active {
                         self.finish_capture(None);
                     }
+                    if self.recording {
+                        self.finish_recording();
+                    }
                     return;
                 }
                 if self.capture_active {
@@ -293,6 +362,23 @@ impl EngineState {
                             self.finish_capture(Some(PresetTrigger::key(name)));
                         }
                     }
+                    return;
+                }
+                if self.recording {
+                    // While recording, steps are only written down: no macro runs.
+                    if now >= self.recording_armed_after {
+                        if vk == 0x1b && down {
+                            self.cancel_recording();
+                            return;
+                        }
+                        self.record_step(RecordedInput::Key { key: name.to_string(), down });
+                        self.check_recording_limits(now);
+                    }
+                    return;
+                }
+                if down && self.toggle_key_vk == Some(vk) {
+                    let enabled = self.host.status().enabled;
+                    self.host.set_enabled(!enabled);
                     return;
                 }
                 self.host.handle_key(name, down);
@@ -316,10 +402,26 @@ impl EngineState {
                     }
                     return;
                 }
+                if self.recording {
+                    if now >= self.recording_armed_after {
+                        self.record_step(RecordedInput::Mouse { button, down });
+                        self.check_recording_limits(now);
+                    }
+                    return;
+                }
                 self.host.handle_mouse(trigger_name, down);
             }
             InputEvent::Wheel { up } => {
                 let trigger_name = if up { "WheelUp" } else { "WheelDown" };
+                if self.recording {
+                    if now >= self.recording_armed_after {
+                        let button = if up { MacroMouseButton::WheelUp } else { MacroMouseButton::WheelDown };
+                        self.record_step(RecordedInput::Mouse { button, down: true });
+                        self.record_step(RecordedInput::Mouse { button, down: false });
+                        self.check_recording_limits(now);
+                    }
+                    return;
+                }
                 if self.capture_active {
                     if now >= self.capture_armed_after {
                         self.finish_capture(Some(PresetTrigger::mouse(trigger_name)));
@@ -330,6 +432,9 @@ impl EngineState {
                 self.host.handle_mouse(trigger_name, false);
             }
             InputEvent::Pad { button, down } => {
+                if self.recording {
+                    return;
+                }
                 // Controller button chosen with "Set trigger" on the controller screen.
                 let capture_pad = self.shared.lock().map(|s| s.pad_capture).unwrap_or(false);
                 if capture_pad {
@@ -359,6 +464,21 @@ impl EngineState {
                 }
                 self.host.set_capture(on);
             }
+            Command::SetToggleKey(name) => {
+                self.toggle_key_vk = if toggle_key_valid(&name) { key_name_to_vk(&name) } else { None };
+            }
+            Command::StartRecording => {
+                let now = self.clock.now_ms();
+                self.recording = true;
+                self.recording_armed_after = now + 300.0;
+                self.record_start = self.recording_armed_after;
+                self.record_steps.clear();
+                if let Ok(mut s) = self.shared.lock() {
+                    s.recording = true;
+                    s.record_steps = 0;
+                }
+            }
+            Command::StopRecording => self.finish_recording(),
             Command::TestPreset(id) => self.host.test_preset(&id),
             Command::StartSelected => {
                 self.host.start_selected();
@@ -403,6 +523,12 @@ pub fn engine_loop(bridge: Box<dyn PlatformBridge>, shared: Arc<Mutex<Shared>>, 
         capture_armed_after: 0.0,
         capture_seq: 0,
         capture_pad: false,
+        toggle_key_vk: None,
+        recording: false,
+        recording_armed_after: 0.0,
+        record_start: 0.0,
+        record_steps: Vec::new(),
+        record_seq: 0,
     };
     loop {
         st.publish();
@@ -443,6 +569,9 @@ pub fn engine_loop(bridge: Box<dyn PlatformBridge>, shared: Arc<Mutex<Shared>>, 
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
         }
         st.host.tick();
+        if st.recording && st.clock.now_ms() - st.record_start >= RECORD_MAX_MS as f64 {
+            st.finish_recording();
+        }
     }
     st.publish();
 }

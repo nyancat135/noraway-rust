@@ -380,6 +380,12 @@ pub fn create_default_state() -> PersistedState {
         optimizer_pending_restore: None,
         rocket_league_optimizer: RocketLeagueOptimizerSettings::default(),
         rocket_league_pending_restore: None,
+        optimizer_valorant: FortniteOptimizerSettings::default(),
+        optimizer_valorant_pending_restore: None,
+        optimizer_cs2: FortniteOptimizerSettings::default(),
+        optimizer_cs2_pending_restore: None,
+        optimizer_apex: FortniteOptimizerSettings::default(),
+        optimizer_apex_pending_restore: None,
         ui: UiState {
             selected_preset_id: "p-double-edit".to_string(),
             bind_tab: BindTab::Keyboard,
@@ -387,6 +393,13 @@ pub fn create_default_state() -> PersistedState {
             controller_button: PadButton::A,
         },
         theme: crate::theme::ThemeState::default(),
+        profiles: Vec::new(),
+        active_profile_id: String::new(),
+        tray: TraySettings::default(),
+        toggle_hotkey: "F9".to_string(),
+        first_run_tour_done: false,
+        update_check: UpdateCheckMode::Launch,
+        last_update_check_unix: 0,
     }
 }
 
@@ -708,11 +721,53 @@ pub fn migrate_state(raw: Option<&Value>) -> PersistedState {
 
     s.crosshair = migrate_crosshair(obj.get("crosshair"));
     s.theme = crate::theme::normalize_theme(obj.get("theme"));
+    if let Some(t) = obj.get("tray").and_then(Value::as_object) {
+        s.tray = TraySettings {
+            close_to_tray: t.get("closeToTray").and_then(Value::as_bool).unwrap_or(false),
+            start_minimized: t.get("startMinimized").and_then(Value::as_bool).unwrap_or(false),
+            start_with_windows: t.get("startWithWindows").and_then(Value::as_bool).unwrap_or(false),
+        };
+    }
+    s.toggle_hotkey = match obj.get("toggleHotkey").and_then(Value::as_str) {
+        Some(v) if v.is_empty() => String::new(),
+        Some(v) if crate::keymap::toggle_key_valid(v) => v.to_string(),
+        Some(_) => "F9".to_string(),
+        None => s.toggle_hotkey.clone(),
+    };
+    s.first_run_tour_done = obj.get("firstRunTourDone").and_then(Value::as_bool).unwrap_or(false);
+    s.update_check = obj
+        .get("updateCheck")
+        .and_then(Value::as_str)
+        .and_then(UpdateCheckMode::from_id)
+        .unwrap_or(UpdateCheckMode::Launch);
+    s.last_update_check_unix = obj.get("lastUpdateCheckUnix").and_then(Value::as_u64).unwrap_or(0);
+    s.active_profile_id = obj
+        .get("activeProfileId")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    s.profiles = obj
+        .get("profiles")
+        .and_then(Value::as_array)
+        .map(|list| list.iter().filter_map(crate::profiles::migrate_profile).collect())
+        .unwrap_or_default();
+    if !s.active_profile_id.is_empty() && !s.profiles.iter().any(|p| p.id == s.active_profile_id) {
+        s.active_profile_id.clear();
+    }
     s.optimizer = normalize_optimizer_settings(obj.get("optimizer"));
     s.optimizer_pending_restore = normalize_pending_restore(obj.get("optimizerPendingRestore"), OptimizerGameId::Fortnite);
     s.rocket_league_optimizer = normalize_rocket_league_optimizer_settings(obj.get("rocketLeagueOptimizer"));
     s.rocket_league_pending_restore =
         normalize_pending_restore(obj.get("rocketLeaguePendingRestore"), OptimizerGameId::RocketLeague);
+    s.optimizer_valorant = normalize_optimizer_settings(obj.get("optimizerValorant"));
+    s.optimizer_valorant_pending_restore =
+        normalize_pending_restore(obj.get("optimizerValorantPendingRestore"), OptimizerGameId::Valorant);
+    s.optimizer_cs2 = normalize_optimizer_settings(obj.get("optimizerCs2"));
+    s.optimizer_cs2_pending_restore =
+        normalize_pending_restore(obj.get("optimizerCs2PendingRestore"), OptimizerGameId::Cs2);
+    s.optimizer_apex = normalize_optimizer_settings(obj.get("optimizerApex"));
+    s.optimizer_apex_pending_restore =
+        normalize_pending_restore(obj.get("optimizerApexPendingRestore"), OptimizerGameId::Apex);
 
     // UI state.
     let selected_ok = |id: &str| s.presets.iter().any(|p| p.id == id);
@@ -820,6 +875,36 @@ mod tests {
         assert_eq!(s.ui.bind_tab, BindTab::Xbox);
         assert_eq!(s.presets.len(), 9);
         assert_eq!(s.optimizer_pending_restore.as_ref().unwrap().pid, 77);
+    }
+
+    #[test]
+    fn new_game_optimizers_default_off_and_migrate() {
+        // Old files without the new fields get the new games off.
+        let old = migrate_state(Some(&serde_json::json!({ "profileName": "Old" })));
+        assert!(!old.optimizer_valorant.enabled);
+        assert!(!old.optimizer_cs2.enabled);
+        assert!(!old.optimizer_apex.enabled);
+        assert!(old.optimizer_valorant_pending_restore.is_none());
+
+        let raw = serde_json::json!({
+            "optimizerValorant": { "enabled": true, "priority": "above-normal", "ioMemory": false },
+            "optimizerCs2": { "enabled": true },
+            "optimizerApex": { "enabled": true, "powerPlan": true },
+            "optimizerValorantPendingRestore": {
+                "game": "valorant", "pid": 4242, "name": "VALORANT-Win64-Shipping.exe", "originalClass": 32, "classChanged": true
+            }
+        });
+        let s = migrate_state(Some(&raw));
+        assert!(s.optimizer_valorant.enabled);
+        assert_eq!(s.optimizer_valorant.priority, OptimizerPriority::AboveNormal);
+        assert!(!s.optimizer_valorant.io_memory);
+        assert!(s.optimizer_cs2.enabled);
+        assert!(s.optimizer_apex.enabled);
+        let rec = s.optimizer_valorant_pending_restore.as_ref().unwrap();
+        assert_eq!(rec.pid, 4242);
+        assert_eq!(rec.game, Some(OptimizerGameId::Valorant));
+        // The shared helper returns the same switches in the shared shape.
+        assert!(s.optimizer_for(OptimizerGameId::Cs2).enabled);
     }
 
     #[test]

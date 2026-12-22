@@ -32,6 +32,18 @@ pub const ROCKET_LEAGUE_MAIN_PROCESS: &str = "RocketLeague.exe";
 /// Rocket League_EAC.exe is the Easy Anti-Cheat bootstrapper that starts the game.
 pub const ROCKET_LEAGUE_PROCESS_NAMES: [&str; 2] = [ROCKET_LEAGUE_MAIN_PROCESS, "RocketLeague_EAC.exe"];
 
+/// Valorant game process (Riot Client and the launcher are ignored).
+pub const VALORANT_MAIN_PROCESS: &str = "VALORANT-Win64-Shipping.exe";
+pub const VALORANT_PROCESS_NAMES: [&str; 2] = [VALORANT_MAIN_PROCESS, "VALORANT.exe"];
+
+/// Counter-Strike 2 game process.
+pub const CS2_MAIN_PROCESS: &str = "cs2.exe";
+pub const CS2_PROCESS_NAMES: [&str; 1] = [CS2_MAIN_PROCESS];
+
+/// Apex Legends game process (DirectX 11 first, then the DirectX 12 build).
+pub const APEX_MAIN_PROCESS: &str = "r5apex.exe";
+pub const APEX_PROCESS_NAMES: [&str; 2] = [APEX_MAIN_PROCESS, "r5apex_dx12.exe"];
+
 pub const PRIORITY_CLASS_IDLE: u32 = 0x40;
 pub const PRIORITY_CLASS_BELOW_NORMAL: u32 = 0x4000;
 pub const PRIORITY_CLASS_NORMAL: u32 = 0x20;
@@ -57,6 +69,9 @@ pub fn process_names_for_game(game: OptimizerGameId) -> &'static [&'static str] 
     match game {
         OptimizerGameId::RocketLeague => &ROCKET_LEAGUE_PROCESS_NAMES,
         OptimizerGameId::Fortnite => &FORTNITE_PROCESS_NAMES,
+        OptimizerGameId::Valorant => &VALORANT_PROCESS_NAMES,
+        OptimizerGameId::Cs2 => &CS2_PROCESS_NAMES,
+        OptimizerGameId::Apex => &APEX_PROCESS_NAMES,
     }
 }
 
@@ -64,6 +79,9 @@ pub fn main_process_for_game(game: OptimizerGameId) -> &'static str {
     match game {
         OptimizerGameId::RocketLeague => ROCKET_LEAGUE_MAIN_PROCESS,
         OptimizerGameId::Fortnite => FORTNITE_MAIN_PROCESS,
+        OptimizerGameId::Valorant => VALORANT_MAIN_PROCESS,
+        OptimizerGameId::Cs2 => CS2_MAIN_PROCESS,
+        OptimizerGameId::Apex => APEX_MAIN_PROCESS,
     }
 }
 
@@ -220,6 +238,9 @@ pub fn normalize_pending_restore(
     let game = match r.get("game").and_then(Value::as_str) {
         Some("rocket-league") => OptimizerGameId::RocketLeague,
         Some("fortnite") => OptimizerGameId::Fortnite,
+        Some("valorant") => OptimizerGameId::Valorant,
+        Some("cs2") => OptimizerGameId::Cs2,
+        Some("apex") => OptimizerGameId::Apex,
         _ => fallback_game,
     };
     let plan_hex = normalize_plan_guid(r.get("originalPowerPlan").and_then(Value::as_str).unwrap_or(""));
@@ -479,6 +500,51 @@ mod tests {
         assert_eq!(hit.pid, 4);
         assert!(match_game_process(OptimizerGameId::RocketLeague, &[entry(9, "steam.exe")]).is_none());
         assert!(match_game_process(OptimizerGameId::Fortnite, &[entry(9, "RocketLeague.exe")]).is_none());
+    }
+
+    #[test]
+    fn picks_the_newer_games_by_exe_name_only() {
+        let list = vec![
+            entry(1, "RiotClientServices.exe"),
+            entry(2, "VALORANT.exe"),
+            entry(3, "VALORANT-Win64-Shipping.exe"),
+            entry(4, "cs2.exe"),
+            entry(5, "r5apex_dx12.exe"),
+            entry(6, "r5apex.exe"),
+            entry(7, "explorer.exe"),
+        ];
+        let val = match_game_process(OptimizerGameId::Valorant, &list).unwrap();
+        assert_eq!(val.pid, 3);
+        assert_eq!(val.name, "VALORANT-Win64-Shipping.exe");
+        let cs2 = match_game_process(OptimizerGameId::Cs2, &list).unwrap();
+        assert_eq!(cs2.pid, 4);
+        let apex = match_game_process(OptimizerGameId::Apex, &list).unwrap();
+        assert_eq!(apex.pid, 6);
+        assert_eq!(apex.name, "r5apex.exe");
+        // No cross-matching between games.
+        assert!(match_game_process(OptimizerGameId::Valorant, &[entry(9, "cs2.exe")]).is_none());
+        assert!(match_game_process(OptimizerGameId::Cs2, &[entry(9, "VALORANT.exe")]).is_none());
+        assert!(match_game_process(OptimizerGameId::Apex, &[entry(9, "cs2.exe")]).is_none());
+        assert!(match_game_process(OptimizerGameId::Fortnite, &[entry(9, "r5apex.exe")]).is_none());
+        assert_eq!(process_names_for_game(OptimizerGameId::Valorant).len(), 2);
+        assert_eq!(main_process_for_game(OptimizerGameId::Cs2), "cs2.exe");
+        assert_eq!(main_process_for_game(OptimizerGameId::Apex), "r5apex.exe");
+    }
+
+    #[test]
+    fn pending_restore_understands_the_new_game_ids() {
+        for (name, id) in [
+            ("valorant", OptimizerGameId::Valorant),
+            ("cs2", OptimizerGameId::Cs2),
+            ("apex", OptimizerGameId::Apex),
+        ] {
+            let raw = serde_json::json!({
+                "game": name, "pid": 55, "name": "game.exe", "originalClass": 32, "classChanged": true
+            });
+            let rec = normalize_pending_restore(Some(&raw), OptimizerGameId::Fortnite).unwrap();
+            assert_eq!(rec.game, Some(id));
+            assert!(!rec.power_plan_changed, "only Rocket League has a power plan");
+        }
     }
 
     #[test]

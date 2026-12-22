@@ -21,6 +21,17 @@ pub const MACRO_KEY_CHOICES: &[&str] = &[
 pub const STOP_KEY: &str = "F10";
 pub const VK_F10: u32 = 0x79;
 
+/// Keys the user can choose to turn macros on and off. F10 is always the stop
+/// key and is not in this list.
+pub const TOGGLE_KEY_CHOICES: &[&str] = &[
+    "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F11", "F12",
+];
+
+/// True when `name` can be used as the macro on/off toggle key.
+pub fn toggle_key_valid(name: &str) -> bool {
+    TOGGLE_KEY_CHOICES.iter().any(|k| *k == name)
+}
+
 pub const MOUSE_TRIGGER_NAMES: &[&str] = &[
     "LeftClick",
     "RightClick",
@@ -170,6 +181,21 @@ mod tests {
             let vk = key_name_to_vk(name).unwrap_or_else(|| panic!("no vk for {name}"));
             let back = vk_to_key_name(vk).unwrap_or_else(|| panic!("no name for vk {vk:#x}"));
             assert_eq!(normalize_key_name(back), normalize_key_name(name));
+        }
+    }
+
+    #[test]
+    fn toggle_key_choices_are_real_keys_and_never_f10() {
+        for key in TOGGLE_KEY_CHOICES {
+            assert!(key_name_to_vk(key).is_some(), "{key} has no vk");
+            assert!(toggle_key_valid(key));
+        }
+        assert!(!toggle_key_valid("F10"));
+        assert!(!toggle_key_valid(""));
+        assert!(!toggle_key_valid("NotAKey"));
+        for key in TOGGLE_KEY_CHOICES {
+            let vk = key_name_to_vk(key).unwrap();
+            assert_ne!(vk, VK_F10);
         }
     }
 

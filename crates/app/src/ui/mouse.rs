@@ -488,7 +488,7 @@ impl NorawayApp {
                 .child(stat_box("REPORTS/s", format_int(mon.mouse.rate as f64)))
                 .child(stat_box("AVG. GAP", format_gap(mon.mouse.avg_gap_ms)))
                 .child(stat_box("PEAK/s", format_int(mon.mouse.peak as f64))),
-        ).child(div().mt(px(10.0)).child(sparkline(&self.history, 0xf1f2f4))).child(
+        ).child(div().mt(px(10.0)).child(sparkline_with(self.history.samples(), 0xf1f2f4, self.history.cap()))).child(
             div()
                 .mt(px(8.0))
                 .text_size(px(11.5))

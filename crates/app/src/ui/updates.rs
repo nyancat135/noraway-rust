@@ -8,7 +8,8 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError};
 
 use gpui::prelude::*;
 use gpui::*;
-use noraway_core::update::{RELEASES_PAGE, UpdateInfo};
+use noraway_core::types::UpdateCheckMode;
+use noraway_core::update::{RELEASES_PAGE, UpdateInfo, should_auto_check};
 
 use crate::updater::{self, UpdaterEvent};
 
@@ -98,6 +99,13 @@ impl AdminUi {
     }
 }
 
+fn now_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
 fn fmt_bytes(n: u64) -> String {
     if n >= 1024 * 1024 {
         format!("{:.1} MB", n as f64 / (1024.0 * 1024.0))
@@ -109,10 +117,33 @@ fn fmt_bytes(n: u64) -> String {
 }
 
 impl NorawayApp {
-    /// Called once when the app starts. Checks GitHub once per launch.
+    /// Called once when the app starts. Checks GitHub only when the saved
+    /// schedule allows it (on launch, once a week, or never).
     pub fn init_updates(&mut self, cx: &mut Context<Self>) {
         self.admin_ui = AdminUi::new();
-        self.check_updates(cx);
+        if should_auto_check(self.state.update_check, self.state.last_update_check_unix, now_unix()) {
+            self.check_updates(cx);
+        }
+    }
+
+    /// Some(true/false) when this system uses admin rights, None on other systems.
+    pub fn admin_state(&self) -> Option<bool> {
+        if admin_supported() {
+            Some(self.admin_ui.elevated)
+        } else {
+            None
+        }
+    }
+
+    /// One plain line about the last update check, for the diagnostics report.
+    pub fn update_status_line(&self) -> String {
+        match &self.update_ui.phase {
+            UpdatePhase::Idle => "not checked yet".to_string(),
+            UpdatePhase::Checking => "checking now".to_string(),
+            UpdatePhase::UpToDate(info) => format!("up to date ({})", info.latest),
+            UpdatePhase::Available(info) => format!("new version {} available (you have {})", info.latest, info.current),
+            UpdatePhase::Failed(msg) => format!("could not check: {msg}"),
+        }
     }
 
     /// Ask GitHub for the latest release. Manual checks always run.
@@ -146,6 +177,8 @@ impl NorawayApp {
                             self.update_ui.phase = UpdatePhase::Failed(msg);
                         }
                     }
+                    // Remember when a check finished so the weekly schedule works.
+                    self.edit(cx, |s| s.last_update_check_unix = now_unix());
                     changed = true;
                 }
                 Ok(UpdaterEvent::Progress { done, total }) => {
@@ -253,7 +286,14 @@ impl NorawayApp {
 
     fn update_text(&self) -> (String, u32) {
         match &self.update_ui.phase {
-            UpdatePhase::Idle => ("Noraway checks GitHub for a new release once when it starts. Press Check for updates to ask again now.".to_string(), MUTED),
+            UpdatePhase::Idle => {
+                let text = match self.state.update_check {
+                    UpdateCheckMode::Launch => "Noraway checks GitHub for a new release when it starts. Press Check for updates to ask now.",
+                    UpdateCheckMode::Weekly => "Noraway checks GitHub for a new release about once a week. Press Check for updates to ask now.",
+                    UpdateCheckMode::Off => "Automatic update checks are off. Press Check for updates to ask GitHub now.",
+                };
+                (text.to_string(), MUTED)
+            }
             UpdatePhase::Checking => ("Checking GitHub for the newest release…".to_string(), MUTED),
             UpdatePhase::UpToDate(info) => (format!("You are up to date. Version {} is the newest release.", info.latest), GOOD),
             UpdatePhase::Available(info) => {
@@ -334,6 +374,45 @@ impl NorawayApp {
             )
             .child(note_box(text, tone))
             .child(actions)
+            .child(self.update_schedule_row(cx, id_prefix))
+            .into_any_element()
+    }
+
+    /// Row with the automatic update check schedule: On launch, Weekly or Off.
+    fn update_schedule_row(&mut self, cx: &mut Context<Self>, id_prefix: &'static str) -> AnyElement {
+        let current = self.state.update_check;
+        let mut seg = seg_group();
+        for mode in UpdateCheckMode::ALL {
+            seg = seg.child(
+                seg_item(format!("{id_prefix}-sched-{}", mode.id()), mode.label(), mode == current).on_click(
+                    cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                        if this.state.update_check == mode {
+                            return;
+                        }
+                        this.edit(cx, |s| s.update_check = mode);
+                        let msg = match mode {
+                            UpdateCheckMode::Launch => "Automatic update checks: when Noraway starts.",
+                            UpdateCheckMode::Weekly => "Automatic update checks: about once a week.",
+                            UpdateCheckMode::Off => "Automatic update checks are off. The Check button still works.",
+                        };
+                        this.toast(cx, msg);
+                        if matches!(this.update_ui.phase, UpdatePhase::Idle)
+                            && should_auto_check(mode, this.state.last_update_check_unix, now_unix())
+                        {
+                            this.check_updates(cx);
+                        }
+                    }),
+                ),
+            );
+        }
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(px(10.0))
+            .child(div().text_size(px(11.5)).text_color(c(MUTED)).child("Automatic update checks"))
+            .child(seg)
             .into_any_element()
     }
 

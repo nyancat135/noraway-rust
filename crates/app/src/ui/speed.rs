@@ -489,10 +489,15 @@ impl NorawayApp {
                     .items_center()
                     .justify_between()
                     .mt(px(12.0))
-                    .child(label("MOUSE ACTIVITY — LAST 6 SECONDS"))
-                    .child(div().text_size(px(11.5)).text_color(c(MUTED)).child(format_rate(mon.mouse.rate))),
+                    .child(label("MOUSE + KEYBOARD ACTIVITY — LAST 60 SECONDS"))
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(c(MUTED))
+                            .child(format!("now {} · peak {} · avg {}", format_rate(mon.mouse.rate), format_rate(self.history.peak()), format_rate(self.history.average()))),
+                    ),
             )
-            .child(div().mt(px(6.0)).child(sparkline(&self.history, 0xf1f2f4)))
+            .child(div().mt(px(6.0)).child(sparkline_with(self.history.samples(), 0xf1f2f4, self.history.cap())))
             .child(
                 div()
                     .mt(px(8.0))

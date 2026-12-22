@@ -5,6 +5,8 @@
 
 use serde_json::Value;
 
+use crate::types::UpdateCheckMode;
+
 pub const REPO: &str = "nyancat135/noraway-rust";
 pub const RELEASES_API: &str = "https://api.github.com/repos/nyancat135/noraway-rust/releases/latest";
 pub const RELEASES_PAGE: &str = "https://github.com/nyancat135/noraway-rust/releases";
@@ -59,6 +61,19 @@ pub fn parse_version(text: &str) -> Option<(u32, u32, u32)> {
         return None;
     }
     Some((major, minor, patch))
+}
+
+/// Seven days (seconds) between automatic weekly update checks.
+pub const WEEK_SECONDS: u64 = 7 * 24 * 60 * 60;
+
+/// True when the saved schedule wants an automatic check now.
+/// `last_unix` is the time of the last finished check (0 = never).
+pub fn should_auto_check(mode: UpdateCheckMode, last_unix: u64, now_unix: u64) -> bool {
+    match mode {
+        UpdateCheckMode::Launch => true,
+        UpdateCheckMode::Weekly => last_unix == 0 || now_unix.saturating_sub(last_unix) >= WEEK_SECONDS,
+        UpdateCheckMode::Off => false,
+    }
 }
 
 /// True only when `latest` is a higher version than `current`.
@@ -227,6 +242,28 @@ mod tests {
         .to_string();
         let info = assess_release(&json, "0.2.24", UpdatePlatform::Android).unwrap();
         assert_eq!(info.asset.unwrap().name, "Noraway-ANDROID-debug.APK");
+    }
+
+    #[test]
+    fn update_schedule_decides_when_to_check() {
+        let now = 1_800_000_000u64;
+        assert!(should_auto_check(UpdateCheckMode::Launch, 0, now));
+        assert!(should_auto_check(UpdateCheckMode::Launch, now - 10, now));
+        assert!(!should_auto_check(UpdateCheckMode::Off, 0, now));
+        assert!(!should_auto_check(UpdateCheckMode::Off, now - WEEK_SECONDS * 2, now));
+        assert!(should_auto_check(UpdateCheckMode::Weekly, 0, now));
+        assert!(should_auto_check(UpdateCheckMode::Weekly, now - WEEK_SECONDS, now));
+        assert!(!should_auto_check(UpdateCheckMode::Weekly, now - WEEK_SECONDS + 1, now));
+        // A clock that went backwards must not block the weekly check.
+        assert!(!should_auto_check(UpdateCheckMode::Weekly, now + 100, now));
+    }
+
+    #[test]
+    fn update_check_mode_ids_round_trip() {
+        for mode in UpdateCheckMode::ALL {
+            assert_eq!(UpdateCheckMode::from_id(mode.id()), Some(mode));
+        }
+        assert_eq!(UpdateCheckMode::from_id("sometimes"), None);
     }
 
     #[test]

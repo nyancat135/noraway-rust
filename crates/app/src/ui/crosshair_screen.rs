@@ -600,6 +600,44 @@ impl NorawayApp {
         let rotation_slider = self.slider(cx, SliderId::Rotation, "Rotation");
         let scale_slider = self.slider(cx, SliderId::Scale, "Scale");
 
+        // Share code (PC and phone): a short NAW1-… text, no server.
+        let share_field = self.field(cx, Field::ShareCode, FieldStyle::Input, "Paste a NAW1-… code here");
+        let share_copy = btn_small("xh-share-copy", "Copy code", false).on_click(cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+            let code = noraway_core::share::encode_crosshair(&this.effective_crosshair());
+            this.share_draft = code.clone();
+            cx.write_to_clipboard(ClipboardItem::new_string(code));
+            this.editing = None;
+            this.toast(cx, "Crosshair share code copied. Paste it on the phone or on another PC.");
+            cx.notify();
+        }));
+        let share_apply = btn_small("xh-share-apply", "Apply code", true).on_click(cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+            let typed = this.share_draft.trim().to_string();
+            let text = if typed.is_empty() {
+                cx.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default()
+            } else {
+                typed
+            };
+            match noraway_core::share::decode_crosshair(&text) {
+                Ok(cfg) => {
+                    this.share_draft = text.trim().to_string();
+                    this.editing = None;
+                    this.edit(cx, move |s| {
+                        s.crosshair.custom = cfg;
+                        s.crosshair.selected_id = noraway_core::crosshair::CUSTOM_CROSSHAIR_ID.to_string();
+                    });
+                    this.toast(cx, "Crosshair applied from the share code.");
+                }
+                Err(msg) => this.toast(cx, msg),
+            }
+        }));
+        let share_block = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(share_field)
+            .child(div().flex().items_center().gap(px(8.0)).child(share_copy).child(share_apply))
+            .child(div().text_size(px(11.0)).text_color(c(DIM)).line_height(px(16.0)).child("Copy code makes a short NAW1-… text from your crosshair. Paste it into the phone app or another PC and press Apply code. With the box empty, Apply code reads the clipboard. No server is used."));
+
         let _ = CROSSHAIR_SIZES;
         let custom_card = card().child(
             div()
@@ -633,7 +671,7 @@ impl NorawayApp {
                         .line_height(px(17.0))
                         .child("Gap moves the arms away from the center. Scale multiplies the whole crosshair. Rotation turns it in degrees."),
                 )),
-        );
+        ).child(divider()).child(section("Share code", Some("PC and phone".into()))).child(share_block);
 
         // ===== overlay card =====
         let bullet = |strong: &'static str, text: &'static str| {

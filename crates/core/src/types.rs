@@ -574,15 +574,27 @@ impl OptimizerPriority {
 pub enum OptimizerGameId {
     Fortnite,
     RocketLeague,
+    Valorant,
+    Cs2,
+    Apex,
 }
 
 impl OptimizerGameId {
-    pub const ALL: [OptimizerGameId; 2] = [OptimizerGameId::Fortnite, OptimizerGameId::RocketLeague];
+    pub const ALL: [OptimizerGameId; 5] = [
+        OptimizerGameId::Fortnite,
+        OptimizerGameId::RocketLeague,
+        OptimizerGameId::Valorant,
+        OptimizerGameId::Cs2,
+        OptimizerGameId::Apex,
+    ];
 
     pub fn index(self) -> usize {
         match self {
             OptimizerGameId::Fortnite => 0,
             OptimizerGameId::RocketLeague => 1,
+            OptimizerGameId::Valorant => 2,
+            OptimizerGameId::Cs2 => 3,
+            OptimizerGameId::Apex => 4,
         }
     }
 
@@ -590,6 +602,9 @@ impl OptimizerGameId {
         match self {
             OptimizerGameId::Fortnite => "Fortnite",
             OptimizerGameId::RocketLeague => "Rocket League",
+            OptimizerGameId::Valorant => "Valorant",
+            OptimizerGameId::Cs2 => "CS2",
+            OptimizerGameId::Apex => "Apex",
         }
     }
 }
@@ -785,6 +800,60 @@ fn xbox_tab() -> BindTab {
     BindTab::Xbox
 }
 
+/// Tray icon and Windows start-up settings.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TraySettings {
+    /// The window close button hides Noraway to the tray instead of quitting.
+    pub close_to_tray: bool,
+    /// Start Noraway hidden in the tray.
+    pub start_minimized: bool,
+    /// Start Noraway with Windows (one value in the user's Run key).
+    pub start_with_windows: bool,
+}
+
+/// When Noraway asks GitHub Releases for a new version by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateCheckMode {
+    /// Once when the app starts.
+    #[default]
+    Launch,
+    /// At most once every 7 days.
+    Weekly,
+    /// Only when the user presses Check for updates.
+    Off,
+}
+
+impl UpdateCheckMode {
+    pub const ALL: [UpdateCheckMode; 3] = [UpdateCheckMode::Launch, UpdateCheckMode::Weekly, UpdateCheckMode::Off];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            UpdateCheckMode::Launch => "launch",
+            UpdateCheckMode::Weekly => "weekly",
+            UpdateCheckMode::Off => "off",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            UpdateCheckMode::Launch => "On launch",
+            UpdateCheckMode::Weekly => "Weekly",
+            UpdateCheckMode::Off => "Off",
+        }
+    }
+
+    pub fn from_id(text: &str) -> Option<Self> {
+        match text {
+            "launch" => Some(UpdateCheckMode::Launch),
+            "weekly" => Some(UpdateCheckMode::Weekly),
+            "off" => Some(UpdateCheckMode::Off),
+            _ => None,
+        }
+    }
+}
+
 // ---------- the saved state file ----------
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -808,14 +877,119 @@ pub struct PersistedState {
     pub rocket_league_optimizer: RocketLeagueOptimizerSettings,
     /// Set while a Rocket League boost is active; restored on the next start after a crash
     pub rocket_league_pending_restore: Option<OptimizerPendingRestore>,
+    /// Priority-only cards for the newer games (same shape as Fortnite: no power plan).
+    pub optimizer_valorant: FortniteOptimizerSettings,
+    pub optimizer_valorant_pending_restore: Option<OptimizerPendingRestore>,
+    pub optimizer_cs2: FortniteOptimizerSettings,
+    pub optimizer_cs2_pending_restore: Option<OptimizerPendingRestore>,
+    pub optimizer_apex: FortniteOptimizerSettings,
+    pub optimizer_apex_pending_restore: Option<OptimizerPendingRestore>,
     pub ui: UiState,
     /// UI colour style and the animation switch.
     pub theme: crate::theme::ThemeState,
+    /// Named game profiles: saved sets of macros, crosshair and optimizer settings.
+    pub profiles: Vec<crate::profiles::Profile>,
+    /// The profile loaded or saved most recently (empty when none).
+    pub active_profile_id: String,
+    /// Tray icon and Windows start-up settings.
+    pub tray: TraySettings,
+    /// Key that turns macros on and off (empty = no toggle key). F10 always stops all macros.
+    pub toggle_hotkey: String,
+    /// True after the first-run tour was finished or skipped.
+    pub first_run_tour_done: bool,
+    /// When the app checks GitHub Releases by itself.
+    pub update_check: UpdateCheckMode,
+    /// Unix time (seconds) of the last finished update check; 0 = never.
+    pub last_update_check_unix: u64,
 }
 
 impl Default for PersistedState {
     fn default() -> Self {
         crate::presets::create_default_state()
+    }
+}
+
+impl PersistedState {
+    /// The live optimizer switches for one game, in the shape all games share.
+    pub fn optimizer_for(&self, game: OptimizerGameId) -> GameOptimizerSettings {
+        match game {
+            OptimizerGameId::Fortnite => GameOptimizerSettings::from(&self.optimizer),
+            OptimizerGameId::RocketLeague => GameOptimizerSettings::from(&self.rocket_league_optimizer),
+            OptimizerGameId::Valorant => GameOptimizerSettings::from(&self.optimizer_valorant),
+            OptimizerGameId::Cs2 => GameOptimizerSettings::from(&self.optimizer_cs2),
+            OptimizerGameId::Apex => GameOptimizerSettings::from(&self.optimizer_apex),
+        }
+    }
+
+    /// Write optimizer switches back for one game. Only Rocket League keeps the
+    /// power plan flag; the other games are priority-only.
+    pub fn set_optimizer_for(&mut self, game: OptimizerGameId, g: GameOptimizerSettings) {
+        match game {
+            OptimizerGameId::Fortnite => {
+                self.optimizer = FortniteOptimizerSettings {
+                    enabled: g.enabled,
+                    priority: g.priority,
+                    io_memory: g.io_memory,
+                    lower_noraway: g.lower_noraway,
+                };
+            }
+            OptimizerGameId::RocketLeague => {
+                self.rocket_league_optimizer = RocketLeagueOptimizerSettings {
+                    enabled: g.enabled,
+                    priority: g.priority,
+                    io_memory: g.io_memory,
+                    lower_noraway: g.lower_noraway,
+                    power_plan: g.power_plan,
+                };
+            }
+            OptimizerGameId::Valorant => {
+                self.optimizer_valorant = FortniteOptimizerSettings {
+                    enabled: g.enabled,
+                    priority: g.priority,
+                    io_memory: g.io_memory,
+                    lower_noraway: g.lower_noraway,
+                };
+            }
+            OptimizerGameId::Cs2 => {
+                self.optimizer_cs2 = FortniteOptimizerSettings {
+                    enabled: g.enabled,
+                    priority: g.priority,
+                    io_memory: g.io_memory,
+                    lower_noraway: g.lower_noraway,
+                };
+            }
+            OptimizerGameId::Apex => {
+                self.optimizer_apex = FortniteOptimizerSettings {
+                    enabled: g.enabled,
+                    priority: g.priority,
+                    io_memory: g.io_memory,
+                    lower_noraway: g.lower_noraway,
+                };
+            }
+        }
+    }
+
+    /// Pending crash-recovery record for one game (only when a PID is set).
+    pub fn pending_restore_for(&self, game: OptimizerGameId) -> Option<OptimizerPendingRestore> {
+        let rec = match game {
+            OptimizerGameId::Fortnite => self.optimizer_pending_restore.clone(),
+            OptimizerGameId::RocketLeague => self.rocket_league_pending_restore.clone(),
+            OptimizerGameId::Valorant => self.optimizer_valorant_pending_restore.clone(),
+            OptimizerGameId::Cs2 => self.optimizer_cs2_pending_restore.clone(),
+            OptimizerGameId::Apex => self.optimizer_apex_pending_restore.clone(),
+        };
+        rec.filter(|r| r.pid > 0)
+    }
+
+    /// Store or clear the pending crash-recovery record for one game.
+    pub fn set_pending_restore_for(&mut self, game: OptimizerGameId, rec: Option<OptimizerPendingRestore>) {
+        match game {
+            OptimizerGameId::Fortnite => self.optimizer_pending_restore = rec,
+            OptimizerGameId::RocketLeague => self.rocket_league_pending_restore = rec,
+            OptimizerGameId::Valorant => self.optimizer_valorant_pending_restore = rec,
+            OptimizerGameId::Cs2 => self.optimizer_cs2_pending_restore = rec,
+            OptimizerGameId::Apex => self.optimizer_apex_pending_restore = rec,
+        }
     }
 }
 
