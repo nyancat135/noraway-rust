@@ -135,8 +135,30 @@ struct PresetSeed {
     hold: u32,
     gap: u32,
     confirm_on_release: bool,
+    hold_until_release: bool,
     game_buttons: GameButtons,
     actions: Vec<MacroAction>,
+}
+
+/// Old Drag edit sequence (tap): edit, W, left click, right click.
+/// Kept only so saved state can be upgraded to the hold version.
+fn legacy_drag_edit_actions() -> Vec<MacroAction> {
+    use MacroMouseButton::{Left, Right};
+    vec![
+        k("dr-1", "G", true), d("dr-2", 25), k("dr-3", "G", false),
+        k("dr-4", "W", true), d("dr-5", 120), k("dr-6", "W", false),
+        m("dr-7", Left, true), d("dr-8", 30), m("dr-9", Left, false),
+        d("dr-10", 40),
+        m("dr-11", Right, true), d("dr-12", 30), m("dr-13", Right, false),
+    ]
+}
+
+/// Drag edit (hold): edit key down, then left mouse button down, and both stay
+/// down until the trigger is released. Releases are sent on release, in
+/// reverse order: left mouse up, then edit key up.
+fn drag_edit_actions() -> Vec<MacroAction> {
+    use MacroMouseButton::Left;
+    vec![k("dr-1", "G", true), d("dr-2", 20), m("dr-3", Left, true)]
 }
 
 fn seeds() -> Vec<PresetSeed> {
@@ -154,6 +176,7 @@ fn seeds() -> Vec<PresetSeed> {
             hold: 5,
             gap: 5,
             confirm_on_release: true,
+            hold_until_release: false,
             game_buttons: game_buttons("G", "Left click", "G"),
             actions: vec![
                 k("de-1", "G", true), d("de-2", 25), k("de-3", "G", false),
@@ -173,6 +196,7 @@ fn seeds() -> Vec<PresetSeed> {
             hold: 5,
             gap: 5,
             confirm_on_release: false,
+            hold_until_release: false,
             game_buttons: game_buttons("G", "Left click", "Right click"),
             actions: vec![
                 k("re-1", "G", true), d("re-2", 25), k("re-3", "G", false),
@@ -192,6 +216,7 @@ fn seeds() -> Vec<PresetSeed> {
             hold: 5,
             gap: 5,
             confirm_on_release: false,
+            hold_until_release: false,
             game_buttons: game_buttons("F", "Left click", "F"),
             actions: vec![k("pu-1", "F", true), d("pu-2", 30), k("pu-3", "F", false)],
         },
@@ -205,6 +230,7 @@ fn seeds() -> Vec<PresetSeed> {
             hold: 5,
             gap: 5,
             confirm_on_release: false,
+            hold_until_release: false,
             game_buttons: game_buttons("Q", "Left click", "Q"),
             actions: vec![
                 k("bp-1", "Q", true), d("bp-2", 30), k("bp-3", "Q", false),
@@ -219,18 +245,13 @@ fn seeds() -> Vec<PresetSeed> {
             enabled: true,
             include: true,
             trigger: "T",
-            playback: Tap,
+            playback: Hold,
             hold: 5,
             gap: 5,
             confirm_on_release: false,
+            hold_until_release: true,
             game_buttons: game_buttons("G", "Left click", "Right click"),
-            actions: vec![
-                k("dr-1", "G", true), d("dr-2", 25), k("dr-3", "G", false),
-                k("dr-4", "W", true), d("dr-5", 120), k("dr-6", "W", false),
-                m("dr-7", Left, true), d("dr-8", 30), m("dr-9", Left, false),
-                d("dr-10", 40),
-                m("dr-11", Right, true), d("dr-12", 30), m("dr-13", Right, false),
-            ],
+            actions: drag_edit_actions(),
         },
         PresetSeed {
             id: "p-piece-pullout",
@@ -242,6 +263,7 @@ fn seeds() -> Vec<PresetSeed> {
             hold: 5,
             gap: 5,
             confirm_on_release: false,
+            hold_until_release: false,
             game_buttons: game_buttons("Q", "Left click", "Q"),
             actions: vec![
                 k("pp-1", "Q", true), d("pp-2", 30), k("pp-3", "Q", false),
@@ -262,6 +284,7 @@ fn seeds() -> Vec<PresetSeed> {
             hold: 5,
             gap: 5,
             confirm_on_release: false,
+            hold_until_release: false,
             game_buttons: game_buttons("G", "Left click", "Left click"),
             actions: vec![
                 k("ne-1", "G", true), d("ne-2", 25), k("ne-3", "G", false),
@@ -278,6 +301,7 @@ fn seeds() -> Vec<PresetSeed> {
             hold: 5,
             gap: 30,
             confirm_on_release: false,
+            hold_until_release: false,
             game_buttons: game_buttons("Space", "Left click", "F"),
             actions: vec![
                 k("el-1", "W", true), d("el-2", 60), k("el-3", "W", false),
@@ -298,6 +322,7 @@ fn seeds() -> Vec<PresetSeed> {
             hold: 5,
             gap: 5,
             confirm_on_release: false,
+            hold_until_release: false,
             game_buttons: game_buttons("Space", "Left click", "F"),
             actions: vec![
                 k("pm-1", "Space", true), d("pm-2", 40), k("pm-3", "Space", false),
@@ -330,6 +355,7 @@ pub fn create_default_state() -> PersistedState {
             button_hold_ms: s.hold,
             repeat_gap_ms: s.gap,
             confirm_on_release: s.confirm_on_release,
+            hold_until_release: s.hold_until_release,
             sequence_id: seq_id,
             game_buttons: s.game_buttons,
         });
@@ -390,6 +416,7 @@ pub fn create_preset(state: &PersistedState) -> (Preset, Sequence) {
         button_hold_ms: 5,
         repeat_gap_ms: 5,
         confirm_on_release: false,
+        hold_until_release: false,
         sequence_id: seq_id.clone(),
         game_buttons: game_buttons("G", "Left click", "G"),
     };
@@ -589,12 +616,37 @@ pub fn migrate_state(raw: Option<&Value>) -> PersistedState {
                     template.map(|t| t.repeat_gap_ms).unwrap_or(5),
                 ),
                 confirm_on_release: po.get("confirmOnRelease").and_then(Value::as_bool).unwrap_or(false),
+                hold_until_release: po
+                    .get("holdUntilRelease")
+                    .and_then(Value::as_bool)
+                    .unwrap_or_else(|| template.map(|t| t.hold_until_release).unwrap_or(false)),
                 sequence_id: seq_id.to_string(),
                 game_buttons: gb,
             });
         }
         if !presets.is_empty() {
             s.presets = presets;
+        }
+    }
+
+    // Upgrade a saved Drag edit preset from the old tap sequence to the hold
+    // version: hold the trigger to keep the edit key and left click down, let
+    // go to release both. Only touches the exact old default sequence.
+    if let Some(p) = s.presets.iter_mut().find(|p| p.id == "p-drag-edit") {
+        let seq_id = p.sequence_id.clone();
+        let is_legacy = s
+            .sequences
+            .iter()
+            .find(|q| q.id == seq_id)
+            .map(|q| q.actions == legacy_drag_edit_actions())
+            .unwrap_or(false);
+        if is_legacy {
+            p.playback = PlaybackMode::Hold;
+            p.confirm_on_release = false;
+            p.hold_until_release = true;
+            if let Some(q) = s.sequences.iter_mut().find(|q| q.id == seq_id) {
+                q.actions = drag_edit_actions();
+            }
         }
     }
 
@@ -808,6 +860,65 @@ mod tests {
         assert_eq!(s.crosshair.selected_id, "ch-plus-green");
         assert_eq!(s.crosshair.preview, CrosshairPreviewMode::Bright);
         assert_eq!(s.crosshair.custom.dot_size, 20.0); // clamped
+    }
+
+    #[test]
+    fn drag_edit_is_a_hold_preset() {
+        let s = create_default_state();
+        let p = s.presets.iter().find(|p| p.id == "p-drag-edit").unwrap();
+        assert_eq!(p.name, "Drag edit");
+        assert_eq!(p.trigger, PresetTrigger::key("T"));
+        assert_eq!(p.playback, PlaybackMode::Hold);
+        assert!(p.hold_until_release);
+        assert!(!p.confirm_on_release);
+        let q = s.sequences.iter().find(|q| q.id == p.sequence_id).unwrap();
+        // Only presses: edit key down, then left mouse down. No release steps.
+        assert_eq!(q.actions.len(), 3);
+        assert_eq!(q.actions[0], k("dr-1", "G", true));
+        assert_eq!(q.actions[1], d("dr-2", 20));
+        assert_eq!(q.actions[2], m("dr-3", MacroMouseButton::Left, true));
+        let v = serde_json::to_value(&p).unwrap();
+        assert_eq!(v["holdUntilRelease"], true);
+        assert_eq!(v["playback"], "hold");
+    }
+
+    #[test]
+    fn saved_old_drag_edit_upgrades_to_hold() {
+        let mut old = create_default_state();
+        let drag = old.presets.iter_mut().find(|p| p.id == "p-drag-edit").unwrap();
+        drag.playback = PlaybackMode::Tap;
+        drag.confirm_on_release = false;
+        drag.hold_until_release = false;
+        let seq_id = drag.sequence_id.clone();
+        let seq = old.sequences.iter_mut().find(|q| q.id == seq_id).unwrap();
+        seq.actions = legacy_drag_edit_actions();
+        let raw = serde_json::to_value(&old).unwrap();
+        let s = migrate_state(Some(&raw));
+        let p = s.presets.iter().find(|p| p.id == "p-drag-edit").unwrap();
+        assert_eq!(p.playback, PlaybackMode::Hold);
+        assert!(p.hold_until_release);
+        assert!(!p.confirm_on_release);
+        let q = s.sequences.iter().find(|q| q.id == p.sequence_id).unwrap();
+        assert_eq!(q.actions, drag_edit_actions());
+    }
+
+    #[test]
+    fn customized_drag_edit_is_not_overwritten() {
+        let mut old = create_default_state();
+        let drag = old.presets.iter_mut().find(|p| p.id == "p-drag-edit").unwrap();
+        drag.playback = PlaybackMode::Tap;
+        drag.hold_until_release = false;
+        let seq_id = drag.sequence_id.clone();
+        let seq = old.sequences.iter_mut().find(|q| q.id == seq_id).unwrap();
+        seq.actions = vec![k("x-1", "E", true), d("x-2", 30), k("x-3", "E", false)];
+        let raw = serde_json::to_value(&old).unwrap();
+        let s = migrate_state(Some(&raw));
+        let p = s.presets.iter().find(|p| p.id == "p-drag-edit").unwrap();
+        assert_eq!(p.playback, PlaybackMode::Tap);
+        assert!(!p.hold_until_release);
+        let q = s.sequences.iter().find(|q| q.id == p.sequence_id).unwrap();
+        assert_eq!(q.actions.len(), 3);
+        assert_eq!(q.actions[0], k("x-1", "E", true));
     }
 
     #[test]
