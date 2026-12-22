@@ -1,4 +1,4 @@
-/* Noraway for Android - phone UI.
+﻿/* Noraway for Android - phone UI.
  * Uses the same preset and crosshair data as the PC build (window.NORAWAY_DATA,
  * made by the Rust core) and saves settings on the phone.
  * A normal Android app cannot send keys or mouse clicks to other apps, so the
@@ -14,6 +14,18 @@
     ['brackets', 'Brackets'], ['triangle', 'Triangle'], ['x', 'X']
   ];
   var PREVIEW_MODES = [['game', 'Game scene'], ['dark', 'Dark'], ['bright', 'Bright']];
+
+  // UI colour styles: the same 15 built-in styles as the PC build, plus Custom.
+  // The list comes from the Rust core (data.js); the fallback keeps the page usable alone.
+  var THEME_FALLBACK = {
+    all: [
+      { id: 'dark', name: 'Noraway dark', colors: { bg: '#0d0d0f', card: '#17181b', accent: '#f1f2f4', accent2: '#8a8f9c', text: '#f4f4f6', muted: '#9c9da5', border: '#2a2b30', glow: '#f1f2f4' } }
+    ],
+    customDefaults: { bg: '#0d0d0f', card: '#17181b', accent: '#f1f2f4', accent2: '#8a8f9c', text: '#f4f4f6', border: '#2a2b30' }
+  };
+  var THEMES = (DATA.themes && DATA.themes.all && DATA.themes.all.length) ? DATA.themes.all : THEME_FALLBACK.all;
+  var CUSTOM_DEFAULTS = (DATA.themes && DATA.themes.customDefaults) || THEME_FALLBACK.customDefaults;
+  var CUSTOM_KEYS = [['bg', 'Background'], ['card', 'Card'], ['accent', 'Accent'], ['accent2', 'Accent 2'], ['text', 'Text'], ['border', 'Border']];
 
   var view = document.getElementById('view');
   var tabsEl = document.getElementById('tabs');
@@ -65,9 +77,19 @@
       }
       if (typeof saved.profile === 'string' && saved.profile.trim()) def.profile = saved.profile;
       if (saved.phone)     def.phone = Object.assign({ uiScale: 1.0, gamingWatch: false }, saved.phone);
+      if (saved.theme && typeof saved.theme === 'object') {
+        def.theme = {
+          style: typeof saved.theme.style === 'string' ? saved.theme.style : 'dark',
+          custom: Object.assign({}, CUSTOM_DEFAULTS, saved.theme.custom || {}),
+          animations: saved.theme.animations !== false
+        };
+      }
     }
     def.profile = def.profile || 'Player';
     def.phone = Object.assign({ uiScale: 1.0, gamingWatch: false }, def.phone || {});
+    def.theme = Object.assign({ style: 'dark', custom: Object.assign({}, CUSTOM_DEFAULTS), animations: true }, def.theme || {});
+    def.theme.custom = Object.assign({}, CUSTOM_DEFAULTS, def.theme.custom || {});
+    if (def.theme.animations !== false) def.theme.animations = true;
     return def;
   }
 
@@ -92,6 +114,113 @@
     try { document.body.style.zoom = String(s); } catch (e) { /* ignore */ }
   }
 
+  // ---------- UI colour style ----------
+
+  function normHex(v) {
+    var t = String(v == null ? '' : v).trim().replace(/^#/, '');
+    if (/^[0-9a-f]{3}$/i.test(t)) t = t.replace(/(.)/g, '$1$1');
+    return /^[0-9a-f]{6}$/i.test(t) ? ('#' + t.toLowerCase()) : '';
+  }
+
+  function hexRgb(hex) {
+    var n = parseInt(normHex(hex).slice(1) || '000000', 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+
+  function mixHex(a, b, t) {
+    var x = hexRgb(a), y = hexRgb(b), out = '#';
+    for (var i = 0; i < 3; i++) {
+      var v = Math.round(x[i] + (y[i] - x[i]) * t);
+      out += ('0' + Math.max(0, Math.min(255, v)).toString(16)).slice(-2);
+    }
+    return out;
+  }
+
+  function inkFor(hex) {
+    var c = hexRgb(hex);
+    var lum = (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255;
+    return lum > 0.55 ? '#0d0d0f' : '#ffffff';
+  }
+
+  function rgbaHex(hex, a) {
+    var c = hexRgb(hex);
+    return 'rgba(' + c[0] + ',' + c[1] + ',' + c[2] + ',' + a + ')';
+  }
+
+  function customColors() {
+    var c = state.theme.custom || {};
+    var o = {};
+    for (var i = 0; i < CUSTOM_KEYS.length; i++) {
+      var k = CUSTOM_KEYS[i][0];
+      o[k] = normHex(c[k]) || normHex(CUSTOM_DEFAULTS[k]) || '#000000';
+    }
+    return o;
+  }
+
+  function themeColors() {
+    var style = state.theme.style || 'dark';
+    if (style === 'custom') {
+      var c = customColors();
+      return {
+        bg: c.bg, card: c.card, accent: c.accent, accent2: c.accent2, text: c.text,
+        muted: mixHex(c.text, c.bg, 0.45), border: c.border, glow: c.accent
+      };
+    }
+    for (var i = 0; i < THEMES.length; i++) {
+      if (THEMES[i].id === style) return THEMES[i].colors;
+    }
+    return THEMES[0].colors;
+  }
+
+  function reducedMotion() {
+    try { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { return false; }
+  }
+
+  function animationsOn() {
+    return state.theme.animations !== false && !reducedMotion();
+  }
+
+  function applyTheme() {
+    var c = themeColors();
+    var root = document.documentElement;
+    var muted = normHex(c.muted) || mixHex(c.text, c.bg, 0.45);
+    var ink = inkFor(c.accent);
+    var glow = normHex(c.glow) || c.accent;
+    var vars = {
+      '--bg': c.bg,
+      '--card': c.card,
+      '--card2': mixHex(c.card, c.text, 0.06),
+      '--inset': mixHex(c.bg, c.card, 0.5),
+      '--border': c.border,
+      '--border-soft': mixHex(c.border, c.bg, 0.45),
+      '--text': c.text,
+      '--muted': muted,
+      '--dim': mixHex(muted, c.bg, 0.42),
+      '--accent': c.accent,
+      '--accent2': c.accent2,
+      '--ink': ink,
+      '--glow': glow,
+      '--hover': mixHex(c.card, c.text, 0.09),
+      '--chip': mixHex(c.card, c.text, 0.05),
+      '--topbar': mixHex(c.bg, c.card, 0.4),
+      '--tabbar': rgbaHex(c.bg, 0.96),
+      // live preview block in Settings
+      '--theme-bg': c.bg,
+      '--theme-card': c.card,
+      '--theme-accent': c.accent,
+      '--theme-accent2': c.accent2,
+      '--theme-text': c.text,
+      '--theme-muted': muted,
+      '--theme-border': c.border,
+      '--theme-glow': glow,
+      '--theme-ink': ink
+    };
+    for (var k in vars) root.style.setProperty(k, vars[k]);
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', c.bg);
+    document.body.classList.toggle('no-anim', !animationsOn());
+  }
+
   // ---------- small helpers ----------
 
   function esc(v) {
@@ -111,15 +240,14 @@
     if (!t) {
       t = document.createElement('div');
       t.id = 'toast';
-      t.style.cssText = 'position:fixed;left:50%;bottom:calc(96px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);' +
-        'background:#24252b;color:#f4f4f6;border:1px solid #34353c;border-radius:12px;padding:10px 14px;font-size:12.5px;' +
-        'max-width:88vw;text-align:center;z-index:30;box-shadow:0 8px 24px rgba(0,0,0,0.45);';
       document.body.appendChild(t);
     }
     t.textContent = msg;
-    t.style.display = 'block';
+    t.classList.remove('show');
+    void t.offsetWidth;
+    t.classList.add('show');
     clearTimeout(t._hide);
-    t._hide = setTimeout(function () { t.style.display = 'none'; }, 2600);
+    t._hide = setTimeout(function () { t.classList.remove('show'); }, 2600);
   }
 
   // ---------- crosshair drawing (same shapes as the Rust core) ----------
@@ -320,7 +448,15 @@
     }
     window.scrollTo(0, 0);
     render();
+    playTabIn();
   });
+
+  // Fade and slide the new page in after a tab switch.
+  function playTabIn() {
+    view.classList.remove('tab-in');
+    void view.offsetWidth;
+    view.classList.add('tab-in');
+  }
 
   function render() {
     if (tab === 'crosshair') renderCrosshair();
@@ -386,15 +522,15 @@
         '<div class="check"><div class="t"><b>Show crosshair over other apps</b>' +
         '<span>A small transparent, touch-through crosshair in the centre of the screen.</span></div>' +
         '<button class="switch' + (c.enabled ? ' on' : '') + '" id="overlaySwitch" aria-label="Show crosshair over other apps"></button></div>' +
-        '<div class="row between"><span class="badge ' + (c.enabled ? 'good' : '') + '">' + (c.enabled ? 'Overlay ON' : 'Overlay OFF') + '</span>' +
+        '<div class="row between"><span class="badge ' + (c.enabled ? 'good pulse' : '') + '">' + (c.enabled ? 'Overlay ON' : 'Overlay OFF') + '</span>' +
         '<span class="small">' + esc(shapeLabel(cfg.shape)) + ' · ' + esc(String(cfg.color || '').toUpperCase()) + ' · ' + Math.round((Number(cfg.opacity) || 1) * 100) + '%</span></div>';
     }
 
     var presetTiles = '<button class="preset-tile' + (c.selectedId === 'custom' ? ' on' : '') + '" data-id="custom">' +
-      '<canvas width="56" height="56" data-tile="custom" style="background:#111214"></canvas><span class="nm">Custom crosshair</span></button>';
+      '<canvas width="56" height="56" data-tile="custom"></canvas><span class="nm">Custom crosshair</span></button>';
     (DATA.crosshairPresets || []).forEach(function (p) {
       presetTiles += '<button class="preset-tile' + (c.selectedId === p.id ? ' on' : '') + '" data-id="' + esc(p.id) + '">' +
-        '<canvas width="56" height="56" data-tile="' + esc(p.id) + '" style="background:#111214"></canvas>' +
+        '<canvas width="56" height="56" data-tile="' + esc(p.id) + '"></canvas>' +
         '<span class="nm">' + esc(p.name) + '</span></button>';
     });
 
@@ -483,10 +619,54 @@
     bindEditor();
   }
 
+  // Smooth preview updates: the shown crosshair eases toward the new values.
+  var previewShown = null, previewGoal = null, previewRaf = 0;
+  var PREVIEW_NUMS = ['dotSize', 'armTop', 'armBottom', 'armLeft', 'armRight', 'thickness', 'gap', 'outlineThickness', 'opacity', 'rotation', 'scale'];
+  var PREVIEW_DEF = { dotSize: 4, armTop: 0, armBottom: 0, armLeft: 0, armRight: 0, thickness: 2, gap: 0, outlineThickness: 1, opacity: 1, rotation: 0, scale: 1 };
+
+  function previewCopy(cfg) { return JSON.parse(JSON.stringify(cfg || {})); }
+
+  function smoothPreview(cfg) {
+    var pv = document.getElementById('previewCanvas');
+    if (!pv || heavyPaused) return;
+    if (!animationsOn() || !previewShown) {
+      previewShown = previewCopy(cfg);
+      previewGoal = previewCopy(cfg);
+      drawCrosshair(pv, cfg);
+      return;
+    }
+    previewGoal = previewCopy(cfg);
+    if (previewRaf) return;
+    var step = function () {
+      previewRaf = 0;
+      var pv2 = document.getElementById('previewCanvas');
+      if (!pv2 || !previewGoal) return;
+      var goal = previewGoal, shown = previewShown, moving = false;
+      for (var i = 0; i < PREVIEW_NUMS.length; i++) {
+        var k = PREVIEW_NUMS[i];
+        var rvA = shown[k], rvB = goal[k];
+        if (rvA == null && rvB == null) { delete shown[k]; continue; }
+        var a = Number(rvA == null ? PREVIEW_DEF[k] : rvA);
+        var b = Number(rvB == null ? PREVIEW_DEF[k] : rvB);
+        var d = b - a;
+        if (Math.abs(d) > 0.002) { shown[k] = a + d * 0.38; moving = true; } else { shown[k] = b; }
+      }
+      shown.shape = goal.shape; shown.color = goal.color; shown.dot = goal.dot; shown.outline = goal.outline;
+      if (!heavyPaused) drawCrosshair(pv2, shown);
+      if (moving) previewRaf = requestAnimationFrame(step);
+      else previewShown = previewCopy(goal);
+    };
+    previewRaf = requestAnimationFrame(step);
+  }
+
   function drawPreviewAndTiles() {
     var cfg = activeCrosshair();
     var pv = document.getElementById('previewCanvas');
-    if (pv) drawCrosshair(pv, cfg);
+    if (pv) {
+      previewShown = previewCopy(cfg);
+      previewGoal = previewCopy(cfg);
+      drawCrosshair(pv, cfg);
+    }
     var tiles = document.querySelectorAll('canvas[data-tile]');
     for (var i = 0; i < tiles.length; i++) {
       var cv = tiles[i];
@@ -521,8 +701,7 @@
       state.crosshair.custom[key] = Number(t.value);
       var lab = document.getElementById('val-' + key);
       if (lab) lab.textContent = fmt(t.value, Number(t.step) < 1 ? 2 : 0);
-      var pv = document.getElementById('previewCanvas');
-      if (pv && !heavyPaused) drawCrosshair(pv, activeCrosshair());
+      smoothPreview(activeCrosshair());
       syncOverlay();
       save();
     });
@@ -739,7 +918,7 @@
       var ramAfter = a.ramFreeMb != null ? fmtMb(a.ramFreeMb) : '…';
       var delta = (b.ramFreeMb != null && a.ramFreeMb != null) ? (a.ramFreeMb - b.ramFreeMb) : null;
       ba = '<div class="card inset">' +
-        '<div class="card-h"><h2>Before / After</h2><span class="badge ' + (boost.active ? 'good' : '') + '">' + (boost.active ? (boost.auto ? 'Boost on (auto)' : 'Boost on') : 'Last boost') + '</span></div>' +
+        '<div class="card-h"><h2>Before / After</h2><span class="badge ' + (boost.active ? 'good pulse' : '') + '">' + (boost.active ? (boost.auto ? 'Boost on (auto)' : 'Boost on') : 'Last boost') + '</span></div>' +
         '<div class="seq">' +
           '<div><span>Free RAM</span><span>' + ramBefore + ' → ' + ramAfter + (delta != null ? ' (' + (delta >= 0 ? '+' : '') + Math.round(delta) + ' MB)' : '') + '</span></div>' +
           '<div><span>Noraway cache cleared</span><span>' + fmtBytes(boost.cacheFreed) + '</span></div>' +
@@ -782,7 +961,7 @@
         '<div class="seq">' + statusRows + '</div>' +
       '</div>' +
       '<div class="card">' +
-        '<div class="card-h"><h2>Optimize</h2><span class="badge ' + (boost.active ? 'good' : '') + '">' + (boost.active ? 'Boost on' : 'Idle') + '</span></div>' +
+        '<div class="card-h"><h2>Optimize</h2><span class="badge ' + (boost.active ? 'good pulse' : '') + '">' + (boost.active ? 'Boost on' : 'Idle') + '</span></div>' +
         '<p>One tap runs a short in-app boost: it clears Noraway\'s own temporary cache, lowers the overlay update rate from 250 ms to 1000 ms and pauses the live preview redraws. The Before / After readout shows what changed. Tap again to stop.</p>' +
         '<div class="row"><button class="btn ' + (boost.active ? '' : 'primary') + '" id="boostBtn">' + (boost.active ? 'Stop boost' : 'Optimize') + '</button>' +
         '<button class="btn" id="boostRefresh" style="min-height:44px">Refresh state</button></div>' +
@@ -837,7 +1016,7 @@
   function renderTester() {
     view.innerHTML =
       '<div class="card">' +
-        '<div class="card-h"><h2>Touch tester</h2><span class="badge">Live</span></div>' +
+        '<div class="card-h"><h2>Touch tester</h2><span class="badge good pulse">Live</span></div>' +
         '<div class="touchpad" id="touchpad"><span id="touchHint">Put one or more fingers here</span><div class="touch-dot" id="touchDot" style="display:none"></div></div>' +
         '<div class="stat-grid">' +
           '<div class="stat"><div class="k">Events</div><div class="v" id="stEvents">0</div></div>' +
@@ -931,14 +1110,62 @@
 
   // ---------- Settings tab ----------
 
+  function themeGridHtml() {
+    var cur = state.theme.style || 'dark';
+    var list = THEMES.slice();
+    if (!list.some(function (t) { return t.id === 'custom'; })) {
+      list.push({ id: 'custom', name: 'Custom', colors: CUSTOM_DEFAULTS });
+    }
+    return list.map(function (t) {
+      var c = t.id === 'custom' ? customColors() : t.colors;
+      return '<button class="theme-tile' + (cur === t.id ? ' on' : '') + '" data-style="' + esc(t.id) + '">' +
+        '<span class="theme-swatch" style="background:' + esc(c.bg) + ';border-color:' + esc(c.border) + '">' +
+          '<i class="b" style="background:' + esc(c.accent2 || c.accent) + '"></i>' +
+          '<i style="background:' + esc(c.accent) + '"></i>' +
+        '</span><span>' + esc(t.name) + '</span></button>';
+    }).join('');
+  }
+
+  function customPickerHtml() {
+    if ((state.theme.style || 'dark') !== 'custom') return '';
+    var c = customColors();
+    var fields = CUSTOM_KEYS.map(function (k) {
+      return '<div class="color-field"><label for="tc-' + k[0] + '">' + esc(k[1]) + '</label>' +
+        '<input type="color" id="tc-' + k[0] + '" data-custom="' + k[0] + '" value="' + esc(c[k[0]]) + '"></div>';
+    }).join('');
+    return '<div class="card inset">' +
+        '<div class="card-h"><h3>Custom colours</h3><span class="badge">Live preview</span></div>' +
+        '<div class="custom-colors">' + fields + '</div>' +
+        '<div class="theme-preview" id="themePreview">' +
+          '<div class="tp-row"><span class="tp-title">Noraway</span><span class="tp-accent2">Accent 2</span></div>' +
+          '<div class="tp-muted">Muted text sits on the card. Borders and buttons follow your colours.</div>' +
+          '<div class="tp-row"><span class="tp-but">Primary button</span><span class="tp-ghost">Ghost button</span></div>' +
+        '</div>' +
+        '<button class="btn" id="customReset">Reset custom colours</button>' +
+      '</div>';
+  }
+
   function renderSettings() {
     if (tab !== 'settings') return;
     var s = Number(state.phone.uiScale) || 1;
+    var anim = state.theme.animations !== false;
     view.innerHTML =
       '<div class="card">' +
         '<div class="card-h"><h2>Profile</h2><span class="badge">Saved on phone</span></div>' +
         '<div class="field"><label>Profile name</label><input id="profileName" type="text" maxlength="40" value="' + esc(state.profile || 'Player') + '"></div>' +
         '<p class="small">Settings are saved on this phone only. They do not go to a server, and the app has no internet permission.</p>' +
+      '</div>' +
+      '<div class="card">' +
+        '<div class="card-h"><h2>UI colour style</h2><span class="badge" id="styleBadge">' + esc(themeStyleName()) + '</span></div>' +
+        '<p>Pick a style. All 15 styles and the custom one change every tab, card, button and badge at once. The style is saved and comes back after a restart.</p>' +
+        '<div class="theme-grid" id="themeGrid">' + themeGridHtml() + '</div>' +
+        customPickerHtml() +
+      '</div>' +
+      '<div class="card">' +
+        '<div class="card-h"><h2>Animations</h2><span class="badge">' + (anim ? 'On' : 'Off') + '</span></div>' +
+        '<div class="check"><div class="t"><b>UI animations</b><span>Page slides, card stagger, button press, toggle slide and smooth preview.</span></div>' +
+        '<button class="switch' + (anim ? ' on' : '') + '" id="animSwitch" aria-label="UI animations"></button></div>' +
+        '<p class="small">Animations use only opacity and transform, so they stay smooth. The crosshair overlay itself never moves. When Android asks for reduced motion, animations turn off by themselves.</p>' +
       '</div>' +
       '<div class="card">' +
         '<div class="card-h"><h2>UI scaling</h2><span class="badge" id="scaleBadge">' + Math.round(s * 100) + '%</span></div>' +
@@ -951,13 +1178,55 @@
         '<p>Remove the saved crosshair, preset view and settings on this phone and go back to the defaults from the PC core.</p>' +
         '<button class="btn" id="resetState">Reset saved settings</button>' +
       '</div>' +
-      '<div class="note">Honest limits on the phone: the crosshair overlay, custom editor, presets view, touch tester, controller check, UI scaling and the phone optimizer are real. Sending keys or mouse clicks to other apps (macros, triggers, F10 stop) and the game priority optimizer need the PC build. Noraway asks only for the "Display over other apps" permission, which the crosshair overlay needs.</div>';
+      '<div class="note">Honest limits on the phone: the crosshair overlay, custom editor, presets view, touch tester, controller check, UI scaling, colour styles and the phone optimizer are real. Sending keys or mouse clicks to other apps (macros, triggers, F10 stop) and the game priority optimizer need the PC build. Noraway asks only for the "Display over other apps" permission, which the crosshair overlay needs.</div>';
 
     var pn = document.getElementById('profileName');
     pn.addEventListener('change', function () {
       state.profile = (pn.value || '').trim().slice(0, 40) || 'Player';
       save();
       toast('Profile name saved.');
+    });
+    var grid = document.getElementById('themeGrid');
+    grid.addEventListener('click', function (ev) {
+      var b = ev.target.closest ? ev.target.closest('[data-style]') : null;
+      if (!b) return;
+      state.theme.style = b.getAttribute('data-style');
+      applyTheme();
+      save();
+      var sb = document.getElementById('styleBadge');
+      if (sb) sb.textContent = themeStyleName();
+      renderSettings();
+      toast('Style: ' + themeStyleName() + '.');
+    });
+    var customWrap = view.querySelector('.card.inset');
+    if (customWrap) {
+      customWrap.addEventListener('input', function (ev) {
+        var t = ev.target;
+        if (!t || !t.getAttribute) return;
+        var key = t.getAttribute('data-custom');
+        if (!key) return;
+        var v = normHex(t.value);
+        if (!v) return;
+        state.theme.custom[key] = v;
+        applyTheme();
+        save();
+      });
+      var cr = document.getElementById('customReset');
+      if (cr) cr.addEventListener('click', function () {
+        state.theme.custom = Object.assign({}, CUSTOM_DEFAULTS);
+        applyTheme();
+        save();
+        renderSettings();
+        toast('Custom colours reset.');
+      });
+    }
+    var asw = document.getElementById('animSwitch');
+    if (asw) asw.addEventListener('click', function () {
+      state.theme.animations = state.theme.animations === false;
+      applyTheme();
+      save();
+      renderSettings();
+      toast(state.theme.animations ? 'UI animations are on.' : 'UI animations are off.');
     });
     var sc = document.getElementById('uiScale');
     sc.addEventListener('input', function () {
@@ -971,12 +1240,21 @@
       state = defaultState();
       state.crosshair.enabled = false;
       previewMode = 'game';
+      applyTheme();
       applyScale();
       save();
       syncOverlay();
       toast('Saved settings reset.');
       renderSettings();
     });
+  }
+
+  function themeStyleName() {
+    var id = state.theme.style || 'dark';
+    for (var i = 0; i < THEMES.length; i++) {
+      if (THEMES[i].id === id) return THEMES[i].name;
+    }
+    return id === 'custom' ? 'Custom' : 'Noraway dark';
   }
 
   // ---------- Credits tab ----------
@@ -1008,6 +1286,7 @@
 
   // ---------- start ----------
 
+  applyTheme();
   refreshOverlayAllowed();
   applyScale();
   syncOverlay();
