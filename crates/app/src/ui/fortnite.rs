@@ -70,7 +70,7 @@ impl NorawayApp {
                                 .text_size(px(12.5))
                                 .text_color(c(MUTED))
                                 .line_height(px(18.0))
-                                .child("Nine presets for edits, builds and movement. Each one sends keyboard and mouse input with Windows SendInput. Open Bindings to edit a preset, its trigger or its sequence."),
+                                .child("Nine presets for edits, builds and movement. Each one sends keyboard and mouse input with the system input API (SendInput on Windows, uinput on Linux). Open Bindings to edit a preset, its trigger or its sequence."),
                         ),
                 )
                 .child(
