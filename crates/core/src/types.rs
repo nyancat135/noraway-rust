@@ -809,6 +809,8 @@ pub struct PersistedState {
     /// Set while a Rocket League boost is active; restored on the next start after a crash
     pub rocket_league_pending_restore: Option<OptimizerPendingRestore>,
     pub ui: UiState,
+    /// UI colour style and the animation switch.
+    pub theme: crate::theme::ThemeState,
 }
 
 impl Default for PersistedState {
