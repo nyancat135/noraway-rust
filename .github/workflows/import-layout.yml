@@ -1,5 +1,7 @@
 name: import-layout
 on:
+  push:
+    branches: [fix/window-layout]
   workflow_dispatch:
 permissions:
   contents: write
