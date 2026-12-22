@@ -354,6 +354,7 @@ pub fn create_default_state() -> PersistedState {
             playback: s.playback,
             button_hold_ms: s.hold,
             repeat_gap_ms: s.gap,
+            repeat_count: 0,
             confirm_on_release: s.confirm_on_release,
             hold_until_release: s.hold_until_release,
             sequence_id: seq_id,
@@ -429,6 +430,7 @@ pub fn create_preset(state: &PersistedState) -> (Preset, Sequence) {
         playback: PlaybackMode::Tap,
         button_hold_ms: 5,
         repeat_gap_ms: 5,
+        repeat_count: 0,
         confirm_on_release: false,
         hold_until_release: false,
         sequence_id: seq_id.clone(),
@@ -460,6 +462,17 @@ pub fn create_controller_binding(button: PadButton, name: &str) -> (ControllerBi
             actions: Vec::new(),
         },
     )
+}
+
+/// Single-letter key names are stored in upper case ("f" -> "F"), so saved,
+/// imported and hand-edited files match the key table.
+fn canonical_key(code: &str) -> String {
+    let bytes = code.as_bytes();
+    if bytes.len() == 1 && bytes[0].is_ascii_alphabetic() {
+        (bytes[0].to_ascii_uppercase() as char).to_string()
+    } else {
+        code.to_string()
+    }
 }
 
 fn field<T: DeserializeOwned>(obj: &serde_json::Map<String, Value>, name: &str) -> Option<T> {
@@ -513,7 +526,7 @@ pub fn migrate_state(raw: Option<&Value>) -> PersistedState {
                 let parsed = match atype {
                     "key" => ao.get("key").and_then(Value::as_str).map(|key| MacroAction::Key {
                         id: aid.to_string(),
-                        key: key.to_string(),
+                        key: canonical_key(key),
                         down,
                     }),
                     "mouse" => ao.get("button").and_then(|b| serde_json::from_value::<MacroMouseButton>(b.clone()).ok()).map(|button| MacroAction::Mouse {
@@ -529,7 +542,7 @@ pub fn migrate_state(raw: Option<&Value>) -> PersistedState {
                     "pad" => ao.get("button").and_then(|b| serde_json::from_value::<PadButton>(b.clone()).ok()).map(|button| MacroAction::Pad {
                         id: aid.to_string(),
                         button,
-                        key: ao.get("key").and_then(Value::as_str).unwrap_or("").to_string(),
+                        key: canonical_key(ao.get("key").and_then(Value::as_str).unwrap_or("")),
                         down,
                     }),
                     "delay" => Some(MacroAction::Delay {
@@ -570,7 +583,7 @@ pub fn migrate_state(raw: Option<&Value>) -> PersistedState {
                     to.get("kind").and_then(Value::as_str),
                     to.get("code").and_then(Value::as_str),
                 ) {
-                    (Some("key"), Some(code)) => PresetTrigger::key(code),
+                    (Some("key"), Some(code)) => PresetTrigger::key(&canonical_key(code)),
                     (Some("mouse"), Some(code)) => PresetTrigger::mouse(code),
                     _ => template.map(|t| t.trigger.clone()).unwrap_or_else(|| PresetTrigger::key("")),
                 },
@@ -628,6 +641,12 @@ pub fn migrate_state(raw: Option<&Value>) -> PersistedState {
                     0,
                     5000,
                     template.map(|t| t.repeat_gap_ms).unwrap_or(5),
+                ),
+                repeat_count: clamp_u32(
+                    po.get("repeatCount").and_then(Value::as_f64).unwrap_or(0.0).round() as i64,
+                    0,
+                    50,
+                    0,
                 ),
                 confirm_on_release: po.get("confirmOnRelease").and_then(Value::as_bool).unwrap_or(false),
                 hold_until_release: po
@@ -813,6 +832,27 @@ pub fn migrate_state(raw: Option<&Value>) -> PersistedState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn migrate_uppercases_lowercase_keys_and_clamps_run_count() {
+        let raw = serde_json::json!({
+            "presets": [{
+                "id": "p-custom", "name": "Mine", "sequenceId": "seq-1",
+                "trigger": { "kind": "key", "code": "f" }, "repeatCount": 999
+            }],
+            "sequences": [{ "id": "seq-1", "name": "Mine", "actions": [
+                { "id": "a1", "type": "key", "key": "g", "down": true }
+            ] }]
+        });
+        let s = migrate_state(Some(&raw));
+        assert_eq!(s.presets.len(), 1);
+        assert_eq!(s.presets[0].trigger, PresetTrigger::key("F"));
+        assert_eq!(s.presets[0].repeat_count, 50);
+        assert_eq!(
+            s.sequences[0].actions,
+            vec![MacroAction::Key { id: "a1".into(), key: "G".into(), down: true }]
+        );
+    }
 
     #[test]
     fn default_state_has_nine_presets() {

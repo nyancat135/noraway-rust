@@ -209,6 +209,19 @@ impl NorawayApp {
         };
 
 
+        let defaults = if is_rocket {
+            GameOptimizerSettings::from(&RocketLeagueOptimizerSettings::default())
+        } else {
+            GameOptimizerSettings::from(&FortniteOptimizerSettings::default())
+        };
+        let reset_btn = btn_small(format!("opt-reset-{id}"), "Reset defaults", true).on_click(
+            cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                let defaults = defaults.clone();
+                this.update_optimizer(cx, game, move |g| *g = defaults.clone());
+                this.toast(cx, format!("{label} optimizer is back to its default settings."));
+            }),
+        );
+
         card()
             .child(
                 div()
@@ -221,12 +234,19 @@ impl NorawayApp {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(6.0))
-                            .text_size(px(11.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(c(tone))
-                            .child(dot(tone, 6.0))
-                            .child(phase),
+                            .gap(px(8.0))
+                            .child(reset_btn)
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .text_size(px(11.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(c(tone))
+                                    .child(dot(tone, 6.0))
+                                    .child(phase),
+                            ),
                     ),
             )
             .child(div().mt(px(8.0)).text_size(px(11.5)).text_color(c(MUTED)).line_height(px(17.0)).child(lede))

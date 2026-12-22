@@ -77,6 +77,14 @@ const MAX_OUTPUT: usize = 80;
 const MIN_HOLD_MS: u32 = 20;
 /// A step later than this starts a new time base instead of bursting.
 const LATE_REANCHOR_MS: f64 = 15.0;
+/// Shortest time between two runs of a repeating macro. A repeat gap of 0 ms
+/// with a sequence that ends at 0 ms must not spin the engine thread.
+const MIN_REPEAT_PERIOD_MS: f64 = 10.0;
+
+/// Time from the start of one run to the start of the next.
+fn repeat_period(last_step_at: f64, gap_ms: u32) -> f64 {
+    (last_step_at + gap_ms as f64).max(MIN_REPEAT_PERIOD_MS)
+}
 
 // ---------- one running sequence ----------
 
@@ -89,6 +97,8 @@ struct SequenceRunner {
     repeat: bool,
     hold_keys: bool,
     repeat_gap_ms: u32,
+    /// Runs still allowed in a Tap preset with a run count (0 = not counted).
+    runs_left: u32,
     next_run_at: Option<f64>,
     held: Vec<(String, EmittedAction)>,
     label: String,
@@ -101,12 +111,21 @@ impl SequenceRunner {
         repeat: bool,
         hold_keys: bool,
         repeat_gap_ms: u32,
+        repeat_count: u32,
         now: f64,
         label: String,
     ) -> Self {
         // Games read input once per frame (about 16 ms at 60 FPS). A press that
         // is shorter than 20 ms can fall between two frames and be missed.
         let hold_floor_ms = hold_floor_ms.max(MIN_HOLD_MS);
+        // A single run must never leave a key or mouse button down. If the
+        // sequence ends with a press that has no release, add the releases
+        // after a short hold.
+        let actions = if !repeat && !hold_keys {
+            one_shot_actions(&actions, hold_floor_ms)
+        } else {
+            actions
+        };
         let steps = plan_sequence(&actions, hold_floor_ms);
         Self {
             actions,
@@ -117,6 +136,7 @@ impl SequenceRunner {
             repeat,
             hold_keys,
             repeat_gap_ms,
+            runs_left: if repeat { 0 } else { repeat_count.max(1) },
             next_run_at: None,
             held: Vec::new(),
             label,
@@ -178,9 +198,21 @@ impl SequenceRunner {
                 }
                 if self.repeat && !self.steps.is_empty() {
                     let last = self.steps.last().map(|s| s.at).unwrap_or(0.0);
-                    self.next_run_at = Some(self.run_start + last + self.repeat_gap_ms as f64);
+                    self.next_run_at =
+                        Some(self.run_start + repeat_period(last, self.repeat_gap_ms));
                     continue;
                 }
+                if self.runs_left > 1 {
+                    // A Tap preset set to run more than once: wait the repeat
+                    // gap after the last step, then run again.
+                    self.runs_left -= 1;
+                    let last = self.steps.last().map(|s| s.at).unwrap_or(0.0);
+                    self.next_run_at =
+                        Some(self.run_start + repeat_period(last, self.repeat_gap_ms));
+                    continue;
+                }
+                // Single run finished: let go of anything still held down.
+                self.release_held(emit);
                 return true;
             }
             return false;
@@ -194,8 +226,8 @@ impl SequenceRunner {
         self.steps.get(self.idx).map(|s| self.run_start + s.at)
     }
 
-    fn stop(&mut self, emit: &mut dyn FnMut(&EmittedAction)) {
-        self.next_run_at = None;
+    /// Release every key or mouse button this run still holds down, newest first.
+    fn release_held(&mut self, emit: &mut dyn FnMut(&EmittedAction)) {
         let mut items = std::mem::take(&mut self.held);
         items.reverse();
         for (_, a) in items {
@@ -210,6 +242,11 @@ impl SequenceRunner {
                 EmittedAction::Move { .. } => {}
             }
         }
+    }
+
+    fn stop(&mut self, emit: &mut dyn FnMut(&EmittedAction)) {
+        self.next_run_at = None;
+        self.release_held(emit);
     }
 }
 
@@ -321,6 +358,7 @@ impl<S: ActionSink, C: Clock> MacroHost<S, C> {
                 p.confirm_on_release,
                 p.hold_until_release,
                 p.repeat_gap_ms,
+                p.repeat_count,
                 p.button_hold_ms,
                 &p.sequence_id,
                 seq.map(|s| &s.actions),
@@ -437,7 +475,7 @@ impl<S: ActionSink, C: Clock> MacroHost<S, C> {
                 MachineTrigger::Preset {
                     kind: TriggerKind::Key,
                     code,
-                } => normalize_key_name(code) == name,
+                } => normalize_key_name(code).eq_ignore_ascii_case(&name),
                 _ => false,
             })
             .map(|(k, _)| k.clone())
@@ -515,6 +553,7 @@ impl<S: ActionSink, C: Clock> MacroHost<S, C> {
                     // down until the trigger is released.
                     repeat: repeat && !hold_keys,
                     repeat_gap_ms: p.repeat_gap_ms,
+                    repeat_count: p.repeat_count,
                     hold_floor_ms: p.button_hold_ms,
                     hold_keys,
                     label: p.name.clone(),
@@ -538,6 +577,7 @@ impl<S: ActionSink, C: Clock> MacroHost<S, C> {
                 RunOptions {
                     repeat,
                     repeat_gap_ms: b.repeat_gap_ms,
+                    repeat_count: 0,
                     hold_floor_ms: 5,
                     hold_keys: false,
                     label: b.name.clone(),
@@ -569,6 +609,7 @@ impl<S: ActionSink, C: Clock> MacroHost<S, C> {
             RunOptions {
                 repeat: false,
                 repeat_gap_ms: 0,
+                repeat_count: 0,
                 hold_floor_ms: p.button_hold_ms,
                 hold_keys: false,
                 label: format!("Test · {}", p.name),
@@ -606,6 +647,7 @@ impl<S: ActionSink, C: Clock> MacroHost<S, C> {
                 RunOptions {
                     repeat: false,
                     repeat_gap_ms: 0,
+                    repeat_count: 0,
                     hold_floor_ms: p.button_hold_ms,
                     hold_keys: false,
                     label: p.name.clone(),
@@ -683,6 +725,7 @@ impl<S: ActionSink, C: Clock> MacroHost<S, C> {
             o.repeat,
             o.hold_keys,
             o.repeat_gap_ms,
+            o.repeat_count,
             self.clock.now_ms(),
             o.label,
         );
@@ -767,6 +810,7 @@ impl<S: ActionSink, C: Clock> MacroHost<S, C> {
 struct RunOptions {
     repeat: bool,
     repeat_gap_ms: u32,
+    repeat_count: u32,
     hold_floor_ms: u32,
     hold_keys: bool,
     label: String,
@@ -1323,5 +1367,91 @@ mod tests {
         host.handle_key("F", true);
         // start_run already sent the step at 0 ms; the next one is the key release at 30 ms.
         assert_eq!(host.next_deadline(), Some(30.0));
+    }
+
+    #[test]
+    fn lowercase_trigger_key_fires() {
+        let clock = FakeClock::new();
+        let mut host = MacroHost::new(RecordingSink::default(), &clock);
+        let mut cfg = default_cfg(true);
+        cfg.presets.iter_mut().find(|p| p.id == "p-pick-up").unwrap().trigger =
+            PresetTrigger::key("f");
+        host.sync(cfg);
+        host.handle_key("F", true);
+        assert!(host.is_running("preset:p-pick-up"));
+        assert_eq!(key_events(host.sink()), vec![("F".to_string(), true)]);
+    }
+
+    #[test]
+    fn one_shot_run_releases_a_press_with_no_release_step() {
+        let clock = FakeClock::new();
+        let mut host = MacroHost::new(RecordingSink::default(), &clock);
+        let mut cfg = default_cfg(true);
+        let seq = cfg.sequences.iter_mut().find(|s| s.id == "seq-pick-up").unwrap();
+        seq.actions = vec![MacroAction::Key { id: "1".into(), key: "W".into(), down: true }];
+        host.sync(cfg);
+        host.handle_key("F", true);
+        host.handle_key("F", false);
+        assert_eq!(key_events(host.sink()), vec![("W".to_string(), true)]);
+        run_until(&clock, &mut host, 5.0, 40.0);
+        assert_eq!(
+            key_events(host.sink()),
+            vec![("W".to_string(), true), ("W".to_string(), false)],
+            "the press must go up again when the run ends"
+        );
+        assert!(!host.is_running("preset:p-pick-up"));
+    }
+
+    #[test]
+    fn repeat_with_zero_gap_and_instant_sequence_does_not_spin() {
+        let clock = FakeClock::new();
+        let mut host = MacroHost::new(RecordingSink::default(), &clock);
+        let mut cfg = default_cfg(true);
+        let p = cfg.presets.iter_mut().find(|p| p.id == "p-pick-up").unwrap();
+        p.playback = PlaybackMode::Toggle;
+        p.repeat_gap_ms = 0;
+        let seq = cfg.sequences.iter_mut().find(|s| s.id == "seq-pick-up").unwrap();
+        seq.actions = vec![MacroAction::Key { id: "1".into(), key: "G".into(), down: true }];
+        host.sync(cfg);
+        host.handle_key("F", true);
+        host.handle_key("F", false);
+        assert_eq!(key_events(host.sink()), vec![("G".to_string(), true)]);
+        clock.set(5.0);
+        host.tick();
+        assert_eq!(host.sink().sent.len(), 1, "repeat period must be at least 10 ms");
+        clock.set(11.0);
+        host.tick();
+        assert_eq!(host.sink().sent.len(), 2);
+        clock.set(25.0);
+        host.tick();
+        assert_eq!(host.sink().sent.len(), 3);
+        host.handle_key("F", true);
+        assert!(!host.is_running("preset:p-pick-up"));
+        assert_eq!(key_events(host.sink()).last().unwrap(), &("G".to_string(), false));
+    }
+
+    #[test]
+    fn tap_run_count_runs_the_preset_n_times() {
+        let clock = FakeClock::new();
+        let mut host = MacroHost::new(RecordingSink::default(), &clock);
+        let mut cfg = default_cfg(true);
+        let p = cfg.presets.iter_mut().find(|p| p.id == "p-pick-up").unwrap();
+        p.repeat_count = 3;
+        p.repeat_gap_ms = 20;
+        host.sync(cfg);
+        host.handle_key("F", true);
+        host.handle_key("F", false);
+        run_until(&clock, &mut host, 0.0, 300.0);
+        let events = key_events(host.sink());
+        assert_eq!(
+            events,
+            vec![
+                ("F".to_string(), true), ("F".to_string(), false),
+                ("F".to_string(), true), ("F".to_string(), false),
+                ("F".to_string(), true), ("F".to_string(), false),
+            ]
+        );
+        assert!(!host.is_running("preset:p-pick-up"));
+        assert_eq!(host.status().runs, 1);
     }
 }
