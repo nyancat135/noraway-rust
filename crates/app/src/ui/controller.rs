@@ -114,7 +114,7 @@ impl NorawayApp {
             .child(h2("Controller"))
             .child(tabs_seg);
 
-        let left_card = card().flex_1().child(left_head).child(
+        let mut left_card = card().flex_1().child(left_head).child(
             div()
                 .flex()
                 .flex_col()
@@ -167,7 +167,8 @@ impl NorawayApp {
                         .child(div().flex_1().text_size(px(12.0)).text_color(c(MUTED)).child(pads::name(BindTab::Xbox, b))),
                 );
             }
-            left_card.child(table).into_any_element()
+            left_card = left_card.child(table);
+            div().into_any_element()
         } else {
             div().into_any_element()
         };
