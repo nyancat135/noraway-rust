@@ -16,8 +16,7 @@ jobs:
         run: |
           set -euo pipefail
           curl -fsSL "https://tmpfiles.org/dl/1797963305.b7fe8255fb59d1b1/wWA54leAwJz7/window-layout.tgz" -o /tmp/window-layout.tgz
-          tar -xzf /tmp/window-layout.tgz -C .
-          rm -f .github/workflows/import-layout.yml
+          tar -xzf /tmp/window-layout.tgz -C . --exclude='.github/workflows/*'
       - name: Commit and push
         run: |
           set -euo pipefail
