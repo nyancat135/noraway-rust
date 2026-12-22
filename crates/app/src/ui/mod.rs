@@ -574,8 +574,8 @@ impl NorawayApp {
         let Some(bounds) = self.drag_bounds.get() else {
             return;
         };
-        let width = bounds.size.width.0.max(1.0);
-        let t = ((x.0 - bounds.origin.x.0) / width).clamp(0.0, 1.0);
+        let width = bounds.size.width.as_f32().max(1.0);
+        let t = ((x.as_f32() - bounds.origin.x.as_f32()) / width).clamp(0.0, 1.0);
         self.set_slider_from_fraction(id, t, cx);
     }
 
