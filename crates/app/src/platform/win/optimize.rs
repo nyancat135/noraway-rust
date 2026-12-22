@@ -677,11 +677,11 @@ impl OptThread {
                                 te.th32ThreadID,
                             ) {
                                 let tp = GetThreadPriority(th);
-                                if tp == THREAD_PRIORITY_NORMAL
+                                if tp == THREAD_PRIORITY_NORMAL.0
                                     && SetThreadPriority(th, THREAD_PRIORITY_ABOVE_NORMAL).is_ok()
                                 {
                                     let s = &mut self.states[game];
-                                    s.tids.push((te.th32ThreadID, tp.0));
+                                    s.tids.push((te.th32ThreadID, tp));
                                     s.thread_changed = true;
                                 }
                                 let _ = CloseHandle(th);
@@ -955,9 +955,9 @@ impl OptThread {
                             failed = true;
                             err = GetLastError().0;
                         }
+                        let _ = CloseHandle(h);
                     }
                 }
-                let _ = CloseHandle(h);
             }
         }
         if failed {
