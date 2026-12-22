@@ -21,15 +21,15 @@ impl NorawayApp {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(3.))
-                .px(px(16.))
-                .py(px(10.))
-                .rounded(px(12.))
+                .gap(px(3.0))
+                .px(px(16.0))
+                .py(px(10.0))
+                .rounded(px(12.0))
                 .bg(c(INSET))
                 .border_1()
                 .border_color(c(BORDER_SOFT))
                 .child(label(title))
-                .child(div().text_size(px(21.)).font_weight(FontWeight::BOLD).child(value))
+                .child(div().text_size(px(21.0)).font_weight(FontWeight::BOLD).child(value))
         };
 
         let start_btn = btn_primary("fn-start", "▶ Start selected macros").on_click(cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
@@ -56,12 +56,12 @@ impl NorawayApp {
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .gap(px(20.))
+                .gap(px(20.0))
                 .child(
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(5.))
+                        .gap(px(5.0))
                         .flex_1()
                         .child(label("PRESET LIBRARY"))
                         .child(h1("Fortnite"))
@@ -69,7 +69,7 @@ impl NorawayApp {
                             div()
                                 .text_size(px(12.5))
                                 .text_color(c(MUTED))
-                                .line_height(px(18.))
+                                .line_height(px(18.0))
                                 .child("Nine presets for edits, builds and movement. Each one sends keyboard and mouse input with Windows SendInput. Open Bindings to edit a preset, its trigger or its sequence."),
                         ),
                 )
@@ -78,27 +78,27 @@ impl NorawayApp {
                         .flex()
                         .flex_col()
                         .items_end()
-                        .gap(px(10.))
+                        .gap(px(10.0))
                         .flex_shrink_0()
                         .child(
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(8.))
+                                .gap(px(8.0))
                                 .child(stat("ENABLED", enabled.to_string()))
                                 .child(stat("IN PLAYBACK", included.to_string()))
                                 .child(stat("RUNNING", host.running.len().to_string())),
                         )
-                        .child(div().flex().items_center().gap(px(8.)).child(start_btn).child(enable_btn))
+                        .child(div().flex().items_center().gap(px(8.0)).child(start_btn).child(enable_btn))
                         .child(
                             div()
                                 .flex()
                                 .items_center()
-                                .gap(px(7.))
-                                .child(dot(if host_enabled { GOOD } else { DIM }, 7.))
+                                .gap(px(7.0))
+                                .child(dot(if host_enabled { GOOD } else { DIM }, 7.0))
                                 .child(
                                     div()
-                                        .text_size(px(12.))
+                                        .text_size(px(12.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .child(if host_enabled { "Macros enabled" } else { "Macros disabled" }),
                                 )
@@ -107,7 +107,7 @@ impl NorawayApp {
                 ),
         );
 
-        let mut grid = div().flex().flex_row().flex_wrap().gap(px(14.)).mt(px(16.));
+        let mut grid = div().flex().flex_row().flex_wrap().gap(px(14.0)).mt(px(16.0));
         for p in &presets {
             let actions = self
                 .state
@@ -134,17 +134,17 @@ impl NorawayApp {
             };
 
             let card_el = card()
-                .w(px(420.))
-                .p(px(18.))
-                .gap(px(0.))
+                .w(px(420.0))
+                .p(px(18.0))
+                .gap(px(0.0))
                 .when(!p.enabled, |d| d.opacity(0.72))
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .justify_between()
-                        .gap(px(10.))
-                        .child(div().text_size(px(17.)).font_weight(FontWeight::BOLD).child(p.name.clone()))
+                        .gap(px(10.0))
+                        .child(div().text_size(px(17.0)).font_weight(FontWeight::BOLD).child(p.name.clone()))
                         .child(trigger_chip),
                 )
                 .child(
@@ -153,8 +153,8 @@ impl NorawayApp {
                         .flex_row()
                         .flex_wrap()
                         .items_center()
-                        .gap(px(10.))
-                        .mt(px(7.))
+                        .gap(px(10.0))
+                        .mt(px(7.0))
                         .text_size(px(10.5))
                         .font_weight(FontWeight::BOLD)
                         .text_color(c(MUTED))
@@ -166,21 +166,31 @@ impl NorawayApp {
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(6.))
+                                    .gap(px(6.0))
                                     .text_color(c(GOOD))
-                                    .child(dot(GOOD, 6.))
+                                    .child(dot(GOOD, 6.0))
                                     .child("RUNNING"),
                             )
                         }),
                 )
+                .when(p.hold_until_release, |d| {
+                    d.child(
+                        div()
+                            .mt(px(8.0))
+                            .text_size(px(11.5))
+                            .text_color(c(ACCENT))
+                            .line_height(px(16.0))
+                            .child("Hold the trigger to drag. Keys stay down while you hold. Let go to stop."),
+                    )
+                })
                 .child(
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(4.))
-                        .mt(px(12.))
-                        .p(px(11.))
-                        .rounded(px(11.))
+                        .gap(px(4.0))
+                        .mt(px(12.0))
+                        .p(px(11.0))
+                        .rounded(px(11.0))
                         .bg(c(INSET))
                         .border_1()
                         .border_color(c(BORDER_SOFT))
@@ -191,8 +201,8 @@ impl NorawayApp {
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(18.))
-                        .mt(px(14.))
+                        .gap(px(18.0))
+                        .mt(px(14.0))
                         .child(
                             toggle(format!("fn-enabled-{}", p.id), "Enabled", None, p.enabled).on_click(
                                 cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
@@ -213,7 +223,7 @@ impl NorawayApp {
                 .child(
                     btn_ghost(format!("fn-open-{}", p.id), "Open in Bindings")
                         .w_full()
-                        .mt(px(14.))
+                        .mt(px(14.0))
                         .on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
                             let pid = open_pid.clone();
                             this.cancel_capture(cx);
@@ -235,7 +245,7 @@ impl NorawayApp {
             .child(head)
             .child(grid)
             .child(
-                div().mt(px(16.)).child(note_box(
+                div().mt(px(16.0)).child(note_box(
                     "Macros in online games can break game rules. Use them at your own risk. Noraway does not read game memory, inject code, or automate aiming.",
                     WARN,
                 )),
