@@ -1,11 +1,20 @@
 # Noraway — Rust + GPUI edition
 
-A dark, minimal game macro, input-speed, crosshair and game-priority tool for Windows PC players. Free, offline, no license key, no account.
+A dark, minimal game macro, input-speed, crosshair and game-priority tool for Windows PC players, plus a Linux desktop build and an Android phone app. Free, offline, no license key, no account.
 
 This is the second edition of Noraway. The first edition is Electron + TypeScript: https://github.com/nyancat135/near-input-app (release v1.0.71). This edition keeps the same look, screens and behaviour, and is written in Rust with [GPUI](https://gpui.rs) (the UI framework from Zed). It is one exe and has no helper process.
 
-- **Windows downloads:** see [Releases](https://github.com/nyancat135/noraway-rust/releases) — `Noraway-<run>-win-x64.exe` (portable single exe) and `Noraway-<run>-win-x64.zip`.
+- **Downloads:** see [Releases](https://github.com/nyancat135/noraway-rust/releases).
+  - Windows: `Noraway-<run>-win-x64.exe` (portable single exe) and `Noraway-<run>-win-x64.zip`.
+  - Linux: `Noraway-<run>-linux-x64.tar.gz` and `noraway_0.2.<run>_amd64.deb`.
+  - Android: `Noraway-android-debug.apk` (Android 8.0 or newer, debug-signed).
 - **Source:** https://github.com/nyancat135/noraway-rust
+
+| Platform | State |
+| --- | --- |
+| Windows 10/11 x64 | Full build. All features. |
+| Linux x64 (Wayland or X11) | Full desktop build. Macros work through a uinput virtual keyboard/mouse. Crosshair overlay is preview-only on Linux. Optimizer changes only Noraway's own process priority. |
+| Android 8.0+ | Phone app. Crosshair presets, custom editor and overlay over other apps are real. Macros are PC only (an Android app cannot send keys to other apps). |
 
 ---
 
@@ -78,7 +87,81 @@ All of it is in `crates/app/src/platform/win/` and uses the `windows` crate:
 - `optimize.rs` — the game optimizer (priority, threads, I/O and memory priority, power plan, restore, crash recovery).
 - `gamepad.rs` — XInput polling (`xinput1_4` → `xinput1_3` → `xinput9_1_0`).
 
-On other operating systems the app compiles with a stub layer that does nothing, so the core logic can be tested on Linux.
+---
+
+## Linux desktop build
+
+Download `Noraway-<run>-linux-x64.tar.gz` or `noraway_0.2.<run>_amd64.deb` from the release.
+
+```bash
+# tar.gz
+tar -xzf Noraway-<run>-linux-x64.tar.gz
+cd Noraway-<run>-linux-x64
+./noraway
+
+# .deb (Debian / Ubuntu)
+sudo apt install ./noraway_0.2.<run>_amd64.deb
+noraway
+```
+
+Requirements: a Wayland or X11 desktop with xkbcommon, OpenGL and fontconfig. The .deb lists the runtime packages; the binary loads the window system libraries at runtime, so the same file runs on both Wayland and X11.
+
+To allow macro playback (uinput), run once:
+
+```bash
+sudo modprobe uinput
+sudo usermod -aG input $USER   # then log out and back in
+```
+
+or start Noraway as root. The app shows this hint when `/dev/uinput` is not writable.
+
+What is real on Linux (`crates/app/src/platform/linux/`):
+
+| Feature | Linux behaviour |
+| --- | --- |
+| Macro playback (keys, mouse buttons, wheel, relative moves, pad buttons, Drag edit hold) | Real. Sent through a uinput virtual device (`Noraway Virtual Input`) at `/dev/uinput`. The hold preset keeps the keys down while the trigger is held and releases them on release. F10 stops and releases held keys. |
+| Input tester, triggers, device names, live rate | Real. Reads `/dev/input/event*` (mice, keyboards, gamepads), classifies them by capability, and counts reports per device with the live rate, average gap, peak and total. The user must be in the `input` group or run as root. |
+| Gamepads | Buttons and hats from `/dev/input` feed the tester and the pad bindings. There is no XInput on Linux. |
+| Crosshair presets, custom editor, live preview | Real. Same code as Windows. |
+| Crosshair overlay over other apps | Preview only. A click-through overlay over other windows is Windows-only for now. The screen shows a "Linux: preview only" badge and the toggle refuses with a clear message. |
+| Optimizer | Priority-only: Optimize sets the Noraway process to High (nice -10) and Revert puts it back (nice 0, no root needed). Raising game priority, timer resolution and the power plan are Windows-only and show a clear note. |
+| Input priority (Noraway speed) | Real (`setpriority` / `getpriority` on the Noraway process). |
+
+---
+
+## Android phone app
+
+The APK is `Noraway-android-debug.apk` in the release. It is built from the same repository: the phone screens are a local web UI in a WebView (`android/app/src/main/assets/`) and the presets, sequences and 70 crosshair presets come from the same Rust core (`cargo run -p noraway-core --example export_phone_state` writes `data.js`). Two small Java classes add the Android side: `MainActivity` (WebView, saved state, overlay permission) and `CrosshairOverlayService` (the overlay window).
+
+Install:
+
+1. Copy the APK to the phone (or download it on the phone).
+2. Allow "Install unknown apps" for the file manager or browser when Android asks.
+3. Tap the APK and install it. The APK is debug-signed, so Android shows the usual unknown-developer warning; choose to install anyway.
+4. Open Noraway. For the overlay, tap **Allow "Display over other apps"** and turn on Noraway in system settings.
+
+What is real on the phone:
+
+| Area | Phone behaviour |
+| --- | --- |
+| Crosshair | 70 presets, custom editor (shape, colour, dot, outline, all arm lengths, thickness, gap, opacity, rotation, scale) and live preview on Game / Dark / Bright scenes. |
+| Overlay over other apps | Real. A small transparent, touch-through, not-focusable system window in the centre of the screen (`TYPE_APPLICATION_OVERLAY`), drawn from the same values as the PC overlay. It needs only the "Display over other apps" permission, which the user turns on by hand. |
+| Macros / Fortnite tab | Read-only. The presets and sequences from the PC build are shown with their keys, but they cannot run. A normal Android app cannot send keys or mouse clicks to other apps, and Noraway does not use accessibility or other risky permissions to fake it. The tab says this clearly. |
+| Tester | Touch pad with live event count, rate per second and finger count; connected controllers via `navigator.getGamepads()`; the pointer type shows a mouse as "mouse". Raw mouse/keyboard reports are not available to normal Android apps. |
+| Settings | Profile name, UI scaling (85 % – 130 %), reset. Saved on the phone. |
+| Credits | Licences and safety notes. |
+| Permissions | Only `SYSTEM_ALERT_WINDOW`. No internet, no storage, no accessibility. |
+
+It does not work on the phone: macro playback to other apps, global triggers, F10 stop, the game optimizer and the power plan. These are PC features.
+
+---
+
+## Source layout of the platform layers
+
+- `crates/app/src/platform/win/` — Windows (raw input, SendInput, overlay, optimizer, XInput).
+- `crates/app/src/platform/linux/` — Linux (uinput input, evdev monitor and gamepads, priority, no-op overlay).
+- `android/` — Android app (Java + assets + `build-apk.sh`).
+- `crates/app/src/platform/mod.rs` picks the layer with `cfg`.
 
 ---
 
@@ -92,13 +175,24 @@ cargo build --release -p noraway
 target\release\noraway.exe
 ```
 
-On Linux (core logic tests only):
+On Linux (full desktop build; needs `build-essential` and `pkg-config`):
 
 ```bash
 cargo test -p noraway-core
+cargo test -p noraway --bin noraway
+cargo build --release -p noraway
+target/release/noraway
 ```
 
-The Windows build needs the MSVC toolchain and the Windows SDK; on Linux it runs in GitHub Actions: the workflow [`.github/workflows/build-windows.yml`](.github/workflows/build-windows.yml) runs on every push to `main` and on manual dispatch: sets up Rust stable, runs `cargo test -p noraway-core`, builds `noraway.exe` in release mode, packs `Noraway-<run>-win-x64.exe` and `Noraway-<run>-win-x64.zip`, uploads them as workflow artifacts and publishes a GitHub Release `v0.1.<run number>`.
+Android APK (needs JDK 17, the Android SDK with build-tools and a platform, and `zip`; no Gradle):
+
+```bash
+(printf 'window.NORAWAY_DATA = '; cargo run -q -p noraway-core --example export_phone_state; printf ';\n') > android/app/src/main/assets/data.js
+ANDROID_HOME=/path/to/android-sdk JAVA_HOME=/path/to/jdk17 bash android/build-apk.sh
+# -> android/build/Noraway-android-debug.apk
+```
+
+The GitHub Actions workflow [`.github/workflows/build-all.yml`](.github/workflows/build-all.yml) runs on every push to `main` and on manual dispatch. It has four jobs: `windows` (builds `Noraway-<run>-win-x64.exe` and `.zip`), `linux` (runs the core and Linux backend tests, builds the release binary, packs `Noraway-<run>-linux-x64.tar.gz` and `noraway_0.2.<run>_amd64.deb`), `android` (exports the phone data from the core, builds and signs `Noraway-android-debug.apk`), and `release` (waits for all three and publishes one GitHub Release `v0.2.<run number>` with every file).
 
 The build is not code-signed. Windows SmartScreen may show a warning the first time you run it: choose **More info → Run anyway**.
 
@@ -109,7 +203,22 @@ The build is not code-signed. Windows SmartScreen may show a warning the first t
 Checked:
 
 - On Linux: `cargo test -p noraway-core` — unit tests for the data model, macro engine and scheduling, triggers, key map, formatting, crosshair presets/prims/rasteriser, optimizer rules and status builder, state migration and the old NEAR file fallback. All tests pass.
-- In GitHub Actions on a Windows runner: `cargo build --release -p noraway` compiles and links the whole Windows app, including every Win32 call, into `noraway.exe` (about 16 MB), and the exe and zip are packed and published. The Linux machine used for this work did not run a Windows-target cross-check: it was too slow there, so the Windows compile result comes from the Windows runner only.
+- In GitHub Actions on a Windows runner: `cargo build --release -p noraway` compiles and links the whole Windows app, including every Win32 call, into `target\release\noraway.exe` (about 16 MB), and the exe and zip are packed and published. The Linux machine used for this work did not run a Windows-target cross-check: it was too slow there, so the Windows compile result comes from the Windows runner only.
+- On Linux: `cargo test -p noraway --bin noraway` (uinput key maps, evdev device classification, button maps, rate window) and `cargo build --release -p noraway` — the whole Linux app compiles and links. The `.tar.gz` and `.deb` packaging steps were run locally and produce a valid package (`dpkg-deb -I` reads the control data).
+- On Linux: the Android APK was built locally with JDK 17 and the Android SDK (build-tools 34.0.0, android-34) with `android/build-apk.sh`; `apksigner verify` reports a valid v2/v3 signature and the APK holds `classes.dex` and the four `assets/` files. The workflow runs the same script on Ubuntu.
+
+Not checked without a real Android phone or emulator:
+
+- Installing the APK and starting it; the look of the phone screens on a real screen.
+- The overlay window over other apps with the permission on: position, touch pass-through, updates when the crosshair changes, and Android's behaviour when the permission is taken away.
+- Touch tester rates, controller reporting through `navigator.getGamepads()` on real phones, and the UI scale on different screens.
+
+Not checked without a Linux desktop:
+
+- The GPUI window on Wayland and on X11 (fonts, layout, input).
+- Real uinput playback into a focused editor or game, the Drag edit hold, and F10 stop.
+- The evdev monitor with real `/dev/input` devices (rates, gaps, device names) and gamepad buttons.
+- `setpriority` going to nice -10 and back.
 
 Not checked without a Windows machine:
 
@@ -120,7 +229,7 @@ Not checked without a Windows machine:
 - The crosshair overlay over a real game: click-through, no focus loss, no taskbar button, staying on top, and screen-capture exclusion (`WDA_EXCLUDEFROMCAPTURE` / `WDA_MONITOR`).
 - The Fortnite and Rocket League optimizers on real game processes: priority, threads, I/O and memory priority, the High performance power plan switch and restore, the access-denied path without administrator rights, and crash recovery on the next start.
 - The look of the GPUI screens on Windows (fonts, layout, animations) — the window was not run here.
-- The exe itself: the release build is made by GitHub Actions on a Windows runner, and no one has started it yet.
+- The exe itself: the release build is made by GitHub Actions on a Windows runner.
 
 The release notes list exactly what to check on a Windows PC.
 
