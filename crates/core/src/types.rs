@@ -389,6 +389,9 @@ pub struct Preset {
     pub button_hold_ms: u32,
     #[serde(default = "five")]
     pub repeat_gap_ms: u32,
+    /// How many times a Tap preset runs for one trigger press. 0 or 1 = once.
+    #[serde(default)]
+    pub repeat_count: u32,
     #[serde(default)]
     pub confirm_on_release: bool,
     /// Hold mode that keeps keys down while the trigger is held.
