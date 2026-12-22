@@ -1,0 +1,23 @@
+name: merge-036
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fix/macros-035
+          fetch-depth: 0
+      - name: Merge main
+        run: |
+          set -euo pipefail
+          git config user.name nyancat135
+          git config user.email tommy.kronde@gmail.com
+          git fetch origin main
+          git merge -X ours --no-edit origin/main || { git checkout --ours .; git add -A; git commit --no-edit; }
+          git log --oneline -3
+          git push origin HEAD:fix/macros-035
