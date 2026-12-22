@@ -228,7 +228,7 @@ jobs:
             - `Noraway-${{ github.run_number }}-win-x64.zip` — the same exe with README and LICENSE.
             - `Noraway-${{ github.run_number }}-linux-x64.tar.gz` — Linux x64 binary with README and LICENSE. Extract and run `./noraway`.
             - `noraway_0.2.${{ github.run_number }}_amd64.deb` — Debian/Ubuntu package. Install with `sudo apt install ./noraway_0.2.${{ github.run_number }}_amd64.deb` (or `sudo dpkg -i`).
-            - `Noraway-android-debug.apk` — Android 8.0+ phone app (version 1.1 with the Optimizer tab), debug-signed. Copy it to the phone, allow "Install unknown apps" for the file manager or browser, tap it and install.
+            - `Noraway-android-debug.apk` — Android 8.0+ phone app (version 1.2 with the Optimizer tab and the PC icon), debug-signed. Copy it to the phone, allow "Install unknown apps" for the file manager or browser, tap it and install.
 
             **Windows notes**
             - All Windows input work (Raw Input monitor, SendInput playback, timer resolution, priority, HID device names, XInput, overlay) is inside this one exe. There is no helper exe.
@@ -249,6 +249,7 @@ jobs:
             - The app uses the same presets, sequences and 70 crosshair presets as the PC build (the data file is exported from the same Rust core).
             - Screens: Crosshair (presets, custom editor, live preview, overlay over other apps), Macros (read-only preset list), Optimizer (phone state, in-app boost with Before / After readout, Optimize while gaming, settings shortcuts, tips), Tester (touch, connected controllers, pointer type), Settings (profile name, UI scale, reset) and Credits. Dark Noraway look, portrait, touch-friendly.
             - Optimizer: shows RAM free/total, battery level and charging, battery saver, refresh rate, CPU cores and temperatures when readable. Optimize clears Noraway's own cache, lowers the overlay update rate (250 ms to 1000 ms) and pauses live preview redraws. Optimize while gaming starts and stops the boost from the overlay state or Noraway going to the background. No root, no extra permission, no claim of FPS gains. Android does not let an app see which other app is in front.
+            - Icon: the app uses the PC edition's icon artwork (white "N" on a dark rounded square from `assets/icon.svg`). Legacy mipmaps mdpi–xxxhdpi, an adaptive icon (N foreground in the safe zone, the artwork's dark gradient as background, monochrome N for Android 13+ themed icons), the in-app header logo and the overlay notification icon all come from that one image.
             - Overlay: needs the "Display over other apps" permission, which the user turns on by hand in system settings. The overlay is a small transparent, touch-through window in the centre of the screen. No other risky permission is requested: no internet, no storage, no accessibility.
             - Macros run on PC only. A normal Android app cannot send keys or mouse clicks to other apps. The Macros tab says this clearly and does not fake it.
             - Debug-signed APK: Android shows a warning about an unknown developer; choose to install anyway.
@@ -271,7 +272,7 @@ jobs:
             6. A gamepad on `/dev/input` shows in the tester and pad bindings fire.
 
             **What to check on the phone**
-            1. The APK installs on Android 8.0+ and opens in portrait with the dark Noraway look and six tabs (Crosshair, Macros, Optimizer, Tester, Settings, Credits).
+            1. The APK installs on Android 8.0+ and opens in portrait with the dark Noraway look and six tabs (Crosshair, Macros, Optimizer, Tester, Settings, Credits). The launcher, app list and task switcher show the white "N" on a dark rounded icon (same as the PC icon), the top bar shows the same logo, and with the overlay on (and notifications allowed on Android 13+) the status bar shows the white "N".
             2. Crosshair: 70 presets and the custom editor update the live preview; the overlay permission button opens the system screen; after "Allow", the switch shows the crosshair in the centre of the screen over the home screen and another app, touches pass through, and changing the crosshair updates the overlay.
             3. Macros tab: the PC-only note is clear and the presets from the PC build are listed with their keys and sequences.
             4. Tester: the touch pad counts events and rate; "Read controllers" lists a connected pad when the phone reports it.
