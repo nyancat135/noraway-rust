@@ -115,7 +115,7 @@ struct Api {
 unsafe fn proc_of(module: isize, name: &std::ffi::CStr) -> Option<usize> {
     unsafe {
         let h = windows::Win32::Foundation::HMODULE(module as *mut c_void);
-        GetProcAddress(h, windows::core::PCSTR(name.as_ptr() as *const u8)).map(|p| p as usize)
+        GetProcAddress(h, name).map(|p| p as usize)
     }
 }
 
@@ -748,13 +748,14 @@ impl OptThread {
             s.last_state = 2;
             s.note = None;
             s.app_pid = app_pid;
-        }
-        if want_own {
-            self.lower_own(game);
-        }
-        // Rocket League only: Windows power plan (system setting, put back on restore).
-        if game == 1 && want_power {
-            self.apply_power_plan(game);
+            // Lower Noraway itself after the game is set up.
+            if want_own {
+                self.lower_own(game);
+            }
+            // Rocket League only: Windows power plan (system setting, put back on restore).
+            if game == 1 && want_power {
+                self.apply_power_plan(game);
+            }
         }
         self.publish(game);
     }
