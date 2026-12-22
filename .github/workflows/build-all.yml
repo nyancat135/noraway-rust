@@ -1,0 +1,282 @@
+name: Build Noraway (Windows, Linux, Android)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: noraway-release
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: "Unit tests (core logic: macro engine, triggers, crosshair, optimizer rules, state)"
+        run: cargo test -p noraway-core
+
+      - name: Build release exe
+        run: cargo build --release -p noraway
+
+      - name: Check the exe exists
+        shell: pwsh
+        run: |
+          if (!(Test-Path target\release\noraway.exe)) { throw "noraway.exe was not built" }
+          Get-Item target\release\noraway.exe | Select-Object Name, Length
+
+      - name: Package zip
+        shell: pwsh
+        run: |
+          $dir = "package/Noraway-${{ github.run_number }}-win-x64"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Copy-Item target\release\noraway.exe "$dir/noraway.exe"
+          Copy-Item README.md "$dir/README.md"
+          Copy-Item LICENSE "$dir/LICENSE"
+          Compress-Archive -Path "$dir/*" -DestinationPath "Noraway-${{ github.run_number }}-win-x64.zip" -Force
+          Copy-Item target\release\noraway.exe "Noraway-${{ github.run_number }}-win-x64.exe"
+          Get-ChildItem "Noraway-*" | Select-Object Name, Length
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Noraway-rust-windows-${{ github.run_number }}
+          path: |
+            Noraway-${{ github.run_number }}-win-x64.exe
+            Noraway-${{ github.run_number }}-win-x64.zip
+          if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config
+
+      - name: "Unit tests (core logic)"
+        run: cargo test -p noraway-core
+
+      - name: "Unit tests (Linux backend: uinput key maps, evdev monitor, rate stats)"
+        run: cargo test -p noraway --bin noraway
+
+      - name: Build release binary
+        run: cargo build --release -p noraway
+
+      - name: Check the binary exists
+        run: |
+          test -x target/release/noraway
+          ls -la target/release/noraway
+
+      - name: Package tar.gz and .deb
+        run: |
+          set -euo pipefail
+          VER="0.2.${{ github.run_number }}"
+          NAME="Noraway-${{ github.run_number }}-linux-x64"
+
+          mkdir -p "package/$NAME"
+          cp target/release/noraway "package/$NAME/noraway"
+          cp README.md LICENSE "package/$NAME/"
+          tar -C package -czf "$NAME.tar.gz" "$NAME"
+
+          DEB="package/deb"
+          mkdir -p "$DEB/DEBIAN" "$DEB/usr/bin" "$DEB/usr/share/applications" "$DEB/usr/share/doc/noraway"
+          install -m 755 target/release/noraway "$DEB/usr/bin/noraway"
+          cp README.md "$DEB/usr/share/doc/noraway/README.md"
+          cp LICENSE "$DEB/usr/share/doc/noraway/copyright"
+          cat > "$DEB/usr/share/applications/noraway.desktop" <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Name=Noraway
+          Comment=Macros, input tester, crosshair overlay and game optimizer
+          Exec=noraway
+          Terminal=false
+          Categories=Utility;Game;
+          Keywords=macro;crosshair;input;game;
+          EOF
+          cat > "$DEB/DEBIAN/control" <<EOF
+          Package: noraway
+          Version: $VER
+          Section: utils
+          Priority: optional
+          Architecture: amd64
+          Maintainer: nyancat135 <https://github.com/nyancat135>
+          Depends: libc6 (>= 2.35), libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libx11-6, libxcb1, libgl1, libegl1, libfontconfig1
+          Recommends: libvulkan1
+          Description: Noraway (Rust + GPUI edition) for Linux
+           Macro presets, input tester, crosshair presets with live preview and
+           a game optimizer. Macro playback uses a uinput virtual keyboard/mouse
+           through /dev/uinput.
+          EOF
+          dpkg-deb --build --root-owner-group "$DEB" "noraway_${VER}_amd64.deb"
+
+          ls -la "$NAME.tar.gz" "noraway_${VER}_amd64.deb" "package/$NAME"
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Noraway-rust-linux-${{ github.run_number }}
+          path: |
+            Noraway-${{ github.run_number }}-linux-x64.tar.gz
+            noraway_0.2.${{ github.run_number }}_amd64.deb
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Rust (core data export)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-android-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Export phone presets from the Rust core
+        run: |
+          set -euo pipefail
+          mkdir -p android/app/src/main/assets
+          (printf 'window.NORAWAY_DATA = '; cargo run -q -p noraway-core --example export_phone_state; printf ';\n') > android/app/src/main/assets/data.js
+          wc -c android/app/src/main/assets/data.js
+
+      - name: Check the Android SDK
+        run: |
+          test -n "${ANDROID_HOME:-}"
+          ls "$ANDROID_HOME/build-tools"
+          ls "$ANDROID_HOME/platforms"
+
+      - name: Build signed debug APK
+        run: bash android/build-apk.sh
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Noraway-rust-android-${{ github.run_number }}
+          path: android/build/Noraway-android-debug.apk
+          if-no-files-found: error
+
+  release:
+    needs: [windows, linux, android]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: Noraway-rust-*
+          merge-multiple: true
+          path: dist
+
+      - name: List release files
+        run: ls -la dist
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.2.${{ github.run_number }}
+          name: Noraway (Rust + GPUI) v0.2.${{ github.run_number }} — Windows, Linux, Android
+          body: |
+            Automated multi-platform build of Noraway from commit ${{ github.sha }}: Windows exe/zip, Linux tar.gz/.deb and the Android debug APK.
+
+            **Downloads**
+            - `Noraway-${{ github.run_number }}-win-x64.exe` — Windows single portable exe. Run `noraway.exe` directly.
+            - `Noraway-${{ github.run_number }}-win-x64.zip` — the same exe with README and LICENSE.
+            - `Noraway-${{ github.run_number }}-linux-x64.tar.gz` — Linux x64 binary with README and LICENSE. Extract and run `./noraway`.
+            - `noraway_0.2.${{ github.run_number }}_amd64.deb` — Debian/Ubuntu package. Install with `sudo apt install ./noraway_0.2.${{ github.run_number }}_amd64.deb` (or `sudo dpkg -i`).
+            - `Noraway-android-debug.apk` — Android 8.0+ phone app, debug-signed. Copy it to the phone, allow "Install unknown apps" for the file manager or browser, tap it and install.
+
+            **Windows notes**
+            - All Windows input work (Raw Input monitor, SendInput playback, timer resolution, priority, HID device names, XInput, overlay) is inside this one exe. There is no helper exe.
+            - Settings are saved in `%APPDATA%\Noraway\noraway-state.json`; the old Electron app file `%APPDATA%\NEAR\near-state.json` is read once when the new file does not exist.
+            - Not code-signed: SmartScreen can warn on first start. Choose "More info" then "Run anyway".
+            - Optimizer: only process priority, Noraway's own priority and (Rocket League, optional) the Windows power plan change. No game files, config or registry are touched.
+            - Crosshair overlay: drawn in its own transparent click-through Win32 window; excluded from screen capture with `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` where Windows allows it.
+
+            **Linux notes**
+            - Needs a Wayland or X11 desktop with xkbcommon, OpenGL and fontconfig (the .deb lists them). The binary loads the window system libraries at runtime.
+            - Macro playback, triggers and drag-edit hold use a uinput virtual keyboard and mouse (`/dev/uinput`). To allow it: `sudo modprobe uinput`, then `sudo usermod -aG input $USER` and log in again (or run as root). The app shows this hint when `/dev/uinput` is not writable.
+            - The input tester reads real mice, keyboards and gamepads from `/dev/input/event*` (the user must be in the `input` group or run as root). Devices report the rate and average gap per device.
+            - The crosshair overlay on Linux is a live preview only. The click-through overlay over other apps is Windows-only for now; the screen and the toggle say so plainly.
+            - Optimizer on Linux: only "System default" / "High" priority of the Noraway process itself (nice value, no root needed to go back). Raising game priority and the power plan are Windows-only and show a clear message.
+            - Gamepads: buttons from `/dev/input` feed the tester and trigger the pad bindings; no XInput on Linux.
+
+            **Android notes**
+            - The app uses the same presets, sequences and 70 crosshair presets as the PC build (the data file is exported from the same Rust core).
+            - Screens: Crosshair (presets, custom editor, live preview, overlay over other apps), Macros (read-only preset list), Tester (touch, connected controllers, pointer type), Settings (profile name, UI scale, reset) and Credits. Dark Noraway look, portrait, touch-friendly.
+            - Overlay: needs the "Display over other apps" permission, which the user turns on by hand in system settings. The overlay is a small transparent, touch-through window in the centre of the screen. No other risky permission is requested: no internet, no storage, no accessibility.
+            - Macros run on PC only. A normal Android app cannot send keys or mouse clicks to other apps. The Macros tab says this clearly and does not fake it.
+            - Debug-signed APK: Android shows a warning about an unknown developer; choose to install anyway.
+
+            **What to check on Windows**
+            1. `noraway.exe` starts, the window is 1360x880, dark, with the title "Noraway" and pill tabs; the drag area, minimise, maximise and close buttons work.
+            2. `Noraway speed`: move the mouse and see LIVE/s change; Optimize changes the "Now" values (timer 0.5 ms ticks, priority High, filter 0 ms); Revert changes puts them back; Device activity shows your mouse and keyboard names from SetupAPI.
+            3. Bindings: Enable macros, focus a text editor, press a trigger, see the keys arrive; F10 stops the macro and releases held keys.
+            4. Mouse: assign a preset to Mouse 4 / Mouse 5 and press that button; the mouse picture and the Devices card show the detected mouse.
+            5. Input settings: the Xbox / PlayStation / Switch pictures load, hotspots are clickable, a pad button binds to a fallback key, and an Xbox pad press triggers it.
+            6. Crosshair: 70 presets, custom editor and live preview work; turning the overlay on shows a click-through crosshair in the centre of the screen with no taskbar button, no focus loss, and it stays out of a screen share or recording.
+            7. Optimizer: start Fortnite / Rocket League with the switch on as administrator; check the status rows and that values come back when the game closes, the switch goes off and the app closes. Check crash recovery on the next start.
+
+            **What to check on Linux**
+            1. `./noraway` (or `noraway` after the .deb install) opens the dark GPUI window on Wayland and on X11.
+            2. `Noraway speed`: the tester lists your mouse and keyboard from `/dev/input` and shows a live rate and average gap when you move the mouse.
+            3. Bindings: with `/dev/uinput` allowed, enable macros, focus a text editor, press a trigger and check that the keys and clicks arrive; check the Drag edit hold preset stays held while the trigger is held and releases on release; F10 stops and releases held keys.
+            4. Crosshair: preview and custom editor work; overlay toggle shows the "preview only on Linux" message and changes nothing else.
+            5. Optimizer: the note says priority-only on Linux; Optimize sets Noraway's own priority to High and Revert puts it back; no crash.
+            6. A gamepad on `/dev/input` shows in the tester and pad bindings fire.
+
+            **What to check on the phone**
+            1. The APK installs on Android 8.0+ and opens in portrait with the dark Noraway look and five tabs.
+            2. Crosshair: 70 presets and the custom editor update the live preview; the overlay permission button opens the system screen; after "Allow", the switch shows the crosshair in the centre of the screen over the home screen and another app, touches pass through, and changing the crosshair updates the overlay.
+            3. Macros tab: the PC-only note is clear and the presets from the PC build are listed with their keys and sequences.
+            4. Tester: the touch pad counts events and rate; "Read controllers" lists a connected pad when the phone reports it.
+            5. Settings: UI scale changes the size; profile name and crosshair survive an app restart; Reset restores defaults.
+
+            **Safety**
+            - Macros in online games can break game rules. Use at your own risk. Noraway does not read game memory, inject code, or automate aiming.
+            - A crosshair overlay can break the rules of competitive games and lead to a ban. Use it at your own risk.
+          files: dist/*
