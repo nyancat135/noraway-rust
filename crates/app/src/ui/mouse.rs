@@ -356,7 +356,7 @@ impl NorawayApp {
         let mut device_list = div().flex().flex_col().gap(px(5.0)).mt(px(10.0));
         if mon.devices.is_empty() {
             let text = if mon.helper_connected {
-                "Windows has not reported a mouse or keyboard yet. Move the mouse or press a key."
+                "No mouse or keyboard has been reported yet. Move the mouse or press a key."
             } else {
                 "The input monitor is not running, so device names are not available."
             };
@@ -411,7 +411,7 @@ impl NorawayApp {
                 .text_size(px(11.5))
                 .text_color(c(DIM))
                 .line_height(px(17.0))
-                .child("Noraway reads the name from Windows (HID device path and SetupAPI). The active device is the one that sent the last mouse or keyboard input."),
+                .child("Noraway reads the device name from the system (Windows: HID device path and SetupAPI; Linux: the /dev/input device name). The active device is the one that sent the last mouse or keyboard input."),
         );
 
         // ----- right column: performance -----
@@ -460,7 +460,7 @@ impl NorawayApp {
                 format_rate(mouse.requested_rate_hz)
             )
         } else {
-            format!("No input source yet. Raw Input starts with the Windows build. Rate goal: {}.", format_rate(mouse.requested_rate_hz))
+            format!("No input source yet. The input monitor is not running. Rate goal: {}.", format_rate(mouse.requested_rate_hz))
         };
         let performance_card = card().mt(px(16.0)).child(
             div()
