@@ -38,6 +38,15 @@ if [ ! -s "$ANDROID_DIR/assets/data.js" ]; then
   (printf 'window.NORAWAY_DATA = '; (cd "$ROOT" && cargo run -q -p noraway-core --example export_phone_state); printf ';\n') > "$ANDROID_DIR/assets/data.js"
 fi
 
+# The launcher icons, the adaptive foreground and the in-app logo are drawn from
+# the PC icon artwork (android/icon.svg) by android/make_icons.py.
+echo "== Icons from android/icon.svg =="
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "error: python3 is needed to make the icons (android/make_icons.py)" >&2
+  exit 1
+fi
+python3 "$ROOT/android/make_icons.py" "$ANDROID_DIR/res" "$ANDROID_DIR/assets/icon.png"
+
 echo "== Android build tools: $BT"
 echo "== Android platform:    $PLATFORM"
 rm -rf "$OUT_DIR"

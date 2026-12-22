@@ -1,5 +1,9 @@
 package com.noraway.app;
 
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
@@ -72,6 +76,7 @@ public class CrosshairOverlayService extends Service {
             }
             cross.setConfig(json);
             cross.invalidate();
+            postStatusNotification();
         } catch (Exception e) {
             // Permission was taken away or the window manager refused.
             removeOverlay();
@@ -88,6 +93,54 @@ public class CrosshairOverlayService extends Service {
         }
         view = null;
         cross = null;
+        cancelStatusNotification();
+    }
+
+    /**
+     * Small ongoing status notification while the overlay is on. Its icon is the
+     * Noraway "N" (res/drawable/ic_stat_noraway.xml), the same artwork as the app icon.
+     * On Android 13+ it shows only when the user allows notifications; the overlay
+     * works the same without it.
+     */
+    private void postStatusNotification() {
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) {
+                return;
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                NotificationChannel ch = new NotificationChannel(
+                    "overlay", "Crosshair overlay", NotificationManager.IMPORTANCE_LOW);
+                ch.setDescription("Shown while the crosshair overlay is on.");
+                nm.createNotificationChannel(ch);
+            }
+            Intent open = new Intent(this, MainActivity.class);
+            open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            PendingIntent pi = PendingIntent.getActivity(this, 0, open,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            Notification.Builder b = android.os.Build.VERSION.SDK_INT >= 26
+                ? new Notification.Builder(this, "overlay")
+                : new Notification.Builder(this);
+            b.setSmallIcon(R.drawable.ic_stat_noraway)
+                .setContentTitle("Noraway")
+                .setContentText("Crosshair overlay is on")
+                .setContentIntent(pi)
+                .setOngoing(true);
+            nm.notify(1, b.build());
+        } catch (Exception e) {
+            // Notifications are optional. The overlay does not depend on them.
+        }
+    }
+
+    private void cancelStatusNotification() {
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) {
+                nm.cancel(1);
+            }
+        } catch (Exception e) {
+            // ignore
+        }
     }
 
     @Override
