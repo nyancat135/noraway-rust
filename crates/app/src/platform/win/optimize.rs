@@ -112,7 +112,7 @@ struct Api {
     local_free: Option<FnLocalFree>,
 }
 
-unsafe fn proc_of(module: isize, name: &std::ffi::CStr) -> Option<usize> {
+unsafe fn proc_of(module: isize, name: windows::core::PCSTR) -> Option<usize> {
     unsafe {
         let h = windows::Win32::Foundation::HMODULE(module as *mut c_void);
         GetProcAddress(h, name).map(|p| p as usize)
@@ -124,7 +124,7 @@ fn api() -> Option<&'static Api> {
     API.get_or_init(|| unsafe {
         let ntdll = GetModuleHandleW(w!("ntdll.dll")).ok()?;
         let kernel32 = GetModuleHandleW(w!("kernel32.dll")).ok()?;
-        let powrprof = LoadLibraryW(w!("powrprof.dll")).ok();
+        let powrprof = LoadLibraryW(w!("powrprof.dll"));
         let nt = ntdll.0 as isize;
         let k32 = kernel32.0 as isize;
         let nt_query_info: FnNtQuery = std::mem::transmute(proc_of(nt, s!("NtQueryInformationProcess"))?);
