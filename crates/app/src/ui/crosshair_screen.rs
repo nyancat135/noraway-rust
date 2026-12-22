@@ -127,10 +127,10 @@ fn poly(window: &mut Window, pts: &[(f32, f32)], hex: u32) {
 
 /// A simple corridor scene so the preview looks like a game.
 fn paint_scene(window: &mut Window, b: Bounds<Pixels>) {
-    let x = b.origin.x.0;
-    let y = b.origin.y.0;
-    let w = b.size.width.0;
-    let h = b.size.height.0;
+    let x = b.origin.x.as_f32();
+    let y = b.origin.y.as_f32();
+    let w = b.size.width.as_f32();
+    let h = b.size.height.as_f32();
     quad(window, x, y, w, h, 0x151a24);
     // ceiling
     poly(
@@ -198,8 +198,8 @@ impl NorawayApp {
                 canvas(
                     |_b, _w, _c| {},
                     move |bounds, _, window, _cx| {
-                        let cx = bounds.origin.x.0 + bounds.size.width.0 / 2.0;
-                        let cy = bounds.origin.y.0 + bounds.size.height.0 / 2.0;
+                        let cx = bounds.origin.x.as_f32() + bounds.size.width.as_f32() / 2.0;
+                        let cy = bounds.origin.y.as_f32() + bounds.size.height.as_f32() / 2.0;
                         paint_crosshair(window, &cfg, scale, cx, cy);
                     },
                 )
@@ -232,8 +232,8 @@ impl NorawayApp {
                 |_b, _w, _c| {},
                 move |bounds, _, window, _cx| {
                     paint_scene(window, bounds);
-                    let cx = bounds.origin.x.0 + bounds.size.width.0 / 2.0;
-                    let cy = bounds.origin.y.0 + bounds.size.height.0 * 0.45;
+                    let cx = bounds.origin.x.as_f32() + bounds.size.width.as_f32() / 2.0;
+                    let cy = bounds.origin.y.as_f32() + bounds.size.height.as_f32() * 0.45;
                     paint_crosshair(window, &cfg_stage, 0.65, cx, cy);
                 },
             )
@@ -246,8 +246,8 @@ impl NorawayApp {
                     canvas(
                         |_b, _w, _c| {},
                         move |bounds, _, window, _cx| {
-                            let cx = bounds.origin.x.0 + bounds.size.width.0 / 2.0;
-                            let cy = bounds.origin.y.0 + bounds.size.height.0 / 2.0;
+                            let cx = bounds.origin.x.as_f32() + bounds.size.width.as_f32() / 2.0;
+                            let cy = bounds.origin.y.as_f32() + bounds.size.height.as_f32() / 2.0;
                             paint_crosshair(window, &cfg_stage, 0.65, cx, cy);
                         },
                     )
@@ -261,8 +261,8 @@ impl NorawayApp {
                     canvas(
                         |_b, _w, _c| {},
                         move |bounds, _, window, _cx| {
-                            let cx = bounds.origin.x.0 + bounds.size.width.0 / 2.0;
-                            let cy = bounds.origin.y.0 + bounds.size.height.0 / 2.0;
+                            let cx = bounds.origin.x.as_f32() + bounds.size.width.as_f32() / 2.0;
+                            let cy = bounds.origin.y.as_f32() + bounds.size.height.as_f32() / 2.0;
                             paint_crosshair(window, &cfg_stage, 0.65, cx, cy);
                         },
                     )
