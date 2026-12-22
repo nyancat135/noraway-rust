@@ -386,6 +386,7 @@ pub fn create_default_state() -> PersistedState {
             controller_tab: BindTab::Xbox,
             controller_button: PadButton::A,
         },
+        theme: crate::theme::ThemeState::default(),
     }
 }
 
@@ -706,6 +707,7 @@ pub fn migrate_state(raw: Option<&Value>) -> PersistedState {
     }
 
     s.crosshair = migrate_crosshair(obj.get("crosshair"));
+    s.theme = crate::theme::normalize_theme(obj.get("theme"));
     s.optimizer = normalize_optimizer_settings(obj.get("optimizer"));
     s.optimizer_pending_restore = normalize_pending_restore(obj.get("optimizerPendingRestore"), OptimizerGameId::Fortnite);
     s.rocket_league_optimizer = normalize_rocket_league_optimizer_settings(obj.get("rocketLeagueOptimizer"));
