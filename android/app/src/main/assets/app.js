@@ -1,4 +1,4 @@
-﻿/* Noraway for Android - phone UI.
+/* Noraway for Android - phone UI.
  * Uses the same preset and crosshair data as the PC build (window.NORAWAY_DATA,
  * made by the Rust core) and saves settings on the phone.
  * A normal Android app cannot send keys or mouse clicks to other apps, so the
