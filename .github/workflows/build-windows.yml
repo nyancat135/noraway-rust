@@ -47,11 +47,18 @@ jobs:
         shell: pwsh
         run: |
           if (!(Test-Path build.log)) { exit 0 }
-          Copy-Item build.log "$env:RUNNER_TEMP\ci-build.log"
-          $blob = git hash-object -w "$env:RUNNER_TEMP\ci-build.log"
-          $tree = "100644 blob $blob`tbuild.log" | git mktree
-          $commit = git commit-tree $tree -m "Build log for run ${{ github.run_number }}"
-          git push -f origin "${commit}:refs/heads/ci-log"
+          $text = Get-Content build.log -Raw
+          if ($text.Length -gt 60000) { $text = $text.Substring(0, 60000) }
+          $fence = [string][char]96 * 3
+          $body = "Build log for run ${{ github.run_number }}:`n`n$fence`n$text`n$fence`n"
+          $payload = @{ body = $body } | ConvertTo-Json -Compress
+          $headers = @{ Authorization = "Bearer ${{ github.token }}"; Accept = "application/vnd.github+json"; "User-Agent" = "noraway-ci" }
+          try {
+            Invoke-RestMethod -Uri "https://api.github.com/repos/${{ github.repository }}/commits/${{ github.sha }}/comments" -Headers $headers -Method Post -Body $payload -ContentType "application/json" | Out-Null
+            Write-Host "Build log posted as a commit comment."
+          } catch {
+            Write-Host "Could not post commit comment: $_"
+          }
 
       - name: Check the exe exists
         shell: pwsh
