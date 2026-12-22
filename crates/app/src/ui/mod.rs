@@ -1147,19 +1147,29 @@ impl NorawayApp {
                 }))
         };
 
+        // Only the empty spacer between the tabs and the right-hand buttons is a
+        // window drag area. On Windows a Drag area answers the hit test with
+        // HTCAPTION, so any button inside a Drag area would get no clicks.
         div()
             .flex()
             .flex_row()
             .items_center()
-            .justify_between()
             .h(px(64.0))
             .px(px(22.0))
             .flex_shrink_0()
-            .window_control_area(WindowControlArea::Drag)
-            .child(div().flex_1().flex().items_center().gap(px(18.0)).child(logo).child(tabs))
+            .child(div().flex().flex_shrink_0().items_center().gap(px(18.0)).child(logo).child(tabs))
+            .child(
+                div()
+                    .id("titlebar-drag")
+                    .flex_1()
+                    .h_full()
+                    .min_w(px(12.0))
+                    .window_control_area(WindowControlArea::Drag),
+            )
             .child(
                 div()
                     .flex()
+                    .flex_shrink_0()
                     .items_center()
                     .gap(px(10.0))
                     .mr(px(6.0))
