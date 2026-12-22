@@ -333,7 +333,7 @@ impl PlaybackMode {
                 "Tap: runs one time per press. With Confirm on release it runs when you let go."
             }
             PlaybackMode::Hold => {
-                "Hold: repeats while you hold the trigger. With Confirm on release it runs one time when you let go."
+                "Hold: repeats while you hold the trigger. With Hold until release, keys stay down while you hold and go up when you let go."
             }
             PlaybackMode::Toggle => "Toggle: press to start repeating, press again to stop.",
         }
@@ -391,6 +391,11 @@ pub struct Preset {
     pub repeat_gap_ms: u32,
     #[serde(default)]
     pub confirm_on_release: bool,
+    /// Hold mode that keeps keys down while the trigger is held.
+    /// Press = run the sequence and keep every pressed key down.
+    /// Release = send the matching releases in reverse order and stop.
+    #[serde(default)]
+    pub hold_until_release: bool,
     pub sequence_id: String,
     #[serde(default)]
     pub game_buttons: GameButtons,
