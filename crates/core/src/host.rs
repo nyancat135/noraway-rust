@@ -5,7 +5,8 @@
 use std::collections::BTreeMap;
 
 use crate::engine::{
-    Clock, EmittedAction, MachineAction, PlannedStep, TriggerMachine, action_id, plan_sequence,
+    Clock, EmittedAction, MachineAction, PlannedStep, TriggerMachine, action_id, is_hold_action,
+    plan_sequence,
 };
 use crate::format::describe_emitted;
 use crate::keymap::normalize_key_name;
@@ -81,6 +82,7 @@ struct SequenceRunner {
     run_start: f64,
     hold_floor_ms: u32,
     repeat: bool,
+    hold_keys: bool,
     repeat_gap_ms: u32,
     next_run_at: Option<f64>,
     held: Vec<(String, EmittedAction)>,
@@ -92,6 +94,7 @@ impl SequenceRunner {
         actions: Vec<MacroAction>,
         hold_floor_ms: u32,
         repeat: bool,
+        hold_keys: bool,
         repeat_gap_ms: u32,
         now: f64,
         label: String,
@@ -104,6 +107,7 @@ impl SequenceRunner {
             run_start: now,
             hold_floor_ms,
             repeat,
+            hold_keys,
             repeat_gap_ms,
             next_run_at: None,
             held: Vec::new(),
@@ -149,6 +153,11 @@ impl SequenceRunner {
                 self.idx += 1;
             }
             if self.idx >= self.steps.len() {
+                if self.hold_keys {
+                    // Hold preset: the keys stay down until the trigger is
+                    // released or a stop (F10 / Disable macros) comes in.
+                    return false;
+                }
                 if self.repeat && !self.steps.is_empty() {
                     let last = self.steps.last().map(|s| s.at).unwrap_or(0.0);
                     self.next_run_at = Some(self.run_start + last + self.repeat_gap_ms as f64);
@@ -292,6 +301,7 @@ impl<S: ActionSink, C: Clock> MacroHost<S, C> {
                 &p.trigger,
                 p.playback,
                 p.confirm_on_release,
+                p.hold_until_release,
                 p.repeat_gap_ms,
                 p.button_hold_ms,
                 &p.sequence_id,
@@ -308,6 +318,13 @@ impl<S: ActionSink, C: Clock> MacroHost<S, C> {
                 }
                 to_stop.push(key.clone());
             }
+            // A hold-until-release preset always works as Hold without
+            // confirm-on-release: press starts it, release stops it.
+            let (mode, confirm) = if p.hold_until_release {
+                (PlaybackMode::Hold, false)
+            } else {
+                (p.playback, p.confirm_on_release)
+            };
             next.insert(
                 key,
                 MachineEntry {
@@ -316,7 +333,7 @@ impl<S: ActionSink, C: Clock> MacroHost<S, C> {
                         kind: p.trigger.kind,
                         code: p.trigger.code.clone(),
                     },
-                    machine: TriggerMachine::new(p.playback, p.confirm_on_release),
+                    machine: TriggerMachine::new(mode, confirm),
                 },
             );
         }
@@ -471,13 +488,17 @@ impl<S: ActionSink, C: Clock> MacroHost<S, C> {
                 return;
             };
             let seq = self.sequence_for(&p.sequence_id).cloned();
+            let hold_keys = p.hold_until_release;
             self.start_run(
                 key,
                 seq.as_ref(),
                 RunOptions {
-                    repeat,
+                    // A hold preset runs its sequence once and keeps the keys
+                    // down until the trigger is released.
+                    repeat: repeat && !hold_keys,
                     repeat_gap_ms: p.repeat_gap_ms,
                     hold_floor_ms: p.button_hold_ms,
+                    hold_keys,
                     label: p.name.clone(),
                     bypass_enabled: false,
                 },
@@ -500,6 +521,7 @@ impl<S: ActionSink, C: Clock> MacroHost<S, C> {
                     repeat,
                     repeat_gap_ms: b.repeat_gap_ms,
                     hold_floor_ms: 5,
+                    hold_keys: false,
                     label: b.name.clone(),
                     bypass_enabled: false,
                 },
@@ -513,6 +535,14 @@ impl<S: ActionSink, C: Clock> MacroHost<S, C> {
             return;
         };
         let seq = self.sequence_for(&p.sequence_id).cloned();
+        // Hold presets have no release steps in their sequence. A one-shot
+        // run (Test / Start selected) adds the releases itself.
+        let seq = seq.map(|mut q| {
+            if p.hold_until_release {
+                q.actions = one_shot_actions(&q.actions, ONE_SHOT_HOLD_MS);
+            }
+            q
+        });
         let key = format!("test:{preset_id}");
         self.stop_run(&key, true);
         self.start_run(
@@ -522,6 +552,7 @@ impl<S: ActionSink, C: Clock> MacroHost<S, C> {
                 repeat: false,
                 repeat_gap_ms: 0,
                 hold_floor_ms: p.button_hold_ms,
+                hold_keys: false,
                 label: format!("Test · {}", p.name),
                 bypass_enabled: true,
             },
@@ -543,9 +574,12 @@ impl<S: ActionSink, C: Clock> MacroHost<S, C> {
             .collect();
         let mut started = 0usize;
         for p in &selected {
-            let Some(seq) = self.sequence_for(&p.sequence_id).cloned() else {
+            let Some(mut seq) = self.sequence_for(&p.sequence_id).cloned() else {
                 continue;
             };
+            if p.hold_until_release {
+                seq.actions = one_shot_actions(&seq.actions, ONE_SHOT_HOLD_MS);
+            }
             let key = format!("preset:{}", p.id);
             let had = self.runners.contains_key(&key);
             self.start_run(
@@ -555,6 +589,7 @@ impl<S: ActionSink, C: Clock> MacroHost<S, C> {
                     repeat: false,
                     repeat_gap_ms: 0,
                     hold_floor_ms: p.button_hold_ms,
+                    hold_keys: false,
                     label: p.name.clone(),
                     bypass_enabled: false,
                 },
@@ -628,6 +663,7 @@ impl<S: ActionSink, C: Clock> MacroHost<S, C> {
             seq.actions.clone(),
             o.hold_floor_ms,
             o.repeat,
+            o.hold_keys,
             o.repeat_gap_ms,
             self.clock.now_ms(),
             o.label,
@@ -714,15 +750,70 @@ struct RunOptions {
     repeat: bool,
     repeat_gap_ms: u32,
     hold_floor_ms: u32,
+    hold_keys: bool,
     label: String,
     bypass_enabled: bool,
+}
+
+/// How long a hold preset stays down when it runs one time (Test preset /
+/// Start selected macros), before its automatic releases go out.
+const ONE_SHOT_HOLD_MS: u32 = 350;
+
+/// Close a hold sequence for a one-shot run: wait `hold_ms`, then release every
+/// key or mouse button that is still down, in reverse order.
+fn one_shot_actions(actions: &[MacroAction], hold_ms: u32) -> Vec<MacroAction> {
+    let mut out = actions.to_vec();
+    let mut held: Vec<(String, MacroAction)> = Vec::new();
+    for a in actions {
+        let emitted = match a {
+            MacroAction::Key { key, down, .. } => {
+                Some(EmittedAction::Key { key: key.clone(), down: *down })
+            }
+            MacroAction::Mouse { button, down, .. } => Some(EmittedAction::Mouse { button: *button, down: *down }),
+            MacroAction::Pad { button, key, down, .. } if !key.is_empty() => {
+                Some(EmittedAction::Pad { button: *button, key: key.clone(), down: *down })
+            }
+            _ => None,
+        };
+        let Some(e) = emitted else { continue };
+        if !is_hold_action(&e) {
+            continue;
+        }
+        let id = action_id(&e);
+        if e.is_down() {
+            held.retain(|(k, _)| k != &id);
+            held.push((id, a.clone()));
+        } else {
+            held.retain(|(k, _)| k != &id);
+        }
+    }
+    if held.is_empty() {
+        return out;
+    }
+    out.push(MacroAction::Delay {
+        id: crate::presets::uid("act"),
+        ms: hold_ms,
+    });
+    for (_, a) in held.into_iter().rev() {
+        match a {
+            MacroAction::Key { key, .. } => out.push(crate::presets::create_key_action(&key, false)),
+            MacroAction::Mouse { button, .. } => {
+                out.push(crate::presets::create_mouse_action(button, false))
+            }
+            MacroAction::Pad { button, key, .. } => {
+                out.push(crate::presets::create_pad_action(button, &key, false))
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::presets::create_default_state;
-    use crate::types::{PersistedState, PresetTrigger};
+    use crate::types::{MacroMouseButton, PersistedState, PresetTrigger};
     use std::cell::Cell;
 
     struct FakeClock(Cell<f64>);
@@ -867,6 +958,7 @@ mod tests {
         let mut cfg = default_cfg(true);
         let p = cfg.presets.iter_mut().find(|p| p.id == "p-drag-edit").unwrap();
         p.playback = PlaybackMode::Toggle;
+        p.hold_until_release = false;
         p.repeat_gap_ms = 500;
         host.sync(cfg);
         host.handle_key("T", true);
@@ -995,6 +1087,127 @@ mod tests {
         let downs = host.sink().sent.iter().filter(|a| a.is_down()).count();
         let ups = host.sink().sent.iter().filter(|a| !a.is_down()).count();
         assert_eq!(downs, ups);
+    }
+
+    fn mouse_events(sink: &RecordingSink) -> Vec<(MacroMouseButton, bool)> {
+        sink.sent
+            .iter()
+            .filter_map(|a| match a {
+                EmittedAction::Mouse { button, down } => Some((*button, *down)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn drag_edit_holds_edit_and_click_until_release() {
+        let clock = FakeClock::new();
+        let mut host = MacroHost::new(RecordingSink::default(), &clock);
+        host.sync(default_cfg(true));
+        // Drag edit: Hold, trigger T. One button: press and hold.
+        host.handle_key("T", true);
+        assert!(host.is_running("preset:p-drag-edit"));
+        assert_eq!(key_events(host.sink()), vec![("G".to_string(), true)]);
+        clock.set(20.0);
+        host.tick();
+        assert_eq!(mouse_events(host.sink()), vec![(MacroMouseButton::Left, true)]);
+        // Stay held for a long time: no repeats, no releases, still running.
+        for t in [100.0, 500.0, 2_000.0, 10_000.0] {
+            clock.set(t);
+            host.tick();
+            assert_eq!(host.sink().sent.len(), 2, "hold must not repeat at {t} ms");
+            assert!(host.is_running("preset:p-drag-edit"));
+            assert!(host.sink().sent.iter().all(|a| a.is_down()));
+        }
+        // Release: left mouse up first, then the edit key up.
+        host.handle_key("T", false);
+        assert!(!host.is_running("preset:p-drag-edit"));
+        assert_eq!(
+            host.sink().sent,
+            vec![
+                EmittedAction::Key { key: "G".into(), down: true },
+                EmittedAction::Mouse { button: MacroMouseButton::Left, down: true },
+                EmittedAction::Mouse { button: MacroMouseButton::Left, down: false },
+                EmittedAction::Key { key: "G".into(), down: false },
+            ]
+        );
+        // A second release event does nothing and sends no extra keys.
+        host.handle_key("T", false);
+        assert_eq!(host.sink().sent.len(), 4);
+    }
+
+    #[test]
+    fn drag_edit_early_release_leaves_nothing_down() {
+        let clock = FakeClock::new();
+        let mut host = MacroHost::new(RecordingSink::default(), &clock);
+        host.sync(default_cfg(true));
+        host.handle_key("T", true);
+        clock.set(5.0); // edit key is down, left mouse is not pressed yet
+        host.tick();
+        host.handle_key("T", false);
+        assert!(!host.is_running("preset:p-drag-edit"));
+        assert_eq!(
+            host.sink().sent,
+            vec![
+                EmittedAction::Key { key: "G".into(), down: true },
+                EmittedAction::Key { key: "G".into(), down: false },
+            ]
+        );
+        clock.set(1_000.0);
+        host.tick();
+        assert_eq!(host.sink().sent.len(), 2, "no late step after release");
+        let downs = host.sink().sent.iter().filter(|a| a.is_down()).count();
+        let ups = host.sink().sent.iter().filter(|a| !a.is_down()).count();
+        assert_eq!(downs, ups);
+    }
+
+    #[test]
+    fn drag_edit_f10_stop_releases_both_keys() {
+        let clock = FakeClock::new();
+        let mut host = MacroHost::new(RecordingSink::default(), &clock);
+        host.sync(default_cfg(true));
+        host.handle_key("T", true);
+        clock.set(20.0);
+        host.tick();
+        assert_eq!(host.sink().sent.len(), 2);
+        host.stop_all("Stopped (F10).");
+        assert!(!host.is_running("preset:p-drag-edit"));
+        assert_eq!(
+            host.sink().sent,
+            vec![
+                EmittedAction::Key { key: "G".into(), down: true },
+                EmittedAction::Mouse { button: MacroMouseButton::Left, down: true },
+                EmittedAction::Mouse { button: MacroMouseButton::Left, down: false },
+                EmittedAction::Key { key: "G".into(), down: false },
+            ]
+        );
+        // The trigger release after F10 sends nothing.
+        host.handle_key("T", false);
+        assert_eq!(host.sink().sent.len(), 4);
+    }
+
+    #[test]
+    fn drag_edit_test_preset_sends_releases() {
+        let clock = FakeClock::new();
+        let mut host = MacroHost::new(RecordingSink::default(), &clock);
+        host.sync(default_cfg(false)); // Test preset works while macros are off
+        host.test_preset("p-drag-edit");
+        assert!(host.is_running("test:p-drag-edit"));
+        clock.set(200.0);
+        host.tick();
+        assert_eq!(host.sink().sent.len(), 2); // both still down
+        clock.set(380.0); // 20 ms start delay + 350 ms one-shot hold
+        host.tick();
+        assert!(!host.is_running("test:p-drag-edit"));
+        assert_eq!(
+            host.sink().sent,
+            vec![
+                EmittedAction::Key { key: "G".into(), down: true },
+                EmittedAction::Mouse { button: MacroMouseButton::Left, down: true },
+                EmittedAction::Mouse { button: MacroMouseButton::Left, down: false },
+                EmittedAction::Key { key: "G".into(), down: false },
+            ]
+        );
     }
 
     #[test]
