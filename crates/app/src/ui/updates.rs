@@ -159,7 +159,9 @@ impl NorawayApp {
                 }
                 Ok(UpdaterEvent::Failed(msg)) => {
                     self.update_ui.download = None;
-                    self.update_ui.error = Some(msg);
+                    self.update_ui.applying = false;
+                    self.update_ui.error = Some(msg.clone());
+                    self.toast(cx, format!("Update failed: {msg}"));
                     changed = true;
                 }
                 Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => break,
@@ -191,15 +193,17 @@ impl NorawayApp {
         cx.notify();
     }
 
-    /// The new program is ready on disk. Put everything back, start it, quit.
+    /// The new program is ready on disk. Start the restart helper or the new
+    /// program first, then put everything back and quit. If the start fails,
+    /// the app stays open and shows the reason.
     fn apply_update(&mut self, path: std::path::PathBuf, cx: &mut Context<Self>) {
         if self.update_ui.applying {
             return;
         }
         self.update_ui.applying = true;
-        self.shutdown();
         match updater::launch_restarted(&path) {
             Ok(()) => {
+                self.shutdown();
                 cx.quit();
             }
             Err(e) => {

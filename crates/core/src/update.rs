@@ -197,4 +197,42 @@ mod tests {
         assert!(parse_release(r#"{"tag_name":"nightly"}"#).is_err());
         assert!(assess_release(r#"{"tag_name":"v0.2.24","assets":[]}"#, "bad", UpdatePlatform::Linux).is_err());
     }
+
+    #[test]
+    fn missing_file_for_this_platform_leaves_asset_empty() {
+        let json = serde_json::json!({
+            "tag_name": "v0.2.25",
+            "assets": [
+                {"name": "Noraway-25-win-x64.zip", "browser_download_url": "https://example.test/win.zip", "size": 1}
+            ]
+        })
+        .to_string();
+        let win = assess_release(&json, "0.2.24", UpdatePlatform::Windows).unwrap();
+        assert!(win.available);
+        assert!(win.asset.is_none(), "the zip must not be picked for the exe updater");
+        let linux = assess_release(&json, "0.2.24", UpdatePlatform::Linux).unwrap();
+        assert!(linux.asset.is_none());
+        let android = assess_release(&json, "0.2.24", UpdatePlatform::Android).unwrap();
+        assert!(android.asset.is_none());
+    }
+
+    #[test]
+    fn asset_names_match_without_regard_to_case() {
+        let json = serde_json::json!({
+            "tag_name": "v0.2.25",
+            "assets": [
+                {"name": "Noraway-ANDROID-debug.APK", "browser_download_url": "https://example.test/app.apk", "size": 5}
+            ]
+        })
+        .to_string();
+        let info = assess_release(&json, "0.2.24", UpdatePlatform::Android).unwrap();
+        assert_eq!(info.asset.unwrap().name, "Noraway-ANDROID-debug.APK");
+    }
+
+    #[test]
+    fn capital_v_tag_and_spaces_compare_against_the_running_version() {
+        assert!(is_newer(" V0.2.25 ", "0.2.24"));
+        assert!(!is_newer("v0.2.24", "0.2.24"));
+        assert!(!is_newer("v0.1.90", "0.2.24"), "an old 0.1 tag must not look newer");
+    }
 }
