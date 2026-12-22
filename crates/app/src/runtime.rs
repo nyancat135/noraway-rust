@@ -454,5 +454,5 @@ pub fn push_overlay_from_state(rt: &Runtime, state: &PersistedState) {
 
 /// Normalize a plan GUID string from a state record before restoring it.
 pub fn pending_plan_is_valid(record: &OptimizerPendingRestore) -> bool {
-    record.power_plan_changed && normalize_plan_guid(&original_power_plan).len() == 32
+    record.power_plan_changed && normalize_plan_guid(&record.original_power_plan).len() == 32
 }
