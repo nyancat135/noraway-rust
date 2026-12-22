@@ -25,7 +25,29 @@ use gpui::prelude::*;
 use gpui::*;
 use gpui_platform::application;
 
-use ui::{NorawayApp, WINDOW_H, WINDOW_W};
+use ui::{NorawayApp, MIN_WINDOW_H, MIN_WINDOW_W, WINDOW_H, WINDOW_W};
+
+/// Window sizes for the display the window opens on. On a screen with room
+/// the window is 1360 x 880 as before, with the 1140 x 760 minimum. On a
+/// smaller or scaled screen the window and its minimum size shrink to fit the
+/// desktop work area, so the app never opens larger than the screen.
+fn main_window_sizes(cx: &App) -> (f32, f32, f32, f32) {
+    let fallback = (WINDOW_W, WINDOW_H, MIN_WINDOW_W, MIN_WINDOW_H);
+    let Some(display) = cx.primary_display() else {
+        return fallback;
+    };
+    let work = display.visible_bounds().size;
+    let (work_w, work_h) = (work.width.as_f32(), work.height.as_f32());
+    if work_w < 640.0 || work_h < 480.0 {
+        return fallback;
+    }
+    // Leave a small strip of the desktop visible around the window.
+    let def_w = WINDOW_W.min(work_w - (work_w * 0.03).clamp(24.0, 40.0));
+    let def_h = WINDOW_H.min(work_h - (work_h * 0.06).clamp(30.0, 50.0));
+    let min_w = MIN_WINDOW_W.min(def_w);
+    let min_h = MIN_WINDOW_H.min(def_h);
+    (def_w, def_h, min_w, min_h)
+}
 
 /// Check the basics without opening a window: version, state folder and state file.
 fn smoke_report() -> Result<String, String> {
@@ -103,7 +125,8 @@ fn main() {
     }
 
     application().with_assets(assets::Assets).run(|cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(WINDOW_W), px(WINDOW_H)), cx);
+        let (def_w, def_h, min_w, min_h) = main_window_sizes(cx);
+        let bounds = Bounds::centered(None, size(px(def_w), px(def_h)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -113,7 +136,7 @@ fn main() {
                     ..Default::default()
                 }),
                 window_decorations: Some(WindowDecorations::Client),
-                window_min_size: Some(size(px(1140.), px(760.))),
+                window_min_size: Some(size(px(min_w), px(min_h))),
                 app_id: Some("noraway".to_string()),
                 ..Default::default()
             },
