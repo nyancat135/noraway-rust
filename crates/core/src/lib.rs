@@ -15,3 +15,4 @@ pub mod presets;
 pub mod state;
 pub mod theme;
 pub mod types;
+pub mod update;

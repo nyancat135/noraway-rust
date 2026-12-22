@@ -10,6 +10,7 @@ mod assets;
 mod platform;
 mod runtime;
 mod ui;
+mod updater;
 
 /// The pad helpers are also reachable as `super::pads` from inside the UI module.
 #[allow(unused_imports)]

@@ -1,0 +1,16 @@
+/* In-app update bar shown above the tabs while a new release is available. */
+#updateBanner { padding: 10px 14px 0; }
+#updateBanner:empty { display: none; }
+.update-bar {
+  display: flex; flex-direction: column; gap: 7px;
+  background: var(--card); border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: 14px; padding: 11px 12px;
+  box-shadow: 0 8px 24px -18px var(--glow);
+  animation: cardIn 0.3s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+.update-bar.warn { border-color: rgba(240, 195, 106, 0.45); border-left-color: var(--warn); }
+.update-bar.good { border-color: rgba(142, 230, 168, 0.4); border-left-color: var(--good); }
+.update-bar-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.update-bar-head b { font-size: 13px; }
+.update-bar .row .btn { flex: 1; min-height: 40px; padding: 9px 12px; }

@@ -31,6 +31,12 @@ else
   KEYTOOL="keytool"
 fi
 
+# Stamp the release version into the web UI. CI sets NORAWAY_VERSION to the
+# release tag; local builds use android/version.txt.
+RELEASE_VERSION="${NORAWAY_VERSION:-$(tr -d '[:space:]' < "$ROOT/android/version.txt")}"
+printf "window.NORAWAY_RELEASE_VERSION = '%s';\n" "$RELEASE_VERSION" > "$ANDROID_DIR/assets/version.js"
+echo "== Release version: $RELEASE_VERSION =="
+
 # The phone data comes from the Rust core, so the presets are the same as on PC.
 if [ ! -s "$ANDROID_DIR/assets/data.js" ]; then
   echo "== Exporting presets from noraway-core =="
