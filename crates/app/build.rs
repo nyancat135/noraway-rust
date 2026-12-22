@@ -8,6 +8,6 @@ fn main() {
     let version = std::env::var("NORAWAY_VERSION")
         .ok()
         .filter(|v| !v.trim().is_empty())
-        .unwrap_or_else(|| "0.2.28".to_string());
+        .unwrap_or_else(|| "0.2.30".to_string());
     println!("cargo:rustc-env=NORAWAY_APP_VERSION={}", version.trim());
 }
