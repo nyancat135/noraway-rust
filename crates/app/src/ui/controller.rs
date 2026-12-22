@@ -52,13 +52,13 @@ impl NorawayApp {
             .flex()
             .items_center()
             .justify_center()
-            .rounded(if rect { px(6.) } else { px(999.) })
+            .rounded(if rect { px(6.0) } else { px(999.0) })
             .border_1()
             .border_color(if is_sel { c(ACCENT) } else { ca(ACCENT, 0.0) })
             .bg(if is_sel { ca(ACCENT, 0.30) } else { ca(ACCENT, 0.0) })
             .hover(|s| s.bg(ca(ACCENT, 0.18)).border_color(ca(ACCENT, 0.6)))
             .cursor_pointer()
-            .text_size(px(9.))
+            .text_size(px(9.0))
             .font_weight(FontWeight::BOLD)
             .text_color(c(ACCENT))
             .child(pads::label(layout, b))
@@ -88,10 +88,10 @@ impl NorawayApp {
         // ----- picture with hotspots -----
         let mut picture = div()
             .relative()
-            .w(px(660.))
-            .h(px(491.))
+            .w(px(660.0))
+            .h(px(491.0))
             .flex_shrink_0()
-            .child(img(pads::picture(layout)).absolute().top(px(0.)).left(px(0.)).w_full().h_full());
+            .child(img(pads::picture(layout)).absolute().top(px(0.0)).left(px(0.0)).w_full().h_full());
         for b in pads::ORDER {
             picture = picture.child(self.hotspot(cx, layout, b, selected));
         }
@@ -119,8 +119,8 @@ impl NorawayApp {
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap(px(8.))
-                .mt(px(12.))
+                .gap(px(8.0))
+                .mt(px(12.0))
                 .child(picture)
                 .child(
                     div()
@@ -132,16 +132,16 @@ impl NorawayApp {
         );
 
         let left_more: AnyElement = if tab == BindTab::All {
-            let mut table = div().flex().flex_col().gap(px(2.)).mt(px(12.));
+            let mut table = div().flex().flex_col().gap(px(2.0)).mt(px(12.0));
             let head = div()
                 .flex()
                 .items_center()
-                .gap(px(8.))
-                .px(px(10.))
-                .py(px(4.))
-                .child(div().w(px(84.)).child(label("XBOX")))
-                .child(div().w(px(110.)).child(label("PLAYSTATION")))
-                .child(div().w(px(110.)).child(label("SWITCH")))
+                .gap(px(8.0))
+                .px(px(10.0))
+                .py(px(4.0))
+                .child(div().w(px(84.0)).child(label("XBOX")))
+                .child(div().w(px(110.0)).child(label("PLAYSTATION")))
+                .child(div().w(px(110.0)).child(label("SWITCH")))
                 .child(div().flex_1().child(label("SELECTED")));
             table = table.child(head);
             for b in PadButton::ALL {
@@ -151,20 +151,20 @@ impl NorawayApp {
                         .id(format!("allbind-{}", b.key()))
                         .flex()
                         .items_center()
-                        .gap(px(8.))
-                        .px(px(10.))
-                        .py(px(5.))
-                        .rounded(px(9.))
+                        .gap(px(8.0))
+                        .px(px(10.0))
+                        .py(px(5.0))
+                        .rounded(px(9.0))
                         .cursor_pointer()
                         .when(sel, |d| d.bg(c(0x23242b)))
                         .hover(|s| s.bg(c(HOVER)))
                         .on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
                             this.edit(cx, |s| s.ui.controller_button = b);
                         }))
-                        .child(div().w(px(84.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child(pads::label(BindTab::Xbox, b)))
-                        .child(div().w(px(110.)).text_size(px(12.)).child(pads::label(BindTab::Playstation, b)))
-                        .child(div().w(px(110.)).text_size(px(12.)).child(pads::label(BindTab::Switch, b)))
-                        .child(div().flex_1().text_size(px(12.)).text_color(c(MUTED)).child(pads::name(BindTab::Xbox, b))),
+                        .child(div().w(px(84.0)).text_size(px(12.0)).font_weight(FontWeight::SEMIBOLD).child(pads::label(BindTab::Xbox, b)))
+                        .child(div().w(px(110.0)).text_size(px(12.0)).child(pads::label(BindTab::Playstation, b)))
+                        .child(div().w(px(110.0)).text_size(px(12.0)).child(pads::label(BindTab::Switch, b)))
+                        .child(div().flex_1().text_size(px(12.0)).text_color(c(MUTED)).child(pads::name(BindTab::Xbox, b))),
                 );
             }
             left_card.child(table).into_any_element()
@@ -194,20 +194,20 @@ impl NorawayApp {
         let selected_chip = div()
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(px(8.0))
             .child(label("SELECTED BUTTON"))
             .child(chip(format!("{} · {}", if tab == BindTab::All { "Xbox" } else { pads::layout_title(tab) }, label)));
         let connection = div()
             .flex()
             .items_center()
-            .gap(px(8.))
-            .child(dot(if gamepads.pads.is_empty() { DIM } else { GOOD }, 7.))
-            .child(div().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).child(connected_text));
+            .gap(px(8.0))
+            .child(dot(if gamepads.pads.is_empty() { DIM } else { GOOD }, 7.0))
+            .child(div().text_size(px(12.0)).font_weight(FontWeight::SEMIBOLD).child(connected_text));
         let connection_hint: AnyElement = if gamepads.pads.is_empty() {
             div()
                 .text_size(px(11.5))
                 .text_color(c(DIM))
-                .line_height(px(17.))
+                .line_height(px(17.0))
                 .child("Connect an Xbox-compatible controller by USB or Bluetooth and press a button. Noraway reads controllers through XInput (xinput1_4.dll), so they show live numbers in the Xbox row on Noraway speed. A PlayStation or Switch pad needs a tool like DS4Windows or Steam Input to appear as an Xbox controller.")
                 .into_any_element()
         } else {
@@ -218,7 +218,7 @@ impl NorawayApp {
                 .into_any_element()
         };
 
-        let mut binding_list = div().flex().flex_col().gap(px(4.)).w_full();
+        let mut binding_list = div().flex().flex_col().gap(px(4.0)).w_full();
         for b in &bindings {
             let bid = b.id.clone();
             let bid2 = b.id.clone();
@@ -233,10 +233,10 @@ impl NorawayApp {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(8.))
-                    .p(px(6.))
-                    .pl(px(9.))
-                    .rounded(px(10.))
+                    .gap(px(8.0))
+                    .p(px(6.0))
+                    .pl(px(9.0))
+                    .rounded(px(10.0))
                     .border_1()
                     .when(sel, |d| d.bg(c(0x23242b)).border_color(c(0x36373f)))
                     .when(!sel, |d| d.border_color(clear()))
@@ -246,7 +246,7 @@ impl NorawayApp {
                             .flex()
                             .flex_1()
                             .items_center()
-                            .gap(px(9.))
+                            .gap(px(9.0))
                             .cursor_pointer()
                             .overflow_hidden()
                             .on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
@@ -254,7 +254,7 @@ impl NorawayApp {
                             }))
                             .child(chip(pads::name(BindTab::Xbox, b.button)))
                             .child(div().flex_1().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).truncate().child(b.name.clone()))
-                            .child(div().text_size(px(11.)).text_color(c(DIM)).whitespace_nowrap().child(meta)),
+                            .child(div().text_size(px(11.0)).text_color(c(DIM)).whitespace_nowrap().child(meta)),
                     )
                     .child(
                         btn_small(format!("binding-del-{bid}"), "✕", true)
@@ -273,9 +273,9 @@ impl NorawayApp {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(9.))
-                    .mt(px(14.))
-                    .pt(px(14.))
+                    .gap(px(9.0))
+                    .mt(px(14.0))
+                    .pt(px(14.0))
                     .border_t_1()
                     .border_color(c(BORDER_SOFT))
                     .w_full()
@@ -286,7 +286,7 @@ impl NorawayApp {
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(9.))
+                            .gap(px(9.0))
                             .child(cap_btn)
                             .child(badge(format!("{} bindings", bindings.len()), MUTED)),
                     )
@@ -324,7 +324,7 @@ impl NorawayApp {
             }
         }));
         let editor = card()
-            .w(px(480.))
+            .w(px(480.0))
             .flex_shrink_0()
             .child(
                 div()
@@ -333,7 +333,7 @@ impl NorawayApp {
                     .justify_between()
                     .child(h2("Macro editor"))
                     .child(badge(
-                        format!("{} · {}", label, if existing.is_some() { "saved" } else { "new" }),
+                        format!("{label} · {}", if existing.is_some() { "saved" } else { "new" }),
                         if existing.is_some() { GOOD } else { MUTED },
                     )),
             )
@@ -341,8 +341,8 @@ impl NorawayApp {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(5.))
-                    .mt(px(12.))
+                    .gap(px(5.0))
+                    .mt(px(12.0))
                     .child(label("MACRO NAME"))
                     .child(name_field),
             )
@@ -351,10 +351,10 @@ impl NorawayApp {
                     .flex()
                     .flex_row()
                     .items_end()
-                    .gap(px(14.))
-                    .mt(px(12.))
-                    .child(div().flex().flex_col().gap(px(5.)).child(label("PLAYBACK")).child(pb_seg))
-                    .child(div().flex().flex_col().gap(px(5.)).flex_1().child(label("REPEAT GAP")).child(gap_slider)),
+                    .gap(px(14.0))
+                    .mt(px(12.0))
+                    .child(div().flex().flex_col().gap(px(5.0)).child(label("PLAYBACK")).child(pb_seg))
+                    .child(div().flex().flex_col().gap(px(5.0)).flex_1().child(label("REPEAT GAP")).child(gap_slider)),
             )
             .child(section("Sequence", Some(format!("{actions_count} actions"))))
             .child(self.sequence_editor(cx))
@@ -362,27 +362,27 @@ impl NorawayApp {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(10.))
-                    .mt(px(14.))
+                    .gap(px(10.0))
+                    .mt(px(14.0))
                     .child(saver)
                     .child(
                         div()
                             .flex_1()
                             .text_size(px(11.5))
                             .text_color(c(DIM))
-                            .line_height(px(16.))
+                            .line_height(px(16.0))
                             .child("Once: one run per press. Repeat: press to start, press again to stop."),
                     ),
             )
             .child(
                 div()
-                    .mt(px(10.))
+                    .mt(px(10.0))
                     .text_size(px(11.5))
                     .text_color(c(DIM))
-                    .line_height(px(17.))
-                    .child("Noraway plays controller macros as keyboard and mouse input. A Pad action sends the keyboard key that is shown next to it, because Windows SendInput cannot press controller buttons."),
+                    .line_height(px(17.0))
+                    .child("Noraway plays controller macros as keyboard and mouse input. A Pad action sends the keyboard key shown next to it, because Windows SendInput cannot press controller buttons."),
             );
 
-        div().flex().flex_row().items_start().gap(px(16.)).child(left_card).child(editor).into_any_element()
+        div().flex().flex_row().items_start().gap(px(16.0)).child(left_card).child(editor).into_any_element()
     }
 }

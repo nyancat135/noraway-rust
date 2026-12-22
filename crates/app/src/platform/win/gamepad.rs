@@ -202,7 +202,6 @@ fn run(shared: Arc<Mutex<Shared>>, tx: Sender<Command>) {
         }
         let xbox_stat = xbox.stat(now, first_state.is_some());
         let ps_stat = ps.stat(now, false);
-        drop(ps);
 
         let capture = if let Ok(mut s) = shared.lock() {
             s.gamepads = GamepadsState {
