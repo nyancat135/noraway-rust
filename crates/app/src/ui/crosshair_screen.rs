@@ -312,13 +312,23 @@ impl NorawayApp {
             ));
 
         let enabled = xh.enabled;
+        let overlay_ok = crate::platform::overlay_supported();
+        let xh_hint = if overlay_ok {
+            "Always-on-top, transparent and click-through window in the center of the primary screen. It stays visible while you play in windowed or borderless mode."
+        } else {
+            "The live overlay over other apps is in the Windows build and the Android app. This Linux build shows the preview only."
+        };
         let xh_toggle = toggle(
             "xh-enabled",
             "Show crosshair over other windows",
-            Some("Always-on-top, transparent and click-through window in the center of the primary screen. It stays visible while you play in windowed or borderless mode.".into()),
+            Some(xh_hint.into()),
             enabled,
         )
         .on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+            if !crate::platform::overlay_supported() {
+                this.toast(cx, "The live overlay over other apps needs Windows or the Android app. This Linux build shows the preview only.");
+                return;
+            }
             this.edit(cx, |s| s.crosshair.enabled = !s.crosshair.enabled);
             let on = this.state.crosshair.enabled;
             this.toast(cx, if on { "Crosshair overlay is on." } else { "Crosshair overlay is off." });
@@ -617,11 +627,10 @@ impl NorawayApp {
                     div()
                         .flex_1()
                         .flex()
-                        .items_center()
-                        .text_size(px(11.5))
-                        .text_color(c(DIM))
-                        .line_height(px(17.0))
-                        .child("Gap moves the arms away from the center. Scale multiplies the whole crosshair. Rotation turns it in degrees."),
+                        .flex_col()
+                        .gap(px(2.0))
+                        .child(label("GAP · SCALE · ROTATION"))
+                        .child(div().text_size(px(11.5)).text_color(c(DIM)).line_height(px(17.0)).child("Gap moves the arms away from the center. Scale multiplies the whole crosshair. Rotation turns it in degrees.")),
                 )),
         );
 
@@ -639,23 +648,30 @@ impl NorawayApp {
                         .child(div().text_size(px(11.5)).text_color(c(MUTED)).line_height(px(17.0)).child(format!("{strong} {text}"))),
                 )
         };
+        let overlay_note_1 = if overlay_ok {
+            "Real overlay window: Noraway opens a separate transparent window without a frame. It is always on top, never takes focus, ignores the mouse and keyboard (clicks and keys go through to the game) and has no taskbar button. It sits in the center of the primary screen. Exclusive fullscreen games can still cover it; use windowed or borderless fullscreen."
+        } else {
+            "No live overlay window in the Linux build: the crosshair screen shows the live preview only. The real overlay over other apps is in the Windows build and in the Android app (with the overlay permission)."
+        };
+        let overlay_note_2 = if overlay_ok {
+            "This window is a small raw Win32 layered window on its own thread, not a GPUI window. GPUI has no click-through transparent window on Windows, so only the overlay uses raw Win32 calls; the mask is made by a pure Rust anti-aliased rasteriser."
+        } else {
+            "On Windows the overlay is a small raw Win32 layered window. On Android it is a system overlay view. On Linux the GPUI window draws the preview; the same presets and custom values are used on every platform."
+        };
         let overlay_card = card().mt(px(16.0)).child(
             div()
                 .flex()
                 .items_center()
                 .justify_between()
                 .child(h2("How the overlay works"))
-                .child(badge("Windows overlay", GOOD)),
+                .child(badge(
+                    if overlay_ok { "Windows overlay" } else { "Linux: preview only" },
+                    if overlay_ok { GOOD } else { WARN },
+                )),
         ).child(
-            div().mt(px(10.0)).child(note_box(
-                "Real overlay window: Noraway opens a separate transparent window without a frame. It is always on top, never takes focus, ignores the mouse and keyboard (clicks and keys go through to the game) and has no taskbar button. It sits in the center of the primary screen. Exclusive fullscreen games can still cover it; use windowed or borderless fullscreen.",
-                MUTED,
-            )),
+            div().mt(px(10.0)).child(note_box(overlay_note_1, MUTED)),
         ).child(
-            div().mt(px(8.0)).child(note_box(
-                "This window is a small raw Win32 layered window on its own thread, not a GPUI window. GPUI has no click-through transparent window on Windows, so only the overlay uses raw Win32 calls; the mask is made by a pure Rust anti-aliased rasteriser.",
-                MUTED,
-            )),
+            div().mt(px(8.0)).child(note_box(overlay_note_2, MUTED)),
         ).child(
             div()
                 .mt(px(8.0))
