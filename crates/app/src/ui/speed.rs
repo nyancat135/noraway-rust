@@ -26,8 +26,8 @@ fn gauge(rate: f32, target: f32, caption: &'static str, sub: String) -> AnyEleme
     let target_text = format!("target {}", format_rate(target));
     div()
         .relative()
-        .w(px(340.))
-        .h(px(200.))
+        .w(px(340.0))
+        .h(px(200.0))
         .child(
             canvas(
                 |_bounds, _window, _cx| {},
@@ -130,7 +130,7 @@ impl NorawayApp {
                 speed.timer_resolution_ms.map(|v| format!("{v:.3}")).unwrap_or_else(|| "—".to_string())
             )
         } else {
-            "Windows default".to_string()
+            if cfg!(windows) { "Windows default" } else { "System default" }.to_string()
         };
         let rows: [(&'static str, String, &'static str, &'static str, String); 5] = [
             ("Timer resolution", "Windows default".into(), "0.5 ms ticks (1 ms period)", "APPLIED", timer_now),
@@ -212,7 +212,11 @@ impl NorawayApp {
                 this.prev_rate = Some(this.shared.monitor.mouse.rate);
                 this.edit(cx, |s| s.optimize = true);
                 this.runtime.send(crate::runtime::Command::SetSpeed(true));
-                this.toast(cx, "Optimize profile applied: 1 ms timer period, High priority, 0 ms input filter.");
+                if cfg!(windows) {
+                    this.toast(cx, "Optimize profile applied: 1 ms timer period, High priority, 0 ms input filter.");
+                } else {
+                    this.toast(cx, "Optimize pressed: on Linux Noraway raises its own priority only. See the note below.");
+                }
             }),
         );
         let revert_btn = btn_ghost("speed-revert", "Revert changes").on_click(cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
@@ -285,7 +289,7 @@ impl NorawayApp {
             .child(table)
             .child(
                 div().mt(px(12.0)).flex().flex_col().gap(px(8.0)).child(note_box(
-                    "Applied for real on Windows: 1 ms timer period (Windows timer ticks 0.5 ms), High priority for the Noraway app, raw input monitoring, and a 0 ms trigger filter. Each one is measured above as “Now”.",
+                    "Applied for real on Windows: 1 ms timer period (Windows timer ticks 0.5 ms), High priority for the Noraway app, raw input monitoring, and a 0 ms trigger filter. On Linux: process priority only; the timer period and the input filter are Windows only. Each one is measured above as “Now”.",
                     MUTED,
                 ))
                 .child(note_box(
