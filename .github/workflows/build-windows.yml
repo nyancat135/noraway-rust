@@ -31,7 +31,7 @@ jobs:
             target
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
 
-      - name: Unit tests (core logic: macro engine, triggers, crosshair, optimizer rules, state)
+      - name: "Unit tests (core logic: macro engine, triggers, crosshair, optimizer rules, state)"
         run: cargo test -p noraway-core
 
       - name: Build release exe
