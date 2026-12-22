@@ -35,7 +35,12 @@ jobs:
         run: cargo test -p noraway-core
 
       - name: Build release exe
-        run: cargo build --release -p noraway
+        shell: pwsh
+        run: |
+          cargo build --release -p noraway --message-format short 2>&1 | Tee-Object -FilePath build.log
+          $code = $LASTEXITCODE
+          Get-Content build.log | Where-Object { $_ -match '^\S+: (error|fatal)' -or $_ -match '^error' } | Select-Object -First 40 | ForEach-Object { Write-Host "::error::$_" }
+          if ($code -ne 0) { exit $code }
 
       - name: Check the exe exists
         shell: pwsh
