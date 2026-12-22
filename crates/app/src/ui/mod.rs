@@ -1369,7 +1369,8 @@ impl NorawayApp {
                 div()
                     .flex()
                     .flex_row()
-                    .w(px(1000.0))
+                    .w_full()
+                    .max_w(px(1000.0))
                     .rounded(px(24.0))
                     .bg(c(CARD))
                     .border_1()
@@ -1380,7 +1381,7 @@ impl NorawayApp {
                         div()
                             .flex()
                             .flex_col()
-                            .flex_1()
+                            .flex_1().min_w(px(0.0))
                             .gap(px(16.0))
                             .p(px(36.0))
                             .child(label("OFFLINE · NO KEY · NO ACCOUNT"))
@@ -1452,7 +1453,14 @@ impl Render for NorawayApp {
                         .into_any_element()
                 }
             };
-            div().flex().flex_col().child(self.tour_card(cx)).child(screen_body).into_any_element()
+            div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .min_w(px(0.0))
+                .child(self.tour_card(cx))
+                .child(screen_body)
+                .into_any_element()
         };
         let toast = self.toast_element();
         let listener = self.drag_listener(cx);
@@ -1470,6 +1478,10 @@ impl Render for NorawayApp {
             .pt(px(4.0));
         let framed = if animate {
             div()
+                .flex()
+                .flex_col()
+                .w_full()
+                .min_w(px(0.0))
                 .child(body)
                 .with_animation(
                     ElementId::Name(SharedString::from(anim_key)),
@@ -1483,7 +1495,15 @@ impl Render for NorawayApp {
         // Keep every screen at its design width and centre it when the window
         // is wider (for example maximised), so cards and columns do not stretch.
         let content = content
-            .child(div().flex().flex_col().w_full().max_w(px(CONTENT_MAX_W)).child(framed))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .max_w(px(CONTENT_MAX_W))
+                    .child(framed),
+            )
             .into_any_element();
         div()
             .relative()

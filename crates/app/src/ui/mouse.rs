@@ -215,11 +215,11 @@ impl NorawayApp {
             .child(if mouse_connected { "Raw input device" } else { "Raw input not running" });
         let card_head = div().flex().items_center().justify_between().gap(px(12.0)).child(title_block).child(helper_chip);
 
-        let mut left_col = div().flex().flex_col().gap(px(10.0)).items_end().w(px(230.0));
+        let mut left_col = div().flex().flex_col().gap(px(10.0)).items_end().w(px(210.0));
         for t in ["WheelUp", "LeftClick", "Mouse5"] {
             left_col = left_col.child(self.mouse_chip(t, cx));
         }
-        let mut right_col = div().flex().flex_col().gap(px(10.0)).items_start().w(px(230.0));
+        let mut right_col = div().flex().flex_col().gap(px(10.0)).items_start().w(px(210.0));
         for t in ["Mouse4", "RightClick", "MiddleClick"] {
             right_col = right_col.child(self.mouse_chip(t, cx));
         }
@@ -271,7 +271,7 @@ impl NorawayApp {
             .flex_row()
             .items_center()
             .justify_center()
-            .gap(px(18.0))
+            .gap(px(12.0))
             .py(px(18.0))
             .px(px(8.0))
             .mt(px(14.0))
@@ -344,7 +344,7 @@ impl NorawayApp {
             .child(enable_btn);
 
         let left_card = card()
-            .flex_1()
+            .flex_1().min_w(px(0.0))
             .child(card_head)
             .child(stage)
             .child(bottom_chip)
@@ -394,7 +394,7 @@ impl NorawayApp {
                             .text_color(c(DIM))
                             .child(d.kind.label()),
                     )
-                    .child(div().flex_1().text_size(px(12.0)).font_weight(FontWeight::SEMIBOLD).truncate().child(d.name.clone()))
+                    .child(div().flex_1().min_w(px(0.0)).text_size(px(12.0)).font_weight(FontWeight::SEMIBOLD).truncate().child(d.name.clone()))
                     .when(d.active, |el| el.child(badge("ACTIVE", GOOD))),
             );
         }
@@ -444,7 +444,7 @@ impl NorawayApp {
                 .flex()
                 .flex_col()
                 .gap(px(4.0))
-                .flex_1()
+                .flex_1().min_w(px(0.0))
                 .p(px(11.0))
                 .rounded(px(12.0))
                 .bg(c(INSET))

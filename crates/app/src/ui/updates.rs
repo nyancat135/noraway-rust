@@ -469,7 +469,7 @@ impl NorawayApp {
                     .flex()
                     .flex_col()
                     .gap(px(2.0))
-                    .flex_1()
+                    .flex_1().min_w(px(0.0))
                     .child(
                         div()
                             .flex()

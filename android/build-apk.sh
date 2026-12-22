@@ -38,7 +38,7 @@ printf "window.NORAWAY_RELEASE_VERSION = '%s';\n" "$RELEASE_VERSION" > "$ANDROID
 echo "== Release version: $RELEASE_VERSION =="
 
 # Android refuses to install an update with the same or lower versionCode, so
-# every release needs a higher number. 0.2.25 becomes 2025, 0.2.33 becomes 2033.
+# every release needs a higher number. 0.2.25 becomes 2025, 0.2.34 becomes 2034.
 VERSION_CODE="$(printf '%s' "$RELEASE_VERSION" | awk -F. '{printf "%d", (($1+0)*1000000)+(($2+0)*1000)+($3+0)}')"
 case "$VERSION_CODE" in ''|0) VERSION_CODE=1 ;; esac
 echo "== Version code: $VERSION_CODE =="

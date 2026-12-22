@@ -177,7 +177,7 @@ impl NorawayApp {
                     .child(dot(if a.done { GOOD } else { DIM }, 7.0))
                     .child(
                         div()
-                            .flex_1()
+                            .flex_1().min_w(px(0.0))
                             .text_size(px(11.5))
                             .text_color(if a.done { c(TEXT) } else { c(MUTED) })
                             .line_height(px(17.0))
@@ -240,7 +240,7 @@ impl NorawayApp {
                     .items_center()
                     .gap(px(7.0))
                     .child(dot(GOOD, 6.0))
-                    .child(div().flex_1().text_size(px(11.0)).text_color(c(MUTED)).child(safety_line)),
+                    .child(div().flex_1().min_w(px(0.0)).text_size(px(11.0)).text_color(c(MUTED)).child(safety_line)),
             )
             .child(section(&format!("{} CPU PRIORITY", label.to_uppercase()), None))
             .child(prio_seg)
@@ -358,7 +358,7 @@ impl NorawayApp {
                 .border_b_1()
                 .border_color(c(BORDER_SOFT))
                 .child(div().w(px(210.0)).flex_shrink_0().child(label("ITEM")))
-                .child(div().flex_1().child(label("NOW"))),
+                .child(div().flex_1().min_w(px(0.0)).child(label("NOW"))),
         );
         for (i, (name, value, hint, _)) in rows.iter().enumerate() {
             table = table.child(
@@ -381,7 +381,7 @@ impl NorawayApp {
                     )
                     .child(
                         div()
-                            .flex_1()
+                            .flex_1().min_w(px(0.0))
                             .text_size(px(12.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .when(status.active, |d| d.text_color(c(TEXT)))
@@ -407,7 +407,7 @@ impl NorawayApp {
 
     pub fn optimizer_screen(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let mut any_active = false;
-        let mut cards = div().flex().flex_col().flex_1().gap(px(16.0));
+        let mut cards = div().flex().flex_col().flex_1().min_w(px(0.0)).gap(px(16.0));
         let mut status_cards = div().flex().flex_col().w(px(520.0)).flex_shrink_0();
         for game in OptimizerGameId::ALL {
             let settings = self.state.optimizer_for(game);
@@ -452,7 +452,7 @@ impl NorawayApp {
                 .items_start()
                 .gap(px(9.0))
                 .child(div().mt(px(6.0)).child(dot(tone, 6.0)))
-                .child(div().flex_1().text_size(px(11.5)).text_color(c(MUTED)).line_height(px(17.0)).child(format!("{strong} {text}")))
+                .child(div().flex_1().min_w(px(0.0)).text_size(px(11.5)).text_color(c(MUTED)).line_height(px(17.0)).child(format!("{strong} {text}")))
         };
         let steps_card = card().mt(px(16.0)).child(h2("Auto start and auto stop")).child(
             div()
@@ -473,6 +473,8 @@ impl NorawayApp {
             .flex_row()
             .items_start()
             .gap(px(16.0))
+            .w_full()
+            .min_w(px(0.0))
             .child(cards)
             .child(status_cards.child(tips_card).child(steps_card))
             .into_any_element()
