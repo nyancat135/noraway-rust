@@ -32,7 +32,7 @@ use windows::Win32::System::Threading::{
     GetCurrentProcess, GetExitCodeProcess, GetPriorityClass, GetThreadPriority, OpenProcess, OpenThread,
     QueryFullProcessImageNameW, SetPriorityClass, SetThreadPriority, BELOW_NORMAL_PRIORITY_CLASS,
     IDLE_PRIORITY_CLASS, PROCESS_ACCESS_RIGHTS, PROCESS_CREATION_FLAGS, PROCESS_QUERY_LIMITED_INFORMATION,
-    PROCESS_SET_INFORMATION, THREAD_ACCESS_RIGHTS, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_NORMAL,
+    PROCESS_SET_INFORMATION, THREAD_ACCESS_RIGHTS, THREAD_PRIORITY, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_NORMAL,
     THREAD_QUERY_LIMITED_INFORMATION, THREAD_SET_INFORMATION,
 };
 use windows::core::{PWSTR, s, w};
@@ -681,7 +681,7 @@ impl OptThread {
                                     && SetThreadPriority(th, THREAD_PRIORITY_ABOVE_NORMAL).is_ok()
                                 {
                                     let s = &mut self.states[game];
-                                    s.tids.push((te.th32ThreadID, tp));
+                                    s.tids.push((te.th32ThreadID, tp.0));
                                     s.thread_changed = true;
                                 }
                                 let _ = CloseHandle(th);
@@ -798,7 +798,7 @@ impl OptThread {
         unsafe {
             for (tid, prev) in &tids {
                 if let Ok(th) = OpenThread(THREAD_SET_INFORMATION, false, *tid) {
-                    let _ = SetThreadPriority(th, *prev);
+                    let _ = SetThreadPriority(th, THREAD_PRIORITY(*prev));
                     let _ = CloseHandle(th);
                 }
             }
