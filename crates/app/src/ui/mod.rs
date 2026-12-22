@@ -353,7 +353,7 @@ impl NorawayApp {
                     let before = self.state.ui.controller_button;
                     self.edit(cx, |s| s.ui.controller_button = button);
                     if before != button {
-                        self.toast(cx, format!("{} selected.", pad_label(button)));
+                        self.toast(cx, format!("{} selected.", pads::btn_label(self.state.ui.controller_tab, button)));
                     }
                     cx.notify();
                 }
@@ -443,7 +443,7 @@ impl NorawayApp {
                 let button = self.state.ui.controller_button;
                 Some(match self.state.controller_bindings.iter().find(|b| b.button == button) {
                     Some(b) => b.name.clone(),
-                    None => format!("{} macro", super::pads::label(self.state.ui.controller_tab, button)),
+                    None => format!("{} macro", pads::btn_label(self.state.ui.controller_tab, button)),
                 })
             }
             Field::Slot(slot) => {
