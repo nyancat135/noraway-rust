@@ -2,6 +2,7 @@ package com.noraway.app;
 
 import android.app.Activity;
 import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -130,6 +131,33 @@ public class MainActivity extends Activity {
                 .edit()
                 .putString("state", json)
                 .apply();
+        }
+
+        // Share code clipboard for the Custom editor (works in the WebView on file:// pages).
+        @JavascriptInterface
+        public void copyClipboard(String text) {
+            try {
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(ClipData.newPlainText("Noraway share code", text == null ? "" : text));
+                }
+            } catch (Exception e) {
+                // The clipboard is not available; the web UI then leaves the code in the box.
+            }
+        }
+
+        @JavascriptInterface
+        public String readClipboard() {
+            try {
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm == null || !cm.hasPrimaryClip()) return "";
+                ClipData clip = cm.getPrimaryClip();
+                if (clip == null || clip.getItemCount() == 0) return "";
+                CharSequence text = clip.getItemAt(0).coerceToText(MainActivity.this);
+                return text == null ? "" : text.toString();
+            } catch (Exception e) {
+                return "";
+            }
         }
 
         @JavascriptInterface

@@ -37,7 +37,8 @@ window.NORAWAY_SCREENS_SRC = function () {
       var v = Number(cfg[key]) || 0;
       if (key === 'opacity' && cfg[key] == null) v = 1;
       if (key === 'scale' && cfg[key] == null) v = 1;
-      return '<div class="slider-row"><div class="lab"><span>' + esc(label) + '</span><b id="val-' + key + '">' + fmt(v, step < 1 ? 2 : 0) + '</b></div>' +
+      var hide = !sliderRelevant(key, cfg.shape || 'plus', !!cfg.dot, !!cfg.outline);
+      return '<div class="slider-row" data-slider="' + key + '"' + (hide ? ' hidden' : '') + '><div class="lab"><span>' + esc(label) + '</span><b id="val-' + key + '">' + fmt(v, step < 1 ? 2 : 0) + '</b></div>' +
         '<input type="range" data-k="' + key + '" min="' + min + '" max="' + max + '" step="' + step + '" value="' + v + '"></div>';
     }
 
@@ -53,8 +54,8 @@ window.NORAWAY_SCREENS_SRC = function () {
         '<div class="check"><div class="t"><b>Show crosshair over other apps</b>' +
         '<span>A small transparent, touch-through crosshair in the centre of the screen.</span></div>' +
         '<button class="switch' + (c.enabled ? ' on' : '') + '" id="overlaySwitch" aria-label="Show crosshair over other apps"></button></div>' +
-        '<div class="row between"><span class="badge ' + (c.enabled ? 'good pulse' : '') + '">' + (c.enabled ? 'Overlay ON' : 'Overlay OFF') + '</span>' +
-        '<span class="small">' + esc(shapeLabel(cfg.shape)) + ' · ' + esc(String(cfg.color || '').toUpperCase()) + ' · ' + Math.round((Number(cfg.opacity) || 1) * 100) + '%</span></div>';
+        '<div class="row between"><span class="badge ' + (c.enabled ? 'good pulse' : '') + '" id="crOverlayBadge">' + (c.enabled ? 'Overlay ON' : 'Overlay OFF') + '</span>' +
+        '<span class="small" id="crOverlayInfo">' + esc(shapeLabel(cfg.shape)) + ' · ' + esc(String(cfg.color || '').toUpperCase()) + ' · ' + Math.round((Number(cfg.opacity) || 1) * 100) + '%</span></div>';
     }
 
     var customCfg = state.crosshair.custom || {};
@@ -94,19 +95,25 @@ window.NORAWAY_SCREENS_SRC = function () {
         '<p class="small">Android does not let an app see which game is in front, so the overlay uses the portrait size in portrait and the landscape size in landscape. It changes when the phone turns.</p>' +
       '</div>';
 
+    var topOverlaySwitch = (nativeBridge() && overlayAllowed)
+      ? '<div class="row between"><span class="small">Overlay over other apps</span>' +
+        '<button class="switch' + (c.enabled ? ' on' : '') + '" id="overlaySwitchTop" aria-label="Show crosshair over other apps"></button></div>'
+      : '';
     view.innerHTML =
       '<div class="card">' +
-        '<div class="card-h"><h2>Crosshair</h2><span class="badge">' + esc(shapeLabel(cfg.shape)) + '</span></div>' +
+        '<div class="card-h"><h2>Crosshair</h2><span class="badge" id="crShapeBadge">' + esc(shapeLabel(cfg.shape)) + '</span></div>' +
+        topOverlaySwitch +
         '<div class="seg" id="previewSeg">' + PREVIEW_MODES.map(function (m) {
           return '<button data-mode="' + m[0] + '" class="' + (mode === m[0] ? 'on' : '') + '">' + esc(m[1]) + '</button>';
         }).join('') + '</div>' +
         '<div class="preview-wrap ' + esc(mode) + '"><canvas id="previewCanvas" width="480" height="480" style="width:230px;height:230px"></canvas></div>' +
-        '<p>Live preview of ' + esc(activePresetName()) + '. Pick a preset or change any value and the preview updates at once. The outline flips to the opposite tone so it stays visible on dark and bright areas.</p>' +
+        '<p>Live preview of <span id="crName">' + esc(activePresetName()) + '</span>. Pick a preset or change any value and the preview updates at once. The outline flips to the opposite tone so it stays visible on dark and bright areas.</p>' +
       '</div>' +
       '<div class="card">' +
         '<div class="card-h"><h2>Overlay over other apps</h2><span class="badge ' + (overlayAllowed ? 'good' : 'warn') + '">' + (overlayAllowed ? 'Permission on' : 'Permission needed') + '</span></div>' +
         overlayBlock +
         overlaySize +
+        (nativeBridge() ? '<p class="small">On Android 13 and newer, add the Noraway crosshair Quick Settings tile to switch the overlay on and off fast. Android shows the "Crosshair overlay is on" notification only when notifications are allowed for Noraway.</p>' : '') +
         '<div class="note warn">Ban risk: a crosshair overlay can break the rules of competitive games and can lead to a ban. No app can promise that an overlay is undetectable. Noraway only draws a picture in its own transparent system window above the screen. Use it at your own risk.</div>' +
       '</div>' +
       '<div class="card">' +
@@ -125,7 +132,7 @@ window.NORAWAY_SCREENS_SRC = function () {
         '<div class="note gallery-empty" id="galleryEmpty" hidden>No preset matches. Change the search text or pick another filter.</div>' +
       '</div>' +
       '<div class="card">' +
-        '<div class="card-h"><h2>Custom editor</h2><span class="badge">' + (c.selectedId === 'custom' ? 'Editing custom' : 'Edits move to custom') + '</span></div>' +
+        '<div class="card-h"><h2>Custom editor</h2><span class="badge" id="edBadge">' + (c.selectedId === 'custom' ? 'Editing custom' : 'Edits move to custom') + '</span></div>' +
         '<p class="small">Your own values are saved on the phone and used by the overlay.</p>' +
         '<div class="field"><label>Shape</label><select id="edShape">' + shapes + '</select></div>' +
         '<div class="field"><label>Colour</label><div class="swatches" id="edColors">' + swatches + '</div></div>' +
@@ -144,18 +151,20 @@ window.NORAWAY_SCREENS_SRC = function () {
         slider('opacity', 'Opacity', 0.1, 1, 0.05) +
         slider('rotation', 'Rotation', 0, 360, 1) +
         slider('scale', 'Scale', 0.5, 3, 0.05) +
-        '<p class="small">Gap moves the arms away from the center. Scale multiplies the whole crosshair. Rotation turns it in degrees.</p>' +
+        '<p class="small" id="editorHelp">' + esc(editorHelpText(cfg.shape || 'plus', !!cfg.dot, !!cfg.outline)) + '</p>' +
         '<div class="share-box">' +
           '<div class="field"><label>Share code</label>' +
           '<input type="text" id="shareCode" placeholder="NAW1-…" value="" autocomplete="off" autocapitalize="off" spellcheck="false"></div>' +
           '<div class="row"><button class="btn" id="shareCopy" type="button">Copy code</button>' +
+          '<button class="btn" id="sharePaste" type="button">Paste</button>' +
           '<button class="btn primary" id="shareApply" type="button">Apply code</button></div>' +
-          '<p class="small">The share code holds your custom crosshair only. Send it to a friend, or paste a code from the PC build.</p>' +
+          '<p class="small">The share code holds your custom crosshair only. Send it to a friend, or paste a code from the PC build. Paste fills the box from the clipboard. With the box empty, Apply code also tries the clipboard.</p>' +
         '</div>' +
       '</div>';
 
     drawPreviewAndTiles();
     applyGalleryFilter();
+    lastRenderAllowed = overlayAllowed;
 
     var search = document.getElementById('gallerySearch');
     if (search) {
@@ -203,7 +212,13 @@ window.NORAWAY_SCREENS_SRC = function () {
         previewMode = b.getAttribute('data-mode');
         state.crosshair.preview = previewMode;
         save();
-        renderCrosshair();
+        var segBtns = seg.querySelectorAll('button[data-mode]');
+        for (var si = 0; si < segBtns.length; si++) {
+          segBtns[si].className = segBtns[si].getAttribute('data-mode') === previewMode ? 'on' : '';
+        }
+        var wrap = view.querySelector('.preview-wrap');
+        if (wrap) wrap.className = 'preview-wrap ' + previewMode;
+        syncCrosshairView();
       });
     }
     var allow = document.getElementById('btnAllow');
@@ -213,16 +228,17 @@ window.NORAWAY_SCREENS_SRC = function () {
         if (n) n.openOverlaySettings();
       });
     }
+    var toggleOverlay = function () {
+      state.crosshair.enabled = !state.crosshair.enabled;
+      save();
+      syncOverlay();
+      syncCrosshairView();
+      toast(state.crosshair.enabled ? 'Crosshair overlay is on.' : 'Crosshair overlay is off.');
+    };
     var sw = document.getElementById('overlaySwitch');
-    if (sw) {
-      sw.addEventListener('click', function () {
-        state.crosshair.enabled = !state.crosshair.enabled;
-        save();
-        syncOverlay();
-        renderCrosshair();
-        toast(state.crosshair.enabled ? 'Crosshair overlay is on.' : 'Crosshair overlay is off.');
-      });
-    }
+    if (sw) sw.addEventListener('click', toggleOverlay);
+    var swTop = document.getElementById('overlaySwitchTop');
+    if (swTop) swTop.addEventListener('click', toggleOverlay);
     var grid = document.getElementById('presetGrid');
     if (grid) {
       grid.addEventListener('click', function (ev) {
@@ -238,7 +254,7 @@ window.NORAWAY_SCREENS_SRC = function () {
         }
         save();
         syncOverlay();
-        renderCrosshair();
+        syncCrosshairView();
         toast('Preset: ' + pickedName + '.');
       });
     }
@@ -247,6 +263,8 @@ window.NORAWAY_SCREENS_SRC = function () {
 
   // Smooth preview updates: the shown crosshair eases toward the new values.
   var previewShown = null, previewGoal = null, previewRaf = 0;
+  // Overlay permission at the last full Crosshair page build (null = not built yet).
+  var lastRenderAllowed = null;
   var PREVIEW_NUMS = ['dotSize', 'armTop', 'armBottom', 'armLeft', 'armRight', 'thickness', 'gap', 'outlineThickness', 'opacity', 'rotation', 'scale'];
   var PREVIEW_DEF = { dotSize: 4, armTop: 0, armBottom: 0, armLeft: 0, armRight: 0, thickness: 2, gap: 0, outlineThickness: 1, opacity: 1, rotation: 0, scale: 1 };
 
@@ -254,7 +272,14 @@ window.NORAWAY_SCREENS_SRC = function () {
 
   function smoothPreview(cfg) {
     var pv = document.getElementById('previewCanvas');
-    if (!pv || heavyPaused) return;
+    if (!pv) return;
+    if (heavyPaused) {
+      // During a boost, skip the easing and show the new values at once.
+      previewShown = previewCopy(cfg);
+      previewGoal = previewCopy(cfg);
+      drawCrosshair(pv, cfg);
+      return;
+    }
     if (!animationsOn() || !previewShown) {
       previewShown = previewCopy(cfg);
       previewGoal = previewCopy(cfg);
@@ -308,6 +333,158 @@ window.NORAWAY_SCREENS_SRC = function () {
     }
   }
 
+  // Sliders that do not change the current shape are hidden in the editor.
+  function sliderRelevant(key, shape, dot, outline) {
+    var isDot = shape === 'dot';
+    var ring = shape === 'circle' || shape === 'circle-dot';
+    var arms = !isDot && !ring;
+    if (key === 'dotSize') return isDot || shape === 'circle-dot' || !!dot;
+    if (key === 'armTop' || key === 'armLeft' || key === 'armRight') return arms;
+    if (key === 'armBottom') return arms && shape !== 't';
+    if (key === 'thickness') return !isDot;
+    if (key === 'gap') return arms;
+    if (key === 'outlineThickness') return !!outline;
+    if (key === 'rotation') return arms;
+    return true;
+  }
+
+  function editorHelpText(shape, dot, outline) {
+    var parts = [];
+    if (sliderRelevant('gap', shape, dot, outline)) parts.push('Gap moves the arms away from the center.');
+    parts.push('Scale multiplies the whole crosshair.');
+    if (sliderRelevant('rotation', shape, dot, outline)) parts.push('Rotation turns it in degrees.');
+    return 'Only the controls that change this shape are shown. ' + parts.join(' ');
+  }
+
+  function setTextIfChanged(id, text) {
+    var el = document.getElementById(id);
+    if (el && el.textContent !== text) el.textContent = text;
+  }
+
+  // Update the labels, tiles and editor controls in place, with no page rebuild.
+  function syncCrosshairMeta() {
+    var cfg = activeCrosshair() || {};
+    var c = state.crosshair;
+    var shape = cfg.shape || 'plus';
+    var dot = !!cfg.dot;
+    var outline = !!cfg.outline;
+    setTextIfChanged('crShapeBadge', shapeLabel(shape));
+    setTextIfChanged('crName', activePresetName());
+    setTextIfChanged('crOverlayInfo', shapeLabel(shape) + ' · ' + String(cfg.color || '').toUpperCase() + ' · ' + Math.round((Number(cfg.opacity) || 1) * 100) + '%');
+    setTextIfChanged('edBadge', c.selectedId === 'custom' ? 'Editing custom' : 'Edits move to custom');
+    var ob = document.getElementById('crOverlayBadge');
+    if (ob) {
+      ob.className = 'badge ' + (c.enabled ? 'good pulse' : '');
+      var ot = c.enabled ? 'Overlay ON' : 'Overlay OFF';
+      if (ob.textContent !== ot) ob.textContent = ot;
+    }
+    var sw = document.getElementById('overlaySwitch');
+    if (sw) sw.className = 'switch' + (c.enabled ? ' on' : '');
+    var swTop = document.getElementById('overlaySwitchTop');
+    if (swTop) swTop.className = 'switch' + (c.enabled ? ' on' : '');
+    var tiles = view.querySelectorAll('.preset-tile');
+    for (var i = 0; i < tiles.length; i++) {
+      var on = tiles[i].getAttribute('data-id') === c.selectedId;
+      if (tiles[i].classList.contains('on') !== on) tiles[i].classList.toggle('on', on);
+    }
+    var sel = document.getElementById('edShape');
+    if (sel && sel.value !== shape) sel.value = shape;
+    var swatches = view.querySelectorAll('.swatch[data-color]');
+    for (var s = 0; s < swatches.length; s++) {
+      var colOn = !!(cfg.color && String(cfg.color).toLowerCase() === String(swatches[s].getAttribute('data-color')).toLowerCase());
+      if (swatches[s].classList.contains('on') !== colOn) swatches[s].classList.toggle('on', colOn);
+    }
+    var toggles = view.querySelectorAll('[data-toggle]');
+    for (var t = 0; t < toggles.length; t++) {
+      var key = toggles[t].getAttribute('data-toggle');
+      var tgOn = !!cfg[key];
+      if (toggles[t].classList.contains('on') !== tgOn) toggles[t].classList.toggle('on', tgOn);
+    }
+    var rows = view.querySelectorAll('.slider-row[data-slider]');
+    for (var r = 0; r < rows.length; r++) {
+      var k = rows[r].getAttribute('data-slider');
+      var show = sliderRelevant(k, shape, dot, outline);
+      if (show) rows[r].removeAttribute('hidden');
+      else rows[r].setAttribute('hidden', '');
+      if (!show) continue;
+      var v = Number(cfg[k]) || 0;
+      if (k === 'opacity' && cfg[k] == null) v = 1;
+      if (k === 'scale' && cfg[k] == null) v = 1;
+      var input = rows[r].querySelector('input[type="range"]');
+      var steps = input ? Number(input.step) : 1;
+      if (input && document.activeElement !== input) input.value = String(v);
+      setTextIfChanged('val-' + k, fmt(v, steps < 1 ? 2 : 0));
+    }
+    setTextIfChanged('editorHelp', editorHelpText(shape, dot, outline));
+  }
+
+  // Redraw the preview at once and refresh the rest of the screen in place.
+  function syncCrosshairView() {
+    var cfg = activeCrosshair() || {};
+    var pv = document.getElementById('previewCanvas');
+    if (pv) {
+      if (previewRaf) { try { cancelAnimationFrame(previewRaf); } catch (e) { /* ignore */ } previewRaf = 0; }
+      previewShown = previewCopy(cfg);
+      previewGoal = previewCopy(cfg);
+      drawCrosshair(pv, cfg);
+    }
+    syncCrosshairMeta();
+  }
+
+  // When the app comes back to the front, update the screen without a rebuild.
+  function refreshCrosshair() {
+    if (tab !== 'crosshair') return;
+    refreshOverlayAllowed();
+    if (lastRenderAllowed !== overlayAllowed) {
+      renderCrosshair();
+      return;
+    }
+    syncCrosshairView();
+  }
+
+  function copyText(text, done) {
+    var n = nativeBridge();
+    if (n && n.copyClipboard) {
+      try { n.copyClipboard(text); done(true); return; } catch (e) { /* fall through */ }
+    }
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); });
+        return;
+      }
+    } catch (e) { /* ignore */ }
+    done(false);
+  }
+
+  function readClipboardText(done) {
+    var n = nativeBridge();
+    if (n && n.readClipboard) {
+      try { done(String(n.readClipboard() || '')); return; } catch (e) { /* fall through */ }
+    }
+    try {
+      if (navigator.clipboard && navigator.clipboard.readText) {
+        navigator.clipboard.readText().then(function (t) { done(String(t || '')); }, function () { done(''); });
+        return;
+      }
+    } catch (e) { /* ignore */ }
+    done('');
+  }
+
+  function applyShareText(text) {
+    try {
+      var shared = configFromShareCode(text);
+      ensureCustom();
+      state.crosshair.custom = shared;
+      state.crosshair.selectedId = 'custom';
+      save();
+      syncOverlay();
+      syncCrosshairView();
+      toast('Share code applied.');
+    } catch (err) {
+      toast((err && err.message) ? err.message : 'That share code is not valid.');
+    }
+  }
+
   function ensureCustom() {
     if (state.crosshair.selectedId !== 'custom') {
       state.crosshair.custom = JSON.parse(JSON.stringify(activeCrosshair()));
@@ -339,6 +516,7 @@ window.NORAWAY_SCREENS_SRC = function () {
       smoothPreview(activeCrosshair());
       syncOverlay();
       save();
+      syncCrosshairMeta();
     });
     view.addEventListener('change', function (ev) {
       var t = ev.target;
@@ -347,7 +525,7 @@ window.NORAWAY_SCREENS_SRC = function () {
         state.crosshair.custom.shape = t.value;
         save();
         syncOverlay();
-        renderCrosshair();
+        syncCrosshairView();
       }
     });
     view.addEventListener('click', function (ev) {
@@ -358,35 +536,41 @@ window.NORAWAY_SCREENS_SRC = function () {
         var code = shareCodeFromConfig(state.crosshair.custom);
         var box = document.getElementById('shareCode');
         if (box) { box.value = code; try { box.focus(); box.select(); } catch (e) { /* ignore */ } }
-        try {
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(code).then(function () {
-              toast('Share code copied. Paste it on the PC or phone.');
-            }, function () {
-              toast('Share code is in the box. Long-press to copy it.');
-            });
-          } else {
-            toast('Share code is in the box. Long-press to copy it.');
+        syncCrosshairMeta();
+        copyText(code, function (ok) {
+          toast(ok ? 'Share code copied. Paste it on the PC or phone.' : 'Share code is in the box. Long-press to copy it.');
+        });
+        return;
+      }
+      if (t.closest('#sharePaste')) {
+        var pbox = document.getElementById('shareCode');
+        readClipboardText(function (text) {
+          var clean = String(text || '').trim();
+          if (!clean) {
+            toast('The clipboard is empty or not readable. Long-press the box and paste by hand.');
+            return;
           }
-        } catch (e) {
-          toast('Share code is in the box. Long-press to copy it.');
-        }
+          if (pbox) pbox.value = clean;
+          toast('Code pasted. Tap Apply code.');
+        });
         return;
       }
       if (t.closest('#shareApply')) {
         var sbox = document.getElementById('shareCode');
-        try {
-          var shared = configFromShareCode(sbox ? sbox.value : '');
-          ensureCustom();
-          state.crosshair.custom = shared;
-          state.crosshair.selectedId = 'custom';
-          save();
-          syncOverlay();
-          renderCrosshair();
-          toast('Share code applied.');
-        } catch (err) {
-          toast((err && err.message) ? err.message : 'That share code is not valid.');
+        var typed = sbox ? sbox.value.trim() : '';
+        if (typed) {
+          applyShareText(typed);
+          return;
         }
+        readClipboardText(function (text) {
+          var clean = String(text || '').trim();
+          if (!clean) {
+            toast('The box is empty. Tap Paste to read the clipboard, or long-press the box and paste.');
+            return;
+          }
+          if (sbox) sbox.value = clean;
+          applyShareText(clean);
+        });
         return;
       }
       var sw = t.closest('[data-color]');
@@ -395,7 +579,7 @@ window.NORAWAY_SCREENS_SRC = function () {
         state.crosshair.custom.color = sw.getAttribute('data-color');
         save();
         syncOverlay();
-        renderCrosshair();
+        syncCrosshairView();
         return;
       }
       var tg = t.closest('[data-toggle]');
@@ -405,7 +589,7 @@ window.NORAWAY_SCREENS_SRC = function () {
         state.crosshair.custom[key] = !state.crosshair.custom[key];
         save();
         syncOverlay();
-        renderCrosshair();
+        syncCrosshairView();
       }
     });
   }
@@ -413,9 +597,6 @@ window.NORAWAY_SCREENS_SRC = function () {
   // Read-only phone state as plain text. Used for the first draw and for the live refresh.
   function phoneStateText(s) {
     if (!s) s = perfSnapshot();
-    var n = nativeBridge();
-    var readable = false;
-    try { readable = !!(n && n.gameForegroundReadable && n.gameForegroundReadable()); } catch (e) { readable = false; }
     var sig = gamingSignal();
     var ramPct = (s.ramTotalMb && s.ramFreeMb != null) ? Math.round(s.ramFreeMb * 100 / s.ramTotalMb) : null;
     var therm = s.thermalStatus ? ('Android thermal status: ' + s.thermalStatus) : '';
@@ -423,13 +604,11 @@ window.NORAWAY_SCREENS_SRC = function () {
     var battT = (s.batteryTempC != null) ? (s.batteryTempC + ' °C') : '';
     return {
       ram: s.ramFreeMb != null ? fmtMb(s.ramFreeMb) + ' of ' + fmtMb(s.ramTotalMb) + (ramPct != null ? ' · ' + ramPct + '%' : '') : 'not readable',
-      lowmem: s.lowMemory == null ? '—' : (s.lowMemory ? 'YES (system reports low memory)' : 'No'),
       battery: s.batteryPct != null ? s.batteryPct + '% · ' + (s.charging ? 'charging' : 'on battery') : 'not readable',
       saver: s.saver == null ? '—' : (s.saver ? 'On' : 'Off'),
       refresh: s.refreshHz != null ? (s.refreshHz + ' Hz now · max ' + (s.maxRefreshHz != null ? s.maxRefreshHz + ' Hz' : '—')) : 'not readable',
       cores: s.cores ? (s.cores + ' cores' + (s.cpuMaxMhz ? ' · up to ' + Math.round(s.cpuMaxMhz) + ' MHz' : '')) : 'not readable',
       temp: cpuT + (battT ? ' · battery ' + battT : '') + (therm ? ' · ' + therm : ''),
-      foreground: readable ? 'Readable' : 'Not readable (Android hides which app is in front)',
       signal: sig ? sig : 'Not gaming',
       device: (s.device || 'Unknown') + (s.android ? ' · Android ' + s.android : '')
     };
@@ -438,13 +617,11 @@ window.NORAWAY_SCREENS_SRC = function () {
   // [span id, label, key in phoneStateText(). The ids let the live refresh update the text in place.]
   var STATE_ROWS = [
     ['ps-ram', 'RAM free', 'ram'],
-    ['ps-lowmem', 'Low memory flag', 'lowmem'],
     ['ps-battery', 'Battery', 'battery'],
     ['ps-saver', 'Battery saver', 'saver'],
     ['ps-refresh', 'Refresh rate', 'refresh'],
     ['ps-cores', 'CPU cores', 'cores'],
     ['ps-temp', 'Temperature', 'temp'],
-    ['ps-foreground', 'Game in foreground', 'foreground'],
     ['gameSignal', 'Gaming signal now', 'signal'],
     ['ps-device', 'Device', 'device']
   ];
@@ -452,6 +629,7 @@ window.NORAWAY_SCREENS_SRC = function () {
   // Called while the Optimizer tab is open: new values go into the same spans, so the page does not rebuild.
   function updateOptimizerState() {
     if (typeof tab === 'undefined' || tab !== 'optimizer') return;
+    if (typeof inBackground !== 'undefined' && inBackground) return;
     var st = phoneStateText();
     for (var i = 0; i < STATE_ROWS.length; i++) {
       var el = document.getElementById(STATE_ROWS[i][0]);
@@ -491,19 +669,19 @@ window.NORAWAY_SCREENS_SRC = function () {
       var a = boost.after || {};
       var ramBefore = b.ramFreeMb != null ? fmtMb(b.ramFreeMb) : '—';
       var ramAfter = a.ramFreeMb != null ? fmtMb(a.ramFreeMb) : '…';
-      var delta = (b.ramFreeMb != null && a.ramFreeMb != null) ? (a.ramFreeMb - b.ramFreeMb) : null;
       ba = '<div class="card inset">' +
         '<div class="card-h"><h2>Before / After</h2><span class="badge ' + (boost.active ? 'good pulse' : '') + '">' + (boost.active ? (boost.auto ? 'Boost on (auto)' : 'Boost on') : 'Last boost') + '</span></div>' +
         '<div class="seq">' +
-          '<div><span>Free RAM</span><span>' + ramBefore + ' → ' + ramAfter + (delta != null ? ' (' + (delta >= 0 ? '+' : '') + Math.round(delta) + ' MB)' : '') + '</span></div>' +
+          '<div><span>Free RAM</span><span>' + ramBefore + ' → ' + ramAfter + '</span></div>' +
           '<div><span>Noraway cache cleared</span><span>' + fmtBytes(boost.cacheFreed) + '</span></div>' +
           '<div><span>Overlay update interval</span><span>' + boost.rateBefore + ' ms → ' + overlayRateMs + ' ms</span></div>' +
-          '<div><span>Live preview redraws</span><span>on → ' + (heavyPaused ? 'paused' : 'back on') + '</span></div>' +
+          '<div><span>Preview smoothing</span><span>on → ' + (heavyPaused ? 'off' : 'back on') + '</span></div>' +
           '<div><span>Battery saver</span><span>' + (b.saver == null ? '—' : (b.saver ? 'On' : 'Off')) + ' → unchanged</span></div>' +
           '<div><span>Refresh rate</span><span>' + (b.refreshHz != null ? b.refreshHz + ' Hz' : '—') + ' → unchanged</span></div>' +
           '<div><span>Other apps and game priority</span><span>not touched</span></div>' +
         '</div>' +
-        '<p class="small">Free RAM is measured again right after the boost. Android can give freed memory to other apps again at any time. Noraway cannot free other apps\' memory and cannot raise the priority of a game.</p>' +
+        (boost.active ? '<div class="row"><button class="btn" id="baStop" type="button">Stop boost</button></div>' : '') +
+        '<p class="small">Free RAM is read again right after the boost and changes all the time, so the small change above is normal. Android can give freed memory to other apps at any time. Noraway cannot free other apps\' memory and cannot raise the priority of a game.</p>' +
       '</div>';
     }
 
@@ -531,15 +709,14 @@ window.NORAWAY_SCREENS_SRC = function () {
     view.innerHTML =
       '<div class="card">' +
         '<div class="card-h"><h2>Optimize</h2><span class="badge ' + (boost.active ? 'good pulse' : '') + '">' + (boost.active ? 'Boost on' : 'Idle') + '</span></div>' +
-        '<p>One tap runs a short in-app boost: it clears Noraway\'s own temporary cache, lowers the overlay update rate from 250 ms to 1000 ms and pauses the live preview redraws. The Before / After readout shows what changed. Tap again to stop.</p>' +
-        '<div class="row"><button class="btn ' + (boost.active ? '' : 'primary') + '" id="boostBtn">' + (boost.active ? 'Stop boost' : 'Optimize') + '</button>' +
-        '<button class="btn" id="boostRefresh" style="min-height:44px">Refresh state</button></div>' +
-        '<div class="check"><div class="t"><b>Optimize while gaming</b><span>Starts the boost when the overlay is on or Noraway goes to the background, and ends it when you come back.</span></div>' +
+        '<p>One tap runs a short in-app boost: it clears Noraway\'s own temporary cache, slows the overlay update rate from 250 ms to 1000 ms and turns off preview smoothing. The Before / After readout shows what changed. The boost ends when you tap Stop boost, switch tab or leave the app.</p>' +
+        '<div class="row"><button class="btn ' + (boost.active ? '' : 'primary') + '" id="boostBtn">' + (boost.active ? 'Stop boost' : 'Optimize') + '</button></div>' +
+        '<div class="check"><div class="t"><b>Optimize while gaming</b><span>Starts the boost when the crosshair overlay is on and Noraway is in the background. Ends it when you come back to Noraway.</span></div>' +
         '<button class="switch' + (state.phone.gamingWatch ? ' on' : '') + '" id="gamingWatch" aria-label="Optimize while gaming"></button></div>' +
-        '<p class="small">Android does not let an app see which other app is in the foreground. So the gaming signal is the Noraway overlay being on, or Noraway itself being in the background. Watching one chosen game would need the Usage Access permission, which Noraway does not request.</p>' +
+        '<p class="small">Android does not let an app see which other app is in front. So the gaming signal is the crosshair overlay being on while Noraway is in the background. Watching one chosen game would need the Usage Access permission, which Noraway does not request.</p>' +
       '</div>' +
       ba +
-      '<div class="note warn"><b>What the phone optimizer can and cannot do.</b> Android does not let an app raise the priority of another game or change its settings. Noraway changes only its own work: it clears its own cache, lowers its own overlay update rate and pauses its own preview redraws for a short time, and it shows you the phone state before and after. It does not claim FPS gains, does not use root and does not ask for risky permissions.</div>' +
+      '<div class="note warn"><b>What the phone optimizer can and cannot do.</b> Android does not let an app raise the priority of another game or change its settings. Noraway changes only its own work: it clears its own cache, slows its own overlay updates and turns off preview smoothing while the boost runs. It does not claim FPS gains, does not use root and does not ask for risky permissions.</div>' +
       '<div class="card">' +
         '<div class="card-h"><h2>Phone state</h2><span class="badge">Read only</span></div>' +
         (!isNative ? '<div class="note">Phone state is available in the Noraway Android app. Open this page in the app to read RAM, battery, refresh rate and temperatures.</div>' : '') +
@@ -559,8 +736,8 @@ window.NORAWAY_SCREENS_SRC = function () {
     if (bb) bb.addEventListener('click', function () {
       if (boost.active) stopBoost(false, false); else startBoost(false);
     });
-    var br = document.getElementById('boostRefresh');
-    if (br) br.addEventListener('click', function () { renderOptimizer(); });
+    var bs = document.getElementById('baStop');
+    if (bs) bs.addEventListener('click', function () { stopBoost(false, false); });
     var gw = document.getElementById('gamingWatch');
     if (gw) gw.addEventListener('click', function () {
       state.phone.gamingWatch = !state.phone.gamingWatch;
@@ -586,8 +763,13 @@ window.NORAWAY_SCREENS_SRC = function () {
     if (boost.active && !boost.auto && boost.after === null) showBeforeAfter();
   }
 
-  // Phone state refresh while the Optimizer tab is open (the same 1.5 s as optimizerTick).
-  setInterval(updateOptimizerState, 1500);
+  // Phone state refresh while the Optimizer tab is open. It pauses in the background.
+  setInterval(updateOptimizerState, 3000);
 
-  return { renderCrosshair: renderCrosshair, renderOptimizer: renderOptimizer, updateOptimizerState: updateOptimizerState };
+  return {
+    renderCrosshair: renderCrosshair,
+    refreshCrosshair: refreshCrosshair,
+    renderOptimizer: renderOptimizer,
+    updateOptimizerState: updateOptimizerState
+  };
 };
