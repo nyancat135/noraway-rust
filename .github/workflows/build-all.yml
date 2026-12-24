@@ -238,7 +238,7 @@ jobs:
             - `Noraway-android-debug.apk` — Android 8.0+ phone app (in-app updates, Optimizer, colour styles, animations, gallery, share codes, Quick Settings tile; version stamped from the run), debug-signed. Copy it to the phone, allow "Install unknown apps" for the file manager or browser, tap it and install.
 
             **What changed in 0.3.0**
-            - Macros are removed completely: macro playback, the Bindings and Fortnite tabs, macro presets, the macro recorder, controller bindings, mouse-button triggers, the macro toggle key and the F10 stop key are gone from the app, the input layer, saved state and the APK. Noraway sends no keyboard or mouse input to other apps.
+            - Macros are removed completely: macro playback, the Bindings and Fortnite tabs, macro presets, the recorder, controller bindings, mouse-button triggers, the macro toggle key and the F10 stop key are gone from the app, the input layer, saved state and the APK. Noraway sends no keyboard or mouse input to other apps.
             - Old state files, profiles and backup files still load safely: macro sections are ignored and every other setting is kept.
             - Profiles and backup files now hold crosshair, theme, optimizer settings and hand-added games.
 
@@ -277,15 +277,12 @@ jobs:
             **Android notes**
             - The app uses the same 70 crosshair presets, defaults and 15 UI colour styles as the PC build (the data file is exported from the same Rust core).
             - Screens: Crosshair (presets, editor, live preview, overlay), Optimizer, Tester, Settings and Credits.
-            - UI colour styles: 15 built-in styles plus Custom with six colour pickers, a live preview and a reset button. The style applies to every tab at once and is saved.
-            - Animations: page slide and fade, card stagger, button press, toggle slide, tab pulse and crosshair preview easing (opacity and transform only). Android reduced motion and the Settings switch turn them off.
+            - UI colour styles: 15 built-in styles plus Custom with six colour pickers, a live preview and a reset button. Animations: page slide and fade, card stagger, button press, toggle slide, tab pulse and crosshair preview easing; Android reduced motion and the Settings switch turn them off.
             - Optimizer: shows RAM free/total, battery level and charging, battery saver, refresh rate, CPU cores and temperatures when readable. Optimize clears Noraway's own cache, lowers the overlay update rate (250 ms to 1000 ms) and pauses live preview redraws. Optimize while gaming starts and stops the boost from the overlay state or Noraway going to the background. No root, no extra permission, no claim of FPS gains. Android does not let an app see which other app is in front.
             - Icon: the PC edition's artwork (white "N" on a dark rounded square) for the launcher mipmaps, an adaptive icon with monochrome N for Android 13+, the in-app logo and the overlay notification icon.
             - In-app updates: the app checks GitHub Releases at most once a day. **Update now** downloads the new APK, checks it is a ZIP/APK, then opens Android's install screen through `ApkProvider` (Android 8+ asks once for unknown-apps permission). The versionCode goes up with every release, so the update installs over the old APK. A failed check says "Could not check for updates" with the reason.
             - Permissions: "Display over other apps", the internet for update checks and APK downloads, and "Install unknown apps" only for an update. No storage, accessibility or other risky permissions.
-            - Overlay: a small transparent, touch-through window in the centre of the screen. Android does not let an app see which game is in front, so the overlay uses the Portrait or Landscape size to match the phone.
-            - Quick Settings tile (Android 13+): one tap turns the overlay on or off; the tile and the app switch keep in step.
-            - Share codes: `NAW1-…` texts work between the PC build and the phone; no server, no account.
+            - Overlay: a small transparent, touch-through window in the centre of the screen. Android does not let an app see which game is in front, so the overlay uses the Portrait or Landscape size to match the phone. Quick Settings tile (Android 13+): one tap turns the overlay on or off; the tile and the app switch keep in step. Share codes: `NAW1-…` texts work between the PC build and the phone; no server, no account.
             - Debug-signed APK: choose to install anyway if Android warns.
 
             **What to check on Windows**
@@ -302,13 +299,6 @@ jobs:
             10. Admin question: run the exe normally. The start screen, Optimizer tab and Theme tab show "Allow admin (Windows prompt)" and the header shows ALLOW ADMIN. Press Allow admin and allow the Windows UAC prompt: Noraway restarts elevated and shows ADMIN. Press Cancel (and cancel a UAC prompt): Noraway keeps running and says optimizer changes need admin. Check that the optimizer can then change the game's priority without access-denied errors.
             11. First-run tour: delete `%APPDATA%\Noraway\noraway-state.json` and start the app, press Unlock & start, then walk the 4 steps (Choose a crosshair, Open Optimizer, Open Mouse, Allow admin / Finish) and try Skip tour on a second fresh state.
             12. Diagnostics: Theme tab → Diagnostics → Copy report, paste into Notepad, check every line and that the clipboard holds the same text.
-            13. Speed graph: move the mouse on the Speed tab for a minute and check the 60-second graph, peak and average; press Reset stats.
-            14. Update schedule: switch Automatic update checks between On launch, Weekly and Off; restart on Off and check that no automatic check starts, then press Check for updates by hand. Check `noraway.exe --version` and `noraway.exe --smoke-check report.txt` in a terminal, and run `scripts\windows-smoke.ps1`.
-            15. Optimizer: the Installed games card lists games found on the PC with DETECTED badges and works with Scan again; add a game by hand (name, exe, folder) and check its Added by hand card, switch, rule and Remove; the All games list shows Common games, More games, Added by hand and Other installed games; a newly installed game appears after Scan again and no game file, config or registry value changes.
-            16. Share code: on Crosshair press Copy code, paste into Notepad, type or paste the code into the box on a fresh state and press Apply code (empty box reads the clipboard); try a damaged code and check the message.
-            17. Profiles and backup: save a profile, load it; add a game by hand, export a backup, change settings and import it; check its card and switch at once, the profiles card, then exit/restart.
-            18. Tray and start-up: check the tray icon, Close to tray, Start minimized and Start with Windows (Run key value `Noraway` only).
-            19. New features: on Profiles map a game to a profile; check it loads at game start and the old profile or live settings return at game close. On Mouse → Mouse tests move the mouse and click left ~10 times; check the rate, double hits and Reset tests. Check Controller health with a pad; on Crosshair try Monitor 2 and an overlay key; on Optimizer check the Session log, PC readiness, and a card for a game found on this PC and one added by hand.
 
             **What to check on Linux**
             1. `./noraway` (or `noraway` after the .deb install) opens the dark GPUI window on Wayland and on X11.
@@ -318,7 +308,6 @@ jobs:
             5. Optimizer: the note says priority-only on Linux; Optimize sets Noraway's own priority to High and Revert puts it back; no crash.
             6. A gamepad on `/dev/input` is listed in the tester; the input settings screen shows controller pictures.
             7. Theme tab: pick styles, try Custom hex fields and Reset, check the page fade and that the theme survives a restart.
-            8. In-app update: the Theme tab and start screen show the GitHub update result. With a newer release, press Update now and check that the new tar.gz downloads, unpacked copy starts, and the version changes; check the fallback to `~/.local/bin/noraway` when running from `/usr/bin` (the .deb). Disconnect the network and check that Check for updates says it could not check.
 
             **What to check on the phone**
             1. The APK installs on Android 8.0+ and opens in portrait with the dark Noraway look and five tabs (Crosshair, Optimizer, Tester, Settings, Credits). The launcher, app list, task switcher, top bar and overlay notification show the "N" logo.
@@ -327,12 +316,7 @@ jobs:
             4. Optimizer: the phone state rows show real RAM, battery, saver, refresh rate, cores and temperature; Optimize clears the cache and shows a Before / After readout; the overlay keeps working at the lower update rate; Optimize while gaming starts the boost when the overlay is on or the app goes to the background and ends it on return; each shortcut button opens its settings screen or shows the path in words.
             5. Settings: UI scale changes the size; profile name and crosshair survive an app restart; Reset restores defaults.
             6. UI colour style and animations: each of the 15 styles and Custom colours change every tab at once and survive a restart; Reset custom colours works; UI animations and the phone's reduced-motion setting stop page slides, card stagger, tab pulse and preview easing (the overlay stays still).
-            7. In-app update: with a newer release the update bar shows and Update now downloads the APK, opens Android's install screen and the updated app reports the new version. Installing over the older APK must work. With no network the card says it could not check with the reason.
-            8. Crosshair gallery: type in the search box, tap shape and colour filter chips, check the count, clear the filters, apply a preset, and check that a custom crosshair becomes the Custom tile.
-            9. Share code: press Copy code on the Crosshair tab, paste it into a message and copy it again; paste a PC share code into the box and press Apply code. Check that a bad code shows a clear reason.
-            10. Quick Settings tile (Android 13+): add the Noraway tile to Quick Settings, tap it to turn the overlay on and off, and check the tile state and that the in-app switch matches when the app opens.
-            11. Overlay size per orientation: set Portrait overlay size and Landscape overlay size to different values, turn the phone, and check the overlay changes size at once.
-            12. Gallery and share code logic were checked in Node / jsdom; the real phone screens, tile and clipboard still need a real phone.
+            7. In-app update: with a newer release the update bar shows and Update now downloads the APK, opens Android's install screen and the updated app reports the new version. Installing over the older APK must work. With no network the card says it could not check with the reason. Quick Settings tile (Android 13+) and share codes: check both on a phone.
 
             **Safety**
             - A crosshair overlay can break the rules of competitive games and lead to a ban. Use it at your own risk. Noraway does not read game memory, inject code or automate aiming.
