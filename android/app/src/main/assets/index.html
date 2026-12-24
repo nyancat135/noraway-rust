@@ -9,8 +9,30 @@
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="seq.css">
   <link rel="stylesheet" href="update.css">
+  <link rel="stylesheet" href="welcome.css">
 </head>
-<body>
+<body class="locked">
+  <section id="welcome" aria-label="Welcome">
+    <div class="welcome-card">
+      <div class="welcome-brand"><span class="logo"><img src="icon.png" alt=""></span><span class="welcome-title">Noraway</span></div>
+      <div id="welcomeAsk">
+        <h1 id="welcomeHeading">Welcome</h1>
+        <p id="welcomeLead">Enter your name to open Noraway. No password and no account.</p>
+        <form id="welcomeForm" novalidate>
+          <div class="field">
+            <label for="welcomeName">Your name</label>
+            <input id="welcomeName" type="text" maxlength="32" placeholder="Your name" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="go">
+          </div>
+          <div class="welcome-hint" id="welcomeHint" role="alert" hidden>Enter your name to continue.</div>
+          <button class="btn primary" id="welcomeGo" type="submit">Unlock Noraway</button>
+        </form>
+        <p class="small">The name stays on this phone only and is never sent anywhere. Noraway has no accounts and no password.</p>
+      </div>
+      <div id="welcomeHello" class="hello-wrap" hidden>
+        <div class="hello-line" id="helloLine" aria-live="polite"></div>
+      </div>
+    </div>
+  </section>
   <header id="topbar">
     <div class="brand">
       <span class="logo"><img src="icon.png" alt="Noraway"></span>
@@ -31,6 +53,10 @@
   <script src="data.js"></script>
   <script src="version.js"></script>
   <script src="app_screens.js"></script>
+  <script src="app_theme.js"></script>
+  <script src="app_draw.js"></script>
+  <script src="app_welcome.js"></script>
+  <script src="app_misc.js"></script>
   <script src="app.js"></script>
   <script src="update.js"></script>
 </body>

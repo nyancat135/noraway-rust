@@ -37,7 +37,8 @@ pub fn uid(prefix: &str) -> String {
 pub fn create_default_state() -> PersistedState {
     PersistedState {
         version: 1,
-        profile_name: "Player".to_string(),
+        // Empty until a name is entered on the welcome screen.
+        profile_name: String::new(),
         started: false,
         mouse: MouseSettings {
             device_name: DEFAULT_DEVICE_NAME.to_string(),
@@ -76,8 +77,9 @@ pub fn migrate_state(raw: Option<&Value>) -> PersistedState {
     let mut s = base.clone();
 
     if let Some(name) = obj.get("profileName").and_then(Value::as_str) {
-        let name: String = name.chars().take(40).collect();
-        s.profile_name = if name.trim().is_empty() { "Player".to_string() } else { name };
+        // The welcome-screen name: trimmed and kept to 32 characters. Empty = not set yet.
+        let cleaned: String = name.trim().chars().take(32).collect();
+        s.profile_name = cleaned.trim_end().to_string();
     }
     if let Some(v) = field::<bool>(obj, "started") {
         s.started = v;
@@ -267,6 +269,7 @@ mod tests {
         assert_eq!(s.mouse.device_name, DEFAULT_DEVICE_NAME);
         assert_eq!(s.mouse.requested_rate_hz, 1000);
         assert_eq!(s.crosshair.overlay_hotkey, "F8");
+        assert!(s.profile_name.is_empty());
         assert!(!s.started);
         assert!(!s.optimize);
         assert!(s.profiles.is_empty());
@@ -400,6 +403,16 @@ mod tests {
         assert_eq!(s.manual_games[0].name, "My Game");
         assert_eq!(s.manual_games[0].exe, "mygame.exe");
         assert!(s.manual_games[0].key.starts_with("my-indie-game"));
+    }
+
+    #[test]
+    fn profile_name_is_trimmed_and_limited() {
+        let raw = serde_json::json!({ "profileName": "  Nyan Cat  " });
+        assert_eq!(migrate_state(Some(&raw)).profile_name, "Nyan Cat");
+        let blank = serde_json::json!({ "profileName": "   " });
+        assert!(migrate_state(Some(&blank)).profile_name.is_empty());
+        let long = serde_json::json!({ "profileName": "abcdefghijklmnopqrstuvwxyz0123456789" });
+        assert_eq!(migrate_state(Some(&long)).profile_name.chars().count(), 32);
     }
 
     #[test]
