@@ -4,13 +4,15 @@
 //! It finds the game process by exe name (and folder for shared exe names such
 //! as javaw.exe, or for detected games that are not in the catalog), raises
 //! its priority class, its Normal threads, and (optionally) its I/O and memory
-//! priority while the game runs, lowers Noraway itself, and can switch the
-//! Windows power plan to High performance. Everything is put back when the
-//! game closes, the switch goes off, Noraway quits, or on the next start after
-//! a crash.
+//! priority while the game runs, and lowers Noraway itself. The optional
+//! system actions (helper app suspend, memory trim, power plan, network
+//! tweaks) live in `system_boost`. Everything is put back when the game closes,
+//! the switch goes off, Noraway quits, the user presses Restore everything, or
+//! on the next start after a crash.
 //!
-//! No game file is written, no game config or registry key is changed, and the
-//! game process is never injected, hooked or opened for memory access.
+//! No game file is written, no game config or registry key is changed, no
+//! anti-cheat process is ever touched, and the game process is never injected,
+//! hooked or opened for memory access.
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
@@ -22,8 +24,9 @@ use std::time::Duration;
 
 use noraway_core::games::{GameRule, ManualGame, build_library, match_rule_process};
 use noraway_core::optimizer::{
-    ERROR_INVALID_PARAMETER, IO_PRIORITY_HIGH, MEMORY_PRIORITY_HIGH, OptimizerStatusInput, PRIORITY_CLASS_REALTIME,
-    ProcessEntry, build_optimizer_status, describe_optimizer_error, needs_admin, normalize_plan_guid,
+    ERROR_INVALID_PARAMETER, HELPER_APPS, IO_PRIORITY_HIGH, MEMORY_PRIORITY_HIGH, OptimizerStatusInput,
+    POWER_PLAN_HIGH_PERFORMANCE, PRIORITY_CLASS_REALTIME, ProcessEntry, build_optimizer_status,
+    describe_optimizer_error, helper_selected, needs_admin, normalize_plan_guid, power_plan_name,
     priority_class_name, priority_rank, target_priority_class,
 };
 use noraway_core::types::*;
@@ -32,7 +35,7 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS, TH32CS_SNAPTHREAD,
     THREADENTRY32, Thread32First, Thread32Next,
 };
-use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::{
     GetCurrentProcess, GetExitCodeProcess, GetPriorityClass, GetThreadPriority, OpenProcess, OpenThread,
@@ -45,77 +48,25 @@ use windows::core::{PWSTR, s, w};
 
 use crate::runtime::Shared;
 use super::installed;
+use super::system_boost::{SystemBoost, SystemDesired, restore_power_plan_hex};
+
+pub use super::system_boost::active_power_plan;
 
 const MAX_THREADS: usize = 16;
 const PROCESS_IO_PRIORITY_CLASS: u32 = 33;
 const STILL_ACTIVE: u32 = 259;
-
-// ---------- GUID helpers (power plans) ----------
-
-#[derive(Clone, Copy, PartialEq, Eq, Default)]
-#[repr(C)]
-struct Guid {
-    data1: u32,
-    data2: u16,
-    data3: u16,
-    data4: [u8; 8],
-}
-
-/// Windows "High performance" power scheme: 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c
-const HIGH_PERFORMANCE: Guid = Guid {
-    data1: 0x8c5e7fda,
-    data2: 0xe8bf,
-    data3: 0x4a96,
-    data4: [0x9a, 0x85, 0xa6, 0xe2, 0x3a, 0x8c, 0x63, 0x5c],
-};
-
-fn guid_to_hex(g: &Guid) -> String {
-    let mut out = format!("{:08x}{:04x}{:04x}", g.data1, g.data2, g.data3);
-    for b in g.data4 {
-        out.push_str(&format!("{b:02x}"));
-    }
-    out
-}
-
-fn hex_to_guid(s: &str) -> Option<Guid> {
-    if s.len() != 32 || !s.is_ascii() {
-        return None;
-    }
-    let byte = |i: usize| u8::from_str_radix(&s[i..i + 2], 16).ok();
-    Some(Guid {
-        data1: u32::from_str_radix(&s[0..8], 16).ok()?,
-        data2: u16::from_str_radix(&s[8..12], 16).ok()?,
-        data3: u16::from_str_radix(&s[12..16], 16).ok()?,
-        data4: [
-            byte(16)?,
-            byte(18)?,
-            byte(20)?,
-            byte(22)?,
-            byte(24)?,
-            byte(26)?,
-            byte(28)?,
-            byte(30)?,
-        ],
-    })
-}
 
 // ---------- run-time loaded Win32 calls ----------
 
 type FnNtQuery = unsafe extern "system" fn(isize, u32, *mut c_void, u32, *mut u32) -> i32;
 type FnNtSet = unsafe extern "system" fn(isize, u32, *mut c_void, u32) -> i32;
 type FnMem = unsafe extern "system" fn(isize, i32, *mut c_void, u32) -> i32;
-type FnPowerGet = unsafe extern "system" fn(*const c_void, *mut *mut Guid) -> u32;
-type FnPowerSet = unsafe extern "system" fn(*const c_void, *const Guid) -> u32;
-type FnLocalFree = unsafe extern "system" fn(*mut c_void) -> *mut c_void;
 
 struct Api {
     nt_query_info: FnNtQuery,
     nt_set_info: FnNtSet,
     mem_get: Option<FnMem>,
     mem_set: Option<FnMem>,
-    power_get: Option<FnPowerGet>,
-    power_set: Option<FnPowerSet>,
-    local_free: Option<FnLocalFree>,
 }
 
 unsafe fn proc_of(module: isize, name: windows::core::PCSTR) -> Option<usize> {
@@ -130,25 +81,13 @@ fn api() -> Option<&'static Api> {
     API.get_or_init(|| unsafe {
         let ntdll = GetModuleHandleW(w!("ntdll.dll")).ok()?;
         let kernel32 = GetModuleHandleW(w!("kernel32.dll")).ok()?;
-        let powrprof = LoadLibraryW(w!("powrprof.dll"));
         let nt = ntdll.0 as isize;
         let k32 = kernel32.0 as isize;
         let nt_query_info: FnNtQuery = std::mem::transmute(proc_of(nt, s!("NtQueryInformationProcess"))?);
         let nt_set_info: FnNtSet = std::mem::transmute(proc_of(nt, s!("NtSetInformationProcess"))?);
         let mem_get = proc_of(k32, s!("GetProcessInformation")).map(|p| std::mem::transmute::<usize, FnMem>(p));
         let mem_set = proc_of(k32, s!("SetProcessInformation")).map(|p| std::mem::transmute::<usize, FnMem>(p));
-        let local_free = proc_of(k32, s!("LocalFree")).map(|p| std::mem::transmute::<usize, FnLocalFree>(p));
-        let (power_get, power_set) = match powrprof {
-            Ok(m) => {
-                let p = m.0 as isize;
-                (
-                    proc_of(p, s!("PowerGetActiveScheme")).map(|f| std::mem::transmute::<usize, FnPowerGet>(f)),
-                    proc_of(p, s!("PowerSetActiveScheme")).map(|f| std::mem::transmute::<usize, FnPowerSet>(f)),
-                )
-            }
-            Err(_) => (None, None),
-        };
-        Some(Api { nt_query_info, nt_set_info, mem_get, mem_set, power_get, power_set, local_free })
+        Some(Api { nt_query_info, nt_set_info, mem_get, mem_set })
     })
     .as_ref()
 }
@@ -173,35 +112,6 @@ fn mem_set(h: HANDLE, value: u32) -> bool {
     let Some(f) = a.mem_set else { return false };
     let mut info = value;
     unsafe { f(raw(h), 0, &mut info as *mut u32 as *mut c_void, 4) != 0 }
-}
-
-fn power_get_active() -> Option<Guid> {
-    let a = api()?;
-    let f = a.power_get?;
-    unsafe {
-        let mut cur: *mut Guid = std::ptr::null_mut();
-        if f(std::ptr::null(), &mut cur) == 0 && !cur.is_null() {
-            let g = *cur;
-            if let Some(lf) = a.local_free {
-                lf(cur as *mut c_void);
-            }
-            Some(g)
-        } else {
-            None
-        }
-    }
-}
-
-/// Hex GUID of the active Windows power plan, or None when it cannot be read.
-pub fn active_power_plan() -> Option<String> {
-    power_get_active().map(|g| guid_to_hex(&g))
-}
-
-fn power_set_active(g: &Guid) -> Result<(), u32> {
-    let Some(a) = api() else { return Err(ERROR_INVALID_PARAMETER) };
-    let Some(f) = a.power_set else { return Err(ERROR_INVALID_PARAMETER) };
-    let r = unsafe { f(std::ptr::null(), g) };
-    if r == 0 { Ok(()) } else { Err(r) }
 }
 
 // ---------- process helpers ----------
@@ -249,7 +159,7 @@ fn process_path(pid: u32) -> Option<String> {
     }
 }
 
-fn opt_alive(pid: u32) -> bool {
+pub(super) fn alive(pid: u32) -> bool {
     unsafe {
         match OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
             Ok(h) => {
@@ -269,7 +179,7 @@ fn opt_alive(pid: u32) -> bool {
 }
 
 /// Does the process with this pid still run the exe with this name? Stops PID reuse from hurting another program.
-fn same_exe(h: HANDLE, name: &str) -> bool {
+pub(super) fn same_exe(h: HANDLE, name: &str) -> bool {
     unsafe {
         let mut buf = [0u16; 512];
         let mut len = buf.len() as u32;
@@ -342,7 +252,6 @@ struct OptState {
     want_io: bool,
     want_mem: bool,
     want_own: bool,
-    want_power: bool,
     app_pid: u32,
     // values of the active boost, kept so they can be put back
     active: bool,
@@ -363,8 +272,8 @@ struct OptState {
     lowered_own: bool,
     prev_helper_class: u32,
     prev_app_class: u32,
-    plan_changed: bool,
-    orig_plan: Guid,
+    trim_done: bool,
+    trimmed_count: u32,
     // what was last reported
     last_state: u8, // 0 none, 1 watching, 2 active, 3 fail
     fail_pid: u32,
@@ -387,7 +296,6 @@ impl OptState {
             want_io: settings.io_memory,
             want_mem: settings.io_memory,
             want_own: settings.lower_noraway,
-            want_power: settings.power_plan,
             settings,
             app_pid: std::process::id(),
             active: false,
@@ -408,8 +316,8 @@ impl OptState {
             lowered_own: false,
             prev_helper_class: 0,
             prev_app_class: 0,
-            plan_changed: false,
-            orig_plan: Guid::default(),
+            trim_done: false,
+            trimmed_count: 0,
             last_state: 0,
             fail_pid: 0,
             fail_code: 0,
@@ -433,12 +341,14 @@ impl OptState {
         self.mem_changed = false;
         self.mem_now = -1;
         self.orig_mem = -1;
-        self.plan_changed = false;
-        self.orig_plan = Guid::default();
+        self.trim_done = false;
+        self.trimmed_count = 0;
     }
 
     fn pending(&self) -> Option<OptimizerPendingRestore> {
-        let any = self.class_changed || self.io_changed || self.mem_changed || self.plan_changed;
+        // The power plan and network values are saved in the system backup file
+        // now; the per-game record keeps the game process values from old files.
+        let any = self.class_changed || self.io_changed || self.mem_changed;
         if !any {
             return None;
         }
@@ -452,8 +362,8 @@ impl OptState {
             original_io: self.orig_io,
             memory_changed: self.mem_changed,
             original_memory: self.orig_mem,
-            power_plan_changed: self.plan_changed,
-            original_power_plan: if self.plan_changed { guid_to_hex(&self.orig_plan) } else { String::new() },
+            power_plan_changed: false,
+            original_power_plan: String::new(),
         })
     }
 }
@@ -469,6 +379,13 @@ struct OptThread {
     path_cache: HashMap<u32, (String, Option<String>)>,
     /// Last running game keys written to `Shared`, to avoid needless locks.
     last_running: Vec<String>,
+    /// System-level changes (helpers, memory trim, power plan, network) and their backup.
+    sys: SystemBoost,
+    /// After Restore everything: no new changes until the game closes or a switch changes.
+    paused: bool,
+    /// Helper app ids that run right now (for the tick list on screen).
+    helper_running: Vec<String>,
+    pid_own: u32,
 }
 
 enum OptCmd {
@@ -476,6 +393,7 @@ enum OptCmd {
     Restore(OptimizerPendingRestore),
     Scan,
     SetManual(Vec<ManualGame>),
+    RestoreAll,
     Shutdown,
 }
 
@@ -500,6 +418,10 @@ impl OptimizerHandle {
         let _ = self.tx.send(OptCmd::SetManual(games));
     }
 
+    pub fn restore_everything(&self) {
+        let _ = self.tx.send(OptCmd::RestoreAll);
+    }
+
     pub fn shutdown(&self) {
         let _ = self.tx.send(OptCmd::Shutdown);
     }
@@ -521,9 +443,15 @@ fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<OptCmd>) {
         tick_count: 0,
         path_cache: HashMap::new(),
         last_running: Vec::new(),
+        sys: SystemBoost::new(),
+        paused: false,
+        helper_running: Vec::new(),
+        pid_own: std::process::id(),
     };
     // Read the installed games once, then watch them.
     th.rescan(true);
+    th.publish_system();
+    th.sys.save_if_dirty();
     loop {
         match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(cmd) => {
@@ -565,6 +493,10 @@ impl OptThread {
             OptCmd::SetManual(games) => {
                 self.manual = games;
                 self.rescan(false);
+                false
+            }
+            OptCmd::RestoreAll => {
+                self.restore_everything_now();
                 false
             }
             OptCmd::Shutdown => {
@@ -635,6 +567,8 @@ impl OptThread {
         } else {
             OptimizerPhase::Watching
         };
+        let sys = &self.sys;
+        let power_active = sys.orig_plan.is_some() || sys.at_high;
         let game_info = if s.active {
             Some(OptimizerGame {
                 pid: s.pid,
@@ -649,8 +583,13 @@ impl OptThread {
                 memory_now: if s.mem_now >= 0 { Some(s.mem_now) } else { None },
                 memory_changed: s.mem_changed,
                 lowered_own: s.lowered_own,
-                plan_changed: s.plan_changed,
-                original_plan: if s.plan_changed { Some(guid_to_hex(&s.orig_plan)) } else { None },
+                plan_changed: s.settings.power_plan && power_active,
+                original_plan: sys.orig_plan.clone(),
+                helpers_suspended: if s.settings.suspend_helpers { sys.suspended.len() as u32 } else { 0 },
+                memory_trimmed: if s.settings.trim_memory { s.trimmed_count } else { 0 },
+                net_tcp: s.settings.net_tcp_nodelay && sys.tcp_changed,
+                net_netbios: s.settings.net_disable_netbios && sys.netbios_changed,
+                net_llmnr: s.settings.net_disable_llmnr && sys.llmnr_backup.is_some(),
             })
         } else {
             None
@@ -675,6 +614,8 @@ impl OptThread {
                     describe_optimizer_error(Some(s.fail_code))
                 ))
             }
+        } else if !self.sys.note.is_empty() {
+            Some(self.sys.note.clone())
         } else {
             None
         };
@@ -773,32 +714,6 @@ impl OptThread {
         s.lowered_own = false;
     }
 
-    fn apply_power_plan(&mut self, game: usize) -> bool {
-        let Some(cur) = power_get_active() else { return false };
-        if cur != HIGH_PERFORMANCE && power_set_active(&HIGH_PERFORMANCE).is_err() {
-            return false;
-        }
-        let s = &mut self.states[game];
-        s.orig_plan = cur;
-        s.plan_changed = true;
-        true
-    }
-
-    fn restore_power_plan(&mut self, game: usize) -> Result<(), u32> {
-        let (changed, orig) = {
-            let s = &self.states[game];
-            (s.plan_changed, s.orig_plan)
-        };
-        if !changed {
-            return Ok(());
-        }
-        self.states[game].plan_changed = false;
-        if orig == HIGH_PERFORMANCE {
-            return Ok(());
-        }
-        power_set_active(&orig)
-    }
-
     fn boost(&mut self, game: usize, pid: u32, name: String) {
         let target = self.states[game].target_class;
         let Some(h) = open_game(pid) else {
@@ -814,11 +729,11 @@ impl OptThread {
                 self.fail(game, pid, name, code);
                 return;
             }
-            let (want_io, want_mem, want_own, want_power, app_pid) = {
+            let (want_io, want_mem, want_own, app_pid) = {
                 let s = &mut self.states[game];
                 s.clear_record();
                 s.orig_class = prev;
-                (s.want_io, s.want_mem, s.want_own, s.want_power, s.app_pid)
+                (s.want_io, s.want_mem, s.want_own, s.app_pid)
             };
             let prev_rank = priority_rank(prev);
             let prev_already = prev_rank > priority_rank(target) || prev_rank == priority_rank(target);
@@ -918,10 +833,6 @@ impl OptThread {
             if want_own {
                 self.lower_own(game);
             }
-            // Windows power plan (system setting, put back on restore).
-            if want_power {
-                self.apply_power_plan(game);
-            }
         }
         self.publish(game);
     }
@@ -943,7 +854,7 @@ impl OptThread {
         if !self.states[game].active {
             return;
         }
-        let (pid, name, tids, io_changed, orig_io, mem_changed, orig_mem, class_changed, orig_class, plan_changed) = {
+        let (pid, name, tids, io_changed, orig_io, mem_changed, orig_mem, class_changed, orig_class) = {
             let s = &self.states[game];
             (
                 s.pid,
@@ -955,7 +866,6 @@ impl OptThread {
                 s.orig_mem,
                 s.class_changed,
                 s.orig_class,
-                s.plan_changed,
             )
         };
         let mut restore_failed = false;
@@ -995,30 +905,22 @@ impl OptThread {
             }
         }
 
-        // The power plan is a Windows system setting: put the old plan back even if the game is gone.
-        if plan_changed {
-            if let Err(e) = self.restore_power_plan(game) {
-                restore_failed = true;
-                restore_err = e;
-            }
-        }
-
         self.restore_own(game);
         self.states[game].clear_record();
         if restore_failed {
             let label = self.states[game].name.clone();
             self.states[game].note = Some(format!(
-                "Windows could not put the {label} priority or power plan back (PID {pid}, error {restore_err})."
+                "Windows could not put the {label} priority back (PID {pid}, error {restore_err})."
             ));
         }
     }
 
     fn tick_state(&mut self, game: usize, list: &[ProcessEntry]) {
-        if !self.states[game].enabled {
+        if self.paused || !self.states[game].enabled {
             return;
         }
         if self.states[game].active {
-            if opt_alive(self.states[game].pid) {
+            if alive(self.states[game].pid) {
                 return;
             }
             self.restore_game(game);
@@ -1087,6 +989,83 @@ impl OptThread {
         }
     }
 
+    fn desired_system(&self) -> SystemDesired {
+        let mut d = SystemDesired::default();
+        for s in &self.states {
+            if !s.active {
+                continue;
+            }
+            let st = &s.settings;
+            if st.suspend_helpers {
+                for app in HELPER_APPS.iter() {
+                    if helper_selected(st, app.id) {
+                        for exe in app.exes {
+                            let lower = exe.to_ascii_lowercase();
+                            if !d.helper_exes.iter().any(|e| *e == lower) {
+                                d.helper_exes.push(lower);
+                            }
+                        }
+                    }
+                }
+            }
+            d.power_plan |= st.power_plan;
+            d.net_tcp |= st.net_tcp_nodelay;
+            d.net_netbios |= st.net_disable_netbios;
+            d.net_llmnr |= st.net_disable_llmnr;
+        }
+        d
+    }
+
+    fn publish_system(&self) {
+        let status = OptimizerSystemStatus {
+            paused: self.paused,
+            pc_kind: self.sys.pc_kind.clone(),
+            helper_running: self.helper_running.clone(),
+            suspended: self.sys.suspended.clone(),
+            trimmed_count: self.states.iter().filter(|s| s.active).map(|s| s.trimmed_count).sum(),
+            power_changed: self.sys.orig_plan.is_some(),
+            power_now: if self.sys.orig_plan.is_some() || self.sys.at_high {
+                power_plan_name(Some(POWER_PLAN_HIGH_PERFORMANCE)).to_string()
+            } else {
+                String::new()
+            },
+            power_original: self
+                .sys
+                .orig_plan
+                .as_deref()
+                .map(|p| power_plan_name(Some(p)).to_string())
+                .unwrap_or_default(),
+            net_tcp: self.sys.tcp_changed,
+            net_netbios: self.sys.netbios_changed,
+            net_llmnr: self.sys.llmnr_backup.is_some(),
+            note: self.sys.note.clone(),
+            admin_required: self.sys.admin_required,
+        };
+        if let Ok(mut sh) = self.shared.lock() {
+            if sh.system != status {
+                sh.system = status;
+            }
+        }
+    }
+
+    /// Restore everything button: put every change back now and pause the
+    /// optimizer until the running game closes or the user changes a switch.
+    fn restore_everything_now(&mut self) {
+        for game in 0..self.states.len() {
+            if self.states[game].active {
+                self.restore_game(game);
+                self.states[game].last_state = 1;
+            }
+        }
+        self.sys.restore_all();
+        self.sys.save_if_dirty();
+        self.paused = true;
+        for game in 0..self.states.len() {
+            self.publish(game);
+        }
+        self.publish_system();
+    }
+
     fn tick(&mut self) {
         // One process snapshot per tick for all games instead of one per game.
         // The same scan keeps `running_games` fresh for auto game profiles and
@@ -1111,12 +1090,66 @@ impl OptThread {
         if running != self.last_running {
             self.last_running = running.clone();
             if let Ok(mut sh) = self.shared.lock() {
-                sh.running_games = running;
+                sh.running_games = running.clone();
             }
         }
-        for game in 0..self.states.len() {
-            if self.states[game].enabled {
-                self.tick_state(game, &list);
+        // Helper apps that run right now, so the user can see them in the list.
+        let helper_running: Vec<String> = HELPER_APPS
+            .iter()
+            .filter(|a| a.exes.iter().any(|e| list.iter().any(|p| p.name.eq_ignore_ascii_case(e))))
+            .map(|a| a.id.to_string())
+            .collect();
+        if helper_running != self.helper_running {
+            self.helper_running = helper_running;
+        }
+        // After Restore everything the optimizer stays paused until the game closes.
+        if self.paused && running.is_empty() {
+            self.paused = false;
+        }
+        if !self.paused {
+            for game in 0..self.states.len() {
+                if self.states[game].enabled {
+                    self.tick_state(game, &list);
+                }
+            }
+            let desired = self.desired_system();
+            self.sys.apply(&desired, &list, self.pid_own);
+            // Trim unused memory once per boost, after the game became active.
+            let game_pids: Vec<u32> = self.states.iter().filter(|s| s.active).map(|s| s.pid).collect();
+            for game in 0..self.states.len() {
+                if self.states[game].active
+                    && self.states[game].settings.trim_memory
+                    && !self.states[game].trim_done
+                {
+                    let n = self.sys.trim_memory(&list, self.pid_own, &game_pids);
+                    self.states[game].trim_done = true;
+                    self.states[game].trimmed_count = n;
+                    self.publish(game);
+                }
+            }
+            self.sys.save_if_dirty();
+        }
+        let before = self
+            .shared
+            .lock()
+            .ok()
+            .map(|s| s.system.clone())
+            .unwrap_or_default();
+        self.publish_system();
+        let after = self
+            .shared
+            .lock()
+            .ok()
+            .map(|s| s.system.clone())
+            .unwrap_or_default();
+        // The screen redraws when the optimizer map changes: refresh active
+        // games when a system value or note changed (helper count, power plan,
+        // network switch, memory trim count, warning text).
+        if before != after {
+            for game in 0..self.states.len() {
+                if self.states[game].active {
+                    self.publish(game);
+                }
             }
         }
     }
@@ -1128,6 +1161,7 @@ impl OptThread {
         if self.states[idx].active {
             self.restore_game(idx);
         }
+        self.paused = false;
         let enabled = settings.enabled;
         {
             let s = &mut self.states[idx];
@@ -1136,8 +1170,7 @@ impl OptThread {
             s.want_io = settings.io_memory;
             s.want_mem = settings.io_memory;
             s.want_own = settings.lower_noraway;
-            s.want_power = settings.power_plan;
-            s.app_pid = std::process::id();
+            s.app_pid = self.pid_own;
             s.settings = settings;
             s.fail_pid = 0;
             s.fail_code = 0;
@@ -1150,7 +1183,17 @@ impl OptThread {
             self.fill_paths(&mut list);
         }
         self.tick_state(idx, &list);
+        let desired = self.desired_system();
+        self.sys.apply(&desired, &list, self.pid_own);
+        if self.states[idx].active && self.states[idx].settings.trim_memory && !self.states[idx].trim_done {
+            let game_pids: Vec<u32> = self.states.iter().filter(|s| s.active).map(|s| s.pid).collect();
+            let n = self.sys.trim_memory(&list, self.pid_own, &game_pids);
+            self.states[idx].trim_done = true;
+            self.states[idx].trimmed_count = n;
+        }
+        self.sys.save_if_dirty();
         self.publish(idx);
+        self.publish_system();
     }
 
     fn shutdown(&mut self) {
@@ -1160,8 +1203,13 @@ impl OptThread {
                 self.restore_game(game);
             }
             self.states[game].last_state = 0;
+        }
+        self.sys.restore_all();
+        self.sys.save_if_dirty();
+        for game in 0..self.states.len() {
             self.publish(game);
         }
+        self.publish_system();
     }
 
     /// Crash recovery: restore values written to the state file by a previous run.
@@ -1172,17 +1220,9 @@ impl OptThread {
 
         if rec.power_plan_changed {
             let hex = normalize_plan_guid(&rec.original_power_plan);
-            match hex_to_guid(&hex) {
-                Some(g) => {
-                    if let Err(e) = power_set_active(&g) {
-                        failed = true;
-                        err = e;
-                    }
-                }
-                None => {
-                    failed = true;
-                    err = ERROR_INVALID_PARAMETER;
-                }
+            if let Err(e) = restore_power_plan_hex(&hex) {
+                failed = true;
+                err = if e == 0 { ERROR_INVALID_PARAMETER } else { e };
             }
         }
         if rec.pid > 0 {

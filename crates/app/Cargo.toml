@@ -1,6 +1,6 @@
 [package]
 name = "noraway"
-description = "Noraway - dark game macro, input monitor, crosshair and game optimizer for Windows. Rust edition with GPUI."
+description = "Noraway - dark game input monitor, crosshair and game optimizer for Windows. Rust edition with GPUI."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

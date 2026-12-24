@@ -12,6 +12,7 @@ pub mod overlay;
 pub mod rawin;
 pub mod readiness;
 pub mod speed;
+pub mod system_boost;
 pub mod tray;
 
 use std::sync::atomic::AtomicU32;
@@ -53,6 +54,10 @@ impl PlatformBridge for WinBridge {
 
     fn set_manual_games(&mut self, games: Vec<noraway_core::games::ManualGame>) {
         self.optimizer.set_manual(games);
+    }
+
+    fn restore_everything(&mut self) {
+        self.optimizer.restore_everything();
     }
 
     fn reset_stats(&mut self) {

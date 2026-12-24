@@ -6,9 +6,12 @@ use gpui::prelude::*;
 use gpui::*;
 use noraway_core::format::format_rate;
 use noraway_core::games;
-use noraway_core::optimizer::{empty_optimizer_status, io_label, mem_label, phase_label};
+use noraway_core::optimizer::{HELPER_APPS, empty_optimizer_status, phase_label};
 use noraway_core::readiness::ReadinessTone;
 use noraway_core::types::*;
+
+#[path = "optimizer_panels.rs"]
+mod optimizer_panels;
 
 use crate::runtime::Command;
 use super::theme::*;
@@ -47,7 +50,7 @@ const ROCKET_LEAGUE_TIPS: [(&str, &str); 7] = [
 ];
 
 impl NorawayApp {
-    fn update_optimizer(&mut self, cx: &mut Context<Self>, game: &str, f: impl FnOnce(&mut GameOptimizerSettings)) {
+    pub(super) fn update_optimizer(&mut self, cx: &mut Context<Self>, game: &str, f: impl FnOnce(&mut GameOptimizerSettings)) {
         let key = game.to_string();
         self.edit(cx, |s| {
             let mut g = s.optimizer_for(&key);
@@ -58,7 +61,7 @@ impl NorawayApp {
         self.runtime.send(Command::SetOptimizer(game.to_string(), updated));
     }
 
-    fn status_for(&self, key: &str, name: &str, settings: &GameOptimizerSettings) -> OptimizerStatus {
+    pub(super) fn status_for(&self, key: &str, name: &str, settings: &GameOptimizerSettings) -> OptimizerStatus {
         self.shared
             .optimizer
             .get(key)
@@ -360,140 +363,6 @@ impl NorawayApp {
             .into_any_element()
     }
 
-    fn game_row(&self, cx: &mut Context<Self>, info: &GameInfo, selected_key: &str) -> AnyElement {
-        let settings = self.state.optimizer_for(&info.key);
-        let status = self.status_for(&info.key, &info.name, &settings);
-        let selected = info.key == selected_key;
-        let tone = if status.admin_required || status.phase == OptimizerPhase::Error {
-            WARN
-        } else if status.active {
-            GOOD
-        } else if settings.enabled {
-            MUTED
-        } else {
-            DIM
-        };
-        let sub = if !settings.enabled {
-            "Off".to_string()
-        } else if status.active {
-            "Active now".to_string()
-        } else if let Some(src) = &info.installed {
-            format!("Installed · {src}")
-        } else if info.manual {
-            "Added by hand".to_string()
-        } else {
-            "Not found on this PC".to_string()
-        };
-        let key = info.key.clone();
-        div()
-            .id(SharedString::from(format!("opt-game-{}", info.key)))
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .w(px(236.0))
-            .px(px(10.0))
-            .py(px(7.0))
-            .rounded(px(10.0))
-            .bg(ca(0xffffff, 0.02))
-            .border_1()
-            .border_color(if selected { c(ACCENT) } else { c(BORDER_SOFT) })
-            .cursor_pointer()
-            .hover(|s| s.bg(c(HOVER)))
-            .on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
-                this.optimizer_game = key.clone();
-                cx.notify();
-            }))
-            .child(dot(tone, 7.0))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(1.0))
-                    .child(
-                        div()
-                            .text_size(px(12.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .truncate()
-                            .child(info.name.clone()),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(10.0))
-                            .text_color(c(tone))
-                            .truncate()
-                            .child(sub),
-                    ),
-            )
-            .into_any_element()
-    }
-
-    /// The full game list: common games first, then more built-in games, then
-    /// other games found installed on this PC.
-    fn game_list_card(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let selected = self.optimizer_game.clone();
-        let common: Vec<GameInfo> = self
-            .shared
-            .games
-            .iter()
-            .filter(|g| g.builtin && g.common)
-            .cloned()
-            .collect();
-        let more: Vec<GameInfo> = self
-            .shared
-            .games
-            .iter()
-            .filter(|g| g.builtin && !g.common)
-            .cloned()
-            .collect();
-        let manual_games: Vec<GameInfo> = self.shared.games.iter().filter(|g| g.manual).cloned().collect();
-        let extra: Vec<GameInfo> = self
-            .shared
-            .games
-            .iter()
-            .filter(|g| !g.builtin && !g.manual)
-            .cloned()
-            .collect();
-        let mut card_el = card()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(h2("All games"))
-                    .child(badge(format!("{} GAMES", self.shared.games.len()), MUTED)),
-            )
-            .child(
-                div()
-                    .mt(px(6.0))
-                    .text_size(px(11.5))
-                    .text_color(c(MUTED))
-                    .line_height(px(17.0))
-                    .child(
-                        "Select a game to see its switches and live status. Every game is optimized while it runs unless you turn it off. Noraway finds a running game by its exe name (and folder for shared names); it never opens game files.",
-                    ),
-            );
-        for (title, items) in [
-            ("Common games", common),
-            ("More games", more),
-            ("Added by hand", manual_games),
-            ("Other installed games", extra),
-        ] {
-            if items.is_empty() {
-                continue;
-            }
-            let mut grid = div().flex().flex_row().flex_wrap().gap(px(6.0));
-            for info in &items {
-                grid = grid.child(self.game_row(cx, info, &selected));
-            }
-            card_el = card_el
-                .child(section(title, Some(format!("{} GAMES", items.len()))))
-                .child(grid);
-        }
-        card_el.into_any_element()
-    }
-
     fn game_card(
         &mut self,
         cx: &mut Context<Self>,
@@ -518,7 +387,7 @@ impl NorawayApp {
         };
 
         let lede = format!(
-            "While {label} runs, Noraway raises the priority of the {label} game process so Windows gives it CPU time first, and lowers its own priority so it takes no CPU from the game. It can also switch the Windows power plan to High performance and put the old plan back after. Noraway finds the game by process name (and folder for shared names) only. It puts every value back when the game closes, when the switch goes off, or when Noraway closes."
+            "While {label} runs, Noraway raises the priority of the {label} game process so Windows gives it CPU time first, and lowers its own priority so it takes no CPU from the game. You can also turn on: suspend helper apps (Explorer, browsers, launchers), one safe memory trim, the Windows High performance power plan, and separate network latency tweaks. Every extra switch starts off. Noraway finds the game by process name (and folder for shared names) only. It puts every value back when the game closes, when the switch goes off, when you press Restore everything, or when Noraway closes."
         );
 
         let toggle_key = key.clone();
@@ -575,10 +444,10 @@ impl NorawayApp {
         };
 
         let safety_line = format!(
-            "Only process priority, Noraway's own priority and (if enabled) the Windows power plan change. No {label} files, config or registry are touched."
+            "Only Noraway's own priority, the game process values, helper app suspend/resume, a memory trim, the Windows power plan and (if enabled) Windows network values change. No {label} files, config or registry are touched, and no anti-cheat process is ever touched."
         );
         let safety_note = format!(
-            "No game files touched. Noraway reads only the game's folder name and exe name to find the running process; it does not edit, delete, move or add any file in the {label} folder, changes no {label} config or registry key, and does not inject code, hook the game, or read or write game memory. The power plan switch only selects a built-in Windows power plan and puts your old plan back after."
+            "No game files touched, and anti-cheat services are never suspended, trimmed or changed. Noraway reads only the game's folder name and exe name to find the running process; it does not edit, delete, move or add any file in the {label} folder, changes no {label} config or registry key, and does not inject code, hook the game, or read or write game memory. The extra switches change Windows only: helper apps you ticked are frozen with NtSuspendProcess and resumed with NtResumeProcess; unused memory is trimmed once with EmptyWorkingSet; the power plan is switched with powercfg and the old plan is put back; network switches change only the Windows TCP, NetBIOS and LLMNR values, save the old values and put them back. Every extra switch is off by default."
         );
 
         let mut prio_seg = seg_group();
@@ -636,13 +505,63 @@ impl NorawayApp {
                 },
             );
         }));
+        let suspend_key = key.clone();
+        let suspend_label = label.clone();
+        let suspend_toggle = toggle(
+            format!("opt-suspend-{id}"),
+            "Suspend helper apps while the game runs",
+            Some(format!("Freezes the ticked helper apps below with NtSuspendProcess while {label} runs and resumes them with NtResumeProcess when it closes. Off by default. Suspending Explorer freezes the desktop and taskbar until the game closes.").into()),
+            settings.suspend_helpers,
+        )
+        .on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+            let key = suspend_key.clone();
+            let on = !this.state.optimizer_for(&key).suspend_helpers;
+            this.update_optimizer(cx, &key, |g| g.suspend_helpers = on);
+            this.toast(
+                cx,
+                if on {
+                    format!("{suspend_label} will suspend the ticked helper apps while it runs. Untick any app you want to keep open.")
+                } else {
+                    format!("{suspend_label} no longer suspends helper apps. Any suspended helper app resumes now.")
+                },
+            );
+        }));
+        let trim_key = key.clone();
+        let trim_label = label.clone();
+        let trim_toggle = toggle(
+            format!("opt-trim-{id}"),
+            "Trim unused memory once at game start (EmptyWorkingSet)",
+            Some(format!("One safe pass over running user processes when {label} starts. It skips Windows system processes, anti-cheat, helper apps, {label} itself and Noraway. Off by default.").into()),
+            settings.trim_memory,
+        )
+        .on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+            let key = trim_key.clone();
+            let on = !this.state.optimizer_for(&key).trim_memory;
+            this.update_optimizer(cx, &key, |g| g.trim_memory = on);
+            this.toast(
+                cx,
+                if on {
+                    format!("{trim_label} optimizer will trim unused memory once when it starts.")
+                } else {
+                    format!("{trim_label} optimizer will not trim memory.")
+                },
+            );
+        }));
         let toggles = div()
             .flex()
             .flex_col()
             .gap(px(12.0))
             .child(io_toggle)
             .child(lower_toggle)
+            .child(suspend_toggle)
+            .child(trim_toggle)
             .child(power_toggle);
+        let ticked_helpers = HELPER_APPS
+            .iter()
+            .filter(|a| !settings.helper_skip.iter().any(|s| s == a.id))
+            .count();
+        let helper_panel = self.helper_apps_panel(cx, &key, &settings);
+        let network_panel = self.network_toggles(cx, &key, &id, &settings);
 
         let mut actions = div().flex().flex_col().gap(px(7.0));
         for a in &status.actions {
@@ -756,160 +675,32 @@ impl NorawayApp {
             .child(section(&format!("{} CPU PRIORITY", label.to_uppercase()), None))
             .child(prio_seg)
             .child(div().mt(px(12.0)).flex().flex_col().gap(px(12.0)).child(toggles))
+            .child(section("HELPER APPS TO SUSPEND (UNTICK ANY YOU WANT TO KEEP OPEN)", Some(format!("{ticked_helpers} TICKED"))))
+            .child(
+                div()
+                    .mt(px(2.0))
+                    .mb(px(8.0))
+                    .text_size(px(11.0))
+                    .text_color(c(MUTED))
+                    .line_height(px(16.0))
+                    .child(format!("Only these helper programs are ever suspended while {label} runs, and only when the switch above is on. Windows system services and anti-cheat services are never touched. A helper app that is not running now starts and is suspended later only if it matches the list. The app resumes when {label} closes, the switch goes off, Restore everything is pressed, or Noraway closes.")),
+            )
+            .child(helper_panel)
+            .child(div().mt(px(14.0)).mb(px(8.0)).child(divider()))
+            .child(section("NETWORK LATENCY (EACH SWITCH IS OFF BY DEFAULT)", None))
+            .child(network_panel)
+            .child(div().mt(px(9.0)).child(note_box(
+                "Network tweaks are Windows system settings, not game changes. They need administrator rights and are put back when the game closes, the switch goes off, Restore everything is pressed, or Noraway closes. They may not help on every network; NetBIOS and LLMNR off can stop some local file sharing or device names while a game runs.",
+                MUTED,
+            )))
             .child(section("WHAT NORAWAY DOES WHILE ACTIVE", Some(format!("{done_count} ACTIVE"))))
             .child(div().p(px(13.0)).rounded(px(12.0)).bg(c(INSET)).border_1().border_color(c(BORDER_SOFT)).child(actions))
             .child(note_el)
             .child(div().mt(px(9.0)).child(note_box(safety_note, WARN)))
             .child(div().mt(px(9.0)).child(note_box(
-                "Honest limit: raising priority can give only a small FPS or smoothness change. It does not remove CPU or GPU bottlenecks. Without administrator rights Windows can refuse the priority change or the power plan switch; the screen then says so plainly.",
+                "Honest limit: raising priority, trimming memory, suspending helpers and the network tweaks can give only a small or zero change in FPS or smoothness. They do not remove CPU or GPU bottlenecks. The power plan switch needs administrator rights on most PCs, and the helper and network actions may also need them. Windows always shows its normal UAC prompt; Noraway never turns on permanent administrator mode.",
                 MUTED,
             )))
-            .into_any_element()
-    }
-
-    fn status_card(&self, status: &OptimizerStatus, settings: GameOptimizerSettings) -> AnyElement {
-        let game_label = status.game_name.clone();
-        let game = status.game.as_ref();
-        let phase = phase_label(status);
-        let mut rows: Vec<(String, String, String, &'static str)> = Vec::new();
-        rows.push(("State".into(), phase, "Read from the Windows input layer".into(), ""));
-        rows.push((
-            format!("{game_label} process"),
-            game.map(|g| format!("{} (PID {})", g.name, g.pid)).unwrap_or_else(|| "Not running".to_string()),
-            "Found by process name (and folder for shared names). Game files are not opened.".into(),
-            "",
-        ));
-        rows.push((
-            "CPU priority now".into(),
-            game.map(|g| {
-                let now = g.priority.clone();
-                if g.original_priority != now {
-                    format!("{now} (was {})", g.original_priority)
-                } else {
-                    now
-                }
-            })
-            .unwrap_or_else(|| format!("Goal: {} when the game starts", status.target_priority)),
-            "Set with SetPriorityClass and read back from Windows".into(),
-            "",
-        ));
-        rows.push((
-            "Main thread priority".into(),
-            game.map(|g| if g.thread_changed { "Above normal".to_string() } else { "Not changed".to_string() }).unwrap_or_else(|| "Not changed".to_string()),
-            "Only threads that run at Normal today are raised".into(),
-            "",
-        ));
-        rows.push((
-            "I/O priority".into(),
-            if settings.io_memory {
-                game.map(|g| io_label(g.io_now).to_string()).unwrap_or_else(|| "Goal: High".to_string())
-            } else {
-                "Off".to_string()
-            },
-            if settings.io_memory { "NtSetInformationProcess, ProcessIoPriority".into() } else { "Turn on “Raise I/O and memory priority too”".into() },
-            "",
-        ));
-        rows.push((
-            "Memory priority".into(),
-            if settings.io_memory {
-                game.map(|g| mem_label(g.memory_now).to_string()).unwrap_or_else(|| "Goal: High".to_string())
-            } else {
-                "Off".to_string()
-            },
-            if settings.io_memory { "SetProcessInformation, ProcessMemoryPriority".into() } else { "Turn on “Raise I/O and memory priority too”".into() },
-            "",
-        ));
-        rows.push((
-            "Noraway app + helper".into(),
-            if settings.lower_noraway {
-                if game.map(|g| g.lowered_own).unwrap_or(false) {
-                    "Below normal".to_string()
-                } else {
-                    format!("Normal until {game_label} starts")
-                }
-            } else {
-                "Not changed".to_string()
-            },
-            if settings.lower_noraway {
-                format!("Lowered while {game_label} runs so Noraway takes no CPU from the game")
-            } else {
-                "Noraway keeps Normal priority (the toggle is off)".into()
-            },
-            "",
-        ));
-        if let Some(plan) = &status.power_plan {
-            rows.push((
-                "Windows power plan".into(),
-                if plan.wanted {
-                    match &plan.original {
-                        Some(orig) if !orig.is_empty() => format!("{} (was {})", plan.current, orig),
-                        _ => plan.current.clone(),
-                    }
-                } else {
-                    "Off".to_string()
-                },
-                if plan.wanted {
-                    "Windows system power setting. The old plan goes back when the game or switch stops.".into()
-                } else {
-                    "Turn on “Also switch Windows to High performance power plan”".into()
-                },
-                "",
-            ));
-        }
-
-        let mut table = div().flex().flex_col().mt(px(12.0)).rounded(px(12.0)).bg(c(INSET)).border_1().border_color(c(BORDER_SOFT)).overflow_hidden();
-        table = table.child(
-            div()
-                .flex()
-                .items_center()
-                .px(px(12.0))
-                .py(px(7.0))
-                .border_b_1()
-                .border_color(c(BORDER_SOFT))
-                .child(div().w(px(210.0)).flex_shrink_0().child(label("ITEM")))
-                .child(div().flex_1().min_w(px(0.0)).child(label("NOW"))),
-        );
-        for (i, (name, value, hint, _)) in rows.iter().enumerate() {
-            table = table.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.0))
-                    .px(px(12.0))
-                    .py(px(8.0))
-                    .when(i % 2 == 1, |d| d.bg(ca(0xffffff, 0.015)))
-                    .child(
-                        div()
-                            .w(px(210.0))
-                            .flex_shrink_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(1.0))
-                            .child(div().text_size(px(12.0)).font_weight(FontWeight::SEMIBOLD).child(name.clone()))
-                            .child(div().text_size(px(10.5)).text_color(c(DIM)).line_height(px(14.0)).child(hint.clone())),
-                    )
-                    .child(
-                        div()
-                            .flex_1().min_w(px(0.0))
-                            .text_size(px(12.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .when(status.active, |d| d.text_color(c(TEXT)))
-                            .when(!status.active, |d| d.text_color(c(MUTED)))
-                            .child(value.clone()),
-                    ),
-            );
-        }
-
-        card()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(h2(format!("Live status · {game_label}")))
-                    .child(badge("Windows input layer", if status.active { GOOD } else { DIM })),
-            )
-            .child(table)
             .into_any_element()
     }
 
@@ -938,6 +729,7 @@ impl NorawayApp {
             }
         }
 
+        let active_card = self.active_now_card(cx);
         let installed_card = self.installed_card(cx);
         let list_card = self.game_list_card(cx);
         let selected_key = self.optimizer_game.clone();
@@ -966,6 +758,7 @@ impl NorawayApp {
             .flex_1()
             .min_w(px(0.0))
             .gap(px(16.0))
+            .child(active_card)
             .child(installed_card)
             .child(list_card)
             .child(detail_card);
@@ -1011,11 +804,12 @@ impl NorawayApp {
                 .flex()
                 .flex_col()
                 .gap(px(9.0))
-                .child(step("Game starts:", "Noraway finds the game process by its exe name (and folder for shared names) within about 0.1 s and raises its priority. It also switches the power plan if that switch is on. A small status appears here and on the chip.", if any_active { GOOD } else { DIM }))
-                .child(step("Game closes:", "every changed value goes back to the original CPU, thread, I/O and memory priority, the old Windows power plan comes back, and Noraway's own priority comes back too.", DIM))
+                .child(step("Game starts:", "Noraway finds the game process by its exe name (and folder for shared names) within about 0.1 s and raises its priority. It also does what the other switches ask: suspends the ticked helper apps, trims unused memory once, switches the power plan, and applies the network tweaks. A small status appears here and on the chip.", if any_active { GOOD } else { DIM }))
+                .child(step("Game closes:", "every changed value goes back: CPU, thread, I/O and memory priority, suspended helper apps resume, the old Windows power plan and network values come back, and Noraway's own priority comes back too.", DIM))
                 .child(step("Switch goes off:", "changes for that game stop at once and the original values come back. The other games keep their own switches and settings.", DIM))
+                .child(step("Restore everything:", "the button at the top of this tab puts every active change back at once (game priority, helper apps, power plan, network values) and pauses the optimizer until the game closes or you change a switch.", DIM))
                 .child(step("Noraway closes:", "the original values are restored before the app exits and again when the input layer stops.", DIM))
-                .child(step("Crash:", "while a boost is active, the original values (and the old power plan) are saved in noraway-state.json. The next start checks the process name and restores them if the game is still running; a saved power plan is always put back.", MUTED)),
+                .child(step("Crash:", "while a boost is active, the per-game values are saved in noraway-state.json and the system changes (suspended helper PIDs, old power plan, old network values) are saved in optimizer-system-backup.json. The next start restores them; a suspended helper is resumed only if the PID still runs the same exe. A helper whose resume Windows refuses stays in the backup and is tried again.", MUTED)),
         );
 
         // ----- session log card -----

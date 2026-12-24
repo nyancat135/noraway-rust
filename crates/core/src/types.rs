@@ -226,10 +226,23 @@ pub struct GameOptimizerSettings {
     pub lower_noraway: bool,
     /// Also switch Windows to the High performance power plan while the game runs.
     pub power_plan: bool,
+    /// Suspend the helper apps the user ticked (explorer, browsers, launchers) while the game runs.
+    pub suspend_helpers: bool,
+    /// Helper app ids the user unticked. Empty = every helper app is ticked.
+    pub helper_skip: Vec<String>,
+    /// Trim unused memory with EmptyWorkingSet once when the game starts.
+    pub trim_memory: bool,
+    /// Lower TCP delay: TcpNoDelay and TcpAckFrequency = 1 on every interface.
+    pub net_tcp_nodelay: bool,
+    /// Disable NetBIOS over TCP/IP on every interface.
+    pub net_disable_netbios: bool,
+    /// Disable LLMNR (EnableMulticast = 0).
+    pub net_disable_llmnr: bool,
 }
 
 impl Default for GameOptimizerSettings {
-    /// A game with no saved settings is optimized while it runs.
+    /// A game with no saved settings is optimized while it runs. Every extra
+    /// action (helpers, memory trim, power plan, network tweaks) starts off.
     fn default() -> Self {
         Self {
             enabled: true,
@@ -237,6 +250,12 @@ impl Default for GameOptimizerSettings {
             io_memory: true,
             lower_noraway: true,
             power_plan: false,
+            suspend_helpers: false,
+            helper_skip: Vec::new(),
+            trim_memory: false,
+            net_tcp_nodelay: false,
+            net_disable_netbios: false,
+            net_disable_llmnr: false,
         }
     }
 }
@@ -319,6 +338,14 @@ pub struct OptimizerGame {
     pub lowered_own: bool,
     pub plan_changed: bool,
     pub original_plan: Option<String>,
+    /// Helper processes suspended right now because of this game.
+    pub helpers_suspended: u32,
+    /// Processes whose unused memory was trimmed when this boost started.
+    pub memory_trimmed: u32,
+    /// Network tweaks applied right now because of this game.
+    pub net_tcp: bool,
+    pub net_netbios: bool,
+    pub net_llmnr: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -353,6 +380,107 @@ pub struct OptimizerStatus {
     pub power_plan_supported: bool,
     pub power_plan: Option<OptimizerPowerPlanStatus>,
     pub note: String,
+}
+
+// ---------- helper apps and global optimizer state ----------
+
+/// Category of a helper app that the optimizer can suspend while a game runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum HelperGroup {
+    Explorer,
+    Browser,
+    Launcher,
+}
+
+impl HelperGroup {
+    pub fn label(self) -> &'static str {
+        match self {
+            HelperGroup::Explorer => "Windows",
+            HelperGroup::Browser => "Web browsers",
+            HelperGroup::Launcher => "Game launchers",
+        }
+    }
+}
+
+/// One helper program the user can tick or untick. Only these exe names are
+/// ever suspended, and only while the game runs.
+#[derive(Clone, Copy, Debug)]
+pub struct HelperApp {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub group: HelperGroup,
+    pub exes: &'static [&'static str],
+}
+
+/// One helper process that Noraway suspended. Kept in the crash-recovery file
+/// so the next start can resume it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SuspendedHelper {
+    pub pid: u32,
+    pub name: String,
+}
+
+/// Original value of one Windows registry DWORD before Noraway changed it.
+/// `existed = false` means the value was not there, so restore deletes it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RegBackupValue {
+    pub path: String,
+    pub name: String,
+    pub existed: bool,
+    pub value: u32,
+}
+
+/// Everything Windows-level that the optimizer changes and must put back on
+/// game close, optimizer off, quit or after a crash. Saved in its own small
+/// file (`optimizer-system-backup.json`) whenever it changes.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct OptimizerSystemBackup {
+    pub power_plan_changed: bool,
+    pub original_power_plan: String,
+    pub suspended_helpers: Vec<SuspendedHelper>,
+    pub tcp_changed: bool,
+    pub tcp_backup: Vec<RegBackupValue>,
+    pub netbios_changed: bool,
+    pub netbios_backup: Vec<RegBackupValue>,
+    pub llmnr_backup: Option<RegBackupValue>,
+}
+
+impl OptimizerSystemBackup {
+    pub fn is_empty(&self) -> bool {
+        !self.power_plan_changed
+            && self.suspended_helpers.is_empty()
+            && !self.tcp_changed
+            && !self.netbios_changed
+            && self.llmnr_backup.is_none()
+    }
+}
+
+/// Live values of everything the optimizer changes outside a game process.
+/// Read-only snapshot for the Optimizer screen (not saved in the state file).
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct OptimizerSystemStatus {
+    /// True after the user pressed Restore everything, until the game closes or a switch changes.
+    pub paused: bool,
+    /// "Laptop" or "Desktop" (empty on systems other than Windows).
+    pub pc_kind: String,
+    /// Helper app ids that run right now (for the tick list on screen).
+    pub helper_running: Vec<String>,
+    /// Helper processes suspended right now.
+    pub suspended: Vec<SuspendedHelper>,
+    /// Processes whose unused memory was trimmed when the game started.
+    pub trimmed_count: u32,
+    pub power_changed: bool,
+    pub power_now: String,
+    pub power_original: String,
+    pub net_tcp: bool,
+    pub net_netbios: bool,
+    pub net_llmnr: bool,
+    /// Last honest warning or error from the system actions (empty = none).
+    pub note: String,
+    pub admin_required: bool,
 }
 
 // ---------- UI state ----------

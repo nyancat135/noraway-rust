@@ -14,8 +14,8 @@
 use serde_json::Value;
 
 use crate::types::{
-    GameOptimizerSettings, OptimizerActionItem, OptimizerGame, OptimizerPendingRestore, OptimizerPhase,
-    OptimizerPowerPlanStatus, OptimizerPriority, OptimizerStatus,
+    GameOptimizerSettings, HelperApp, HelperGroup, OptimizerActionItem, OptimizerGame, OptimizerPendingRestore,
+    OptimizerPhase, OptimizerPowerPlanStatus, OptimizerPriority, OptimizerStatus,
 };
 
 pub use crate::games::{ProcessEntry, match_game_process, match_rule_process};
@@ -40,6 +40,184 @@ pub const POWER_PLAN_ULTIMATE: &str = "e9a42b02d5df448daa0003f14749eb61";
 /// IO_PRIORITY_HIGH and MEMORY_PRIORITY_HIGH.
 pub const IO_PRIORITY_HIGH: u32 = 3;
 pub const MEMORY_PRIORITY_HIGH: u32 = 5;
+
+// ---------- helper apps the user can suspend while a game runs ----------
+
+/// The helper programs the optimizer may suspend while a game runs. Only exe
+/// names from this list are ever suspended, and the user can untick any of
+/// them. Anti-cheat services are never in this list and are refused by name.
+pub const HELPER_APPS: [HelperApp; 12] = [
+    HelperApp { id: "explorer", name: "Windows Explorer", group: HelperGroup::Explorer, exes: &["explorer.exe"] },
+    HelperApp { id: "chrome", name: "Google Chrome", group: HelperGroup::Browser, exes: &["chrome.exe"] },
+    HelperApp { id: "firefox", name: "Firefox", group: HelperGroup::Browser, exes: &["firefox.exe"] },
+    HelperApp { id: "edge", name: "Microsoft Edge", group: HelperGroup::Browser, exes: &["msedge.exe"] },
+    HelperApp { id: "opera", name: "Opera", group: HelperGroup::Browser, exes: &["opera.exe"] },
+    HelperApp { id: "brave", name: "Brave", group: HelperGroup::Browser, exes: &["brave.exe"] },
+    HelperApp {
+        id: "steam",
+        name: "Steam",
+        group: HelperGroup::Launcher,
+        exes: &["steam.exe", "steamwebhelper.exe", "steamservice.exe"],
+    },
+    HelperApp {
+        id: "epic",
+        name: "Epic Games Launcher",
+        group: HelperGroup::Launcher,
+        exes: &["EpicGamesLauncher.exe", "EpicWebHelper.exe"],
+    },
+    HelperApp { id: "battlenet", name: "Battle.net", group: HelperGroup::Launcher, exes: &["Battle.net.exe", "Agent.exe"] },
+    HelperApp {
+        id: "ea",
+        name: "EA app",
+        group: HelperGroup::Launcher,
+        exes: &["EADesktop.exe", "EABackgroundService.exe", "Origin.exe"],
+    },
+    HelperApp {
+        id: "ubisoft",
+        name: "Ubisoft Connect",
+        group: HelperGroup::Launcher,
+        exes: &["UbisoftConnect.exe", "upc.exe"],
+    },
+    HelperApp {
+        id: "gog",
+        name: "GOG Galaxy",
+        group: HelperGroup::Launcher,
+        exes: &["GalaxyClient.exe", "GalaxyClientService.exe"],
+    },
+];
+
+pub fn helper_app(id: &str) -> Option<&'static HelperApp> {
+    HELPER_APPS.iter().find(|a| a.id == id)
+}
+
+/// Helper app that owns this exe name (case-insensitive).
+pub fn helper_app_for_exe(exe: &str) -> Option<&'static HelperApp> {
+    HELPER_APPS
+        .iter()
+        .find(|a| a.exes.iter().any(|e| e.eq_ignore_ascii_case(exe)))
+}
+
+/// True when this game wants this helper app suspended (toggle on and app ticked).
+pub fn helper_selected(settings: &GameOptimizerSettings, id: &str) -> bool {
+    settings.suspend_helpers && !settings.helper_skip.iter().any(|s| s == id)
+}
+
+/// Anti-cheat and protection services. Noraway never suspends, trims or changes these.
+pub fn is_anticheat_process(name: &str) -> bool {
+    let n = name.trim().to_ascii_lowercase();
+    const EXACT: [&str; 5] = ["vgc.exe", "vgtray.exe", "xhunter1.exe", "pnkbstra.exe", "pnkbstrb.exe"];
+    if EXACT.contains(&n.as_str()) {
+        return true;
+    }
+    const PREFIXES: [&str; 8] = [
+        "easyanticheat",
+        "beservice",
+        "beclient",
+        "battleye",
+        "bedaisy",
+        "pnkbstr",
+        "nprotect",
+        "gameguard",
+    ];
+    PREFIXES.iter().any(|p| n.starts_with(p))
+}
+
+/// Windows processes that must never be trimmed or suspended.
+pub fn is_system_process(name: &str) -> bool {
+    let n = name.trim().to_ascii_lowercase();
+    const SKIP: [&str; 34] = [
+        "system",
+        "registry",
+        "memory compression",
+        "secure system",
+        "smss.exe",
+        "csrss.exe",
+        "wininit.exe",
+        "services.exe",
+        "lsass.exe",
+        "winlogon.exe",
+        "svchost.exe",
+        "dwm.exe",
+        "explorer.exe",
+        "sihost.exe",
+        "taskhostw.exe",
+        "fontdrvhost.exe",
+        "runtimebroker.exe",
+        "searchhost.exe",
+        "searchapp.exe",
+        "startmenuexperiencehost.exe",
+        "shellexperiencehost.exe",
+        "textinputhost.exe",
+        "applicationframehost.exe",
+        "lockapp.exe",
+        "systemsettings.exe",
+        "conhost.exe",
+        "dllhost.exe",
+        "spoolsv.exe",
+        "ctfmon.exe",
+        "audiodg.exe",
+        "msmpeng.exe",
+        "securityhealthservice.exe",
+        "nissrv.exe",
+        "sgrmbroker.exe",
+    ];
+    SKIP.contains(&n.as_str())
+}
+
+/// Safe process ids for one EmptyWorkingSet pass: no system process, no
+/// anti-cheat, no helper app, not Noraway, not the game itself, and nothing
+/// that is suspended right now.
+pub fn trim_pids(
+    processes: &[ProcessEntry],
+    own_pid: u32,
+    game_pids: &[u32],
+    suspended_pids: &[u32],
+) -> Vec<u32> {
+    let mut out = Vec::new();
+    for p in processes {
+        if p.pid <= 4 || p.pid == own_pid || game_pids.contains(&p.pid) || suspended_pids.contains(&p.pid) {
+            continue;
+        }
+        if is_system_process(&p.name) || is_anticheat_process(&p.name) || helper_app_for_exe(&p.name).is_some() {
+            continue;
+        }
+        if !out.contains(&p.pid) {
+            out.push(p.pid);
+        }
+    }
+    out
+}
+
+/// One-line PC kind for the screen (based on a battery being present).
+pub fn pc_kind_label(has_battery: bool) -> &'static str {
+    if has_battery { "Laptop" } else { "Desktop" }
+}
+
+// ---------- powercfg helpers ----------
+
+/// Extract the scheme GUID (32 lower-case hex chars) from `powercfg /getactivescheme` output.
+pub fn parse_powercfg_guid(output: &str) -> Option<String> {
+    for raw in output.split_whitespace() {
+        let cleaned: String = raw
+            .trim_matches(|c| c == '{' || c == '}' || c == ',' || c == ';' || c == '.')
+            .chars()
+            .filter(|c| *c != '-')
+            .collect();
+        if cleaned.len() == 32 && cleaned.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Some(normalize_plan_guid(&cleaned));
+        }
+    }
+    None
+}
+
+/// Dashed GUID text that `powercfg /setactive` accepts, or None for a bad value.
+pub fn format_plan_for_powercfg(hex: &str) -> Option<String> {
+    let h = normalize_plan_guid(hex);
+    if h.len() != 32 {
+        return None;
+    }
+    Some(format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32]))
+}
 
 // ---------- priority values ----------
 
@@ -142,6 +320,36 @@ pub fn normalize_optimizer_settings(raw: Option<&Value>) -> GameOptimizerSetting
             .and_then(Value::as_bool)
             .unwrap_or(base.lower_noraway),
         power_plan: r.get("powerPlan").and_then(Value::as_bool).unwrap_or(base.power_plan),
+        suspend_helpers: r
+            .get("suspendHelpers")
+            .and_then(Value::as_bool)
+            .unwrap_or(base.suspend_helpers),
+        helper_skip: {
+            let mut list: Vec<String> = Vec::new();
+            if let Some(arr) = r.get("helperSkip").and_then(Value::as_array) {
+                for v in arr {
+                    if let Some(id) = v.as_str() {
+                        if helper_app(id).is_some() && !list.iter().any(|s| s == id) {
+                            list.push(id.to_string());
+                        }
+                    }
+                }
+            }
+            list
+        },
+        trim_memory: r.get("trimMemory").and_then(Value::as_bool).unwrap_or(base.trim_memory),
+        net_tcp_nodelay: r
+            .get("netTcpNodelay")
+            .and_then(Value::as_bool)
+            .unwrap_or(base.net_tcp_nodelay),
+        net_disable_netbios: r
+            .get("netDisableNetbios")
+            .and_then(Value::as_bool)
+            .unwrap_or(base.net_disable_netbios),
+        net_disable_llmnr: r
+            .get("netDisableLlmnr")
+            .and_then(Value::as_bool)
+            .unwrap_or(base.net_disable_llmnr),
     }
 }
 
@@ -233,10 +441,50 @@ pub fn optimizer_actions(
             done: active && game.map(|g| g.lowered_own).unwrap_or(false),
         });
     }
+    if settings.suspend_helpers {
+        let n = if active { game.map(|g| g.helpers_suspended).unwrap_or(0) } else { 0 };
+        list.push(OptimizerActionItem {
+            label: if n > 0 {
+                format!("Helper apps suspended ({n} process{}); they resume when the game closes", if n == 1 { "" } else { "es" })
+            } else {
+                "Suspend the helper apps you ticked while the game runs (never anti-cheat)".to_string()
+            },
+            done: active && n > 0,
+        });
+    }
+    if settings.trim_memory {
+        let n = if active { game.map(|g| g.memory_trimmed).unwrap_or(0) } else { 0 };
+        list.push(OptimizerActionItem {
+            label: if n > 0 {
+                format!("Unused memory trimmed once at game start ({n} processes, EmptyWorkingSet)")
+            } else {
+                "Trim unused memory once when the game starts (EmptyWorkingSet)".to_string()
+            },
+            done: active && n > 0,
+        });
+    }
     if settings.power_plan {
         list.push(OptimizerActionItem {
             label: "Switch the Windows power plan to High performance".to_string(),
             done: active && game.map(|g| g.plan_changed).unwrap_or(false),
+        });
+    }
+    if settings.net_tcp_nodelay {
+        list.push(OptimizerActionItem {
+            label: "Lower TCP delay: set TcpNoDelay and TcpAckFrequency to 1 on every interface".to_string(),
+            done: active && game.map(|g| g.net_tcp).unwrap_or(false),
+        });
+    }
+    if settings.net_disable_netbios {
+        list.push(OptimizerActionItem {
+            label: "Disable NetBIOS over TCP/IP on every interface".to_string(),
+            done: active && game.map(|g| g.net_netbios).unwrap_or(false),
+        });
+    }
+    if settings.net_disable_llmnr {
+        list.push(OptimizerActionItem {
+            label: "Disable LLMNR name lookup".to_string(),
+            done: active && game.map(|g| g.net_llmnr).unwrap_or(false),
         });
     }
     list.push(OptimizerActionItem {
@@ -455,6 +703,13 @@ mod tests {
         assert!(base.io_memory);
         assert!(base.lower_noraway);
         assert!(!base.power_plan);
+        // Every extra action starts off: no silent changes.
+        assert!(!base.suspend_helpers);
+        assert!(base.helper_skip.is_empty());
+        assert!(!base.trim_memory);
+        assert!(!base.net_tcp_nodelay);
+        assert!(!base.net_disable_netbios);
+        assert!(!base.net_disable_llmnr);
 
         let raw = serde_json::json!({
             "enabled": false, "priority": "above-normal", "ioMemory": false, "lowerNoraway": false, "powerPlan": true
@@ -546,5 +801,78 @@ mod tests {
         assert_eq!(with_plan.actions.len(), 7);
         assert!(with_plan.actions.iter().any(|a| a.label.contains("power plan")));
         assert_eq!(phase_label(&with_plan), "Watching for Roblox");
+    }
+
+    #[test]
+    fn helper_apps_cover_the_requested_programs_and_can_be_unticked() {
+        let ids: Vec<&str> = HELPER_APPS.iter().map(|a| a.id).collect();
+        for want in ["explorer", "chrome", "firefox", "edge", "opera", "brave", "steam", "epic", "battlenet", "ea", "ubisoft", "gog"] {
+            assert!(ids.contains(&want), "missing helper {want}");
+        }
+        assert!(helper_app_for_exe("CHROME.EXE").is_some());
+        assert!(helper_app_for_exe("GalaxyClient.exe").is_some());
+        assert!(helper_app_for_exe("FortniteClient-Win64-Shipping.exe").is_none());
+        assert!(helper_app_for_exe("EasyAntiCheat.exe").is_none());
+
+        let mut g = GameOptimizerSettings::default();
+        assert!(!helper_selected(&g, "chrome"));
+        g.suspend_helpers = true;
+        assert!(helper_selected(&g, "chrome"));
+        g.helper_skip = vec!["chrome".to_string()];
+        assert!(!helper_selected(&g, "chrome"));
+        assert!(helper_selected(&g, "steam"));
+
+        // Saved helperSkip keeps only known helper ids, without duplicates.
+        let raw = serde_json::json!({
+            "suspendHelpers": true, "helperSkip": ["chrome", "chrome", "nope", 5, "steam"],
+            "trimMemory": true, "netTcpNodelay": true, "netDisableNetbios": true, "netDisableLlmnr": true
+        });
+        let n = normalize_optimizer_settings(Some(&raw));
+        assert!(n.suspend_helpers);
+        assert_eq!(n.helper_skip, vec!["chrome".to_string(), "steam".to_string()]);
+        assert!(n.trim_memory && n.net_tcp_nodelay && n.net_disable_netbios && n.net_disable_llmnr);
+        assert!(!n.power_plan);
+    }
+
+    #[test]
+    fn anti_cheat_and_system_processes_are_never_touched() {
+        for name in ["EasyAntiCheat.exe", "EasyAntiCheat_EOS.exe", "BEService.exe", "BEService_x64.exe", "BEClient_x64.exe", "vgc.exe", "PnkBstrA.exe", "BattlEye.exe"] {
+            assert!(is_anticheat_process(name), "{name} must be protected");
+        }
+        assert!(!is_anticheat_process("chrome.exe"));
+        let processes = vec![
+            entry(4, "System"),
+            entry(500, "lsass.exe"),
+            entry(501, "svchost.exe"),
+            entry(502, "explorer.exe"),
+            entry(503, "chrome.exe"),
+            entry(504, "EasyAntiCheat.exe"),
+            entry(505, "notepad.exe"),
+            entry(506, "FortniteClient-Win64-Shipping.exe"),
+            entry(507, "suspended.exe"),
+            entry(1000, "Noraway.exe"),
+        ];
+        let pids = trim_pids(&processes, 1000, &[506], &[507]);
+        assert_eq!(pids, vec![505]);
+        assert_eq!(pc_kind_label(true), "Laptop");
+        assert_eq!(pc_kind_label(false), "Desktop");
+    }
+
+    #[test]
+    fn powercfg_guid_parsing_and_formatting() {
+        let out = "Power Scheme GUID: 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c  (High performance)\r\n";
+        assert_eq!(parse_powercfg_guid(out).as_deref(), Some(POWER_PLAN_HIGH_PERFORMANCE));
+        assert_eq!(parse_powercfg_guid("no guid here"), None);
+        assert_eq!(
+            format_plan_for_powercfg(POWER_PLAN_HIGH_PERFORMANCE).as_deref(),
+            Some("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c")
+        );
+        assert_eq!(format_plan_for_powercfg("bad"), None);
+        let raw = serde_json::json!({
+            "pid": 7, "name": "x.exe", "powerPlanChanged": true, "originalPowerPlan": POWER_PLAN_HIGH_PERFORMANCE
+        });
+        let rec = normalize_pending_restore(Some(&raw), "fortnite").unwrap();
+        assert!(rec.power_plan_changed);
+        assert_eq!(rec.original_power_plan, POWER_PLAN_HIGH_PERFORMANCE);
     }
 }
