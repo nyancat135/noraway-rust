@@ -56,6 +56,11 @@
     def.crosshair.custom = def.crosshair.custom || {};
     def.crosshair.overlayScalePortrait = 1;
     def.crosshair.overlayScaleLandscape = 1;
+    // A reset also needs the phone and theme values, or the screens fail to draw.
+    def.profile = def.profile || 'Player';
+    def.phone = Object.assign({ uiScale: 1.0, gamingWatch: false }, def.phone || {});
+    def.theme = Object.assign({ style: 'dark', custom: Object.assign({}, CUSTOM_DEFAULTS), animations: true }, def.theme || {});
+    def.theme.custom = Object.assign({}, CUSTOM_DEFAULTS, def.theme.custom || {});
     return def;
   }
 
@@ -522,7 +527,12 @@
   tabsEl.addEventListener('click', function (ev) {
     var b = ev.target.closest ? ev.target.closest('button[data-tab]') : null;
     if (!b) return;
+    var prevTab = tab;
     tab = b.getAttribute('data-tab');
+    // A manual boost ends when you leave the Optimizer tab.
+    if (prevTab === 'optimizer' && tab !== 'optimizer' && boost.active && !boost.auto) {
+      stopBoost(false, false);
+    }
     var all = tabsEl.querySelectorAll('button[data-tab]');
     for (var i = 0; i < all.length; i++) {
       all[i].className = all[i].getAttribute('data-tab') === tab ? 'active' : '';
@@ -551,7 +561,7 @@
     inBackground = false;
     refreshOverlayAllowed();
     optimizerTick();
-    if (tab === 'crosshair') renderCrosshair();
+    if (tab === 'crosshair') refreshCrosshairScreen();
     else if (tab === 'optimizer') renderOptimizer();
   };
 
@@ -562,12 +572,14 @@
     if (!!state.crosshair.enabled !== next) {
       state.crosshair.enabled = next;
       save();
-      if (tab === 'crosshair') renderCrosshair();
+      if (tab === 'crosshair') refreshCrosshairScreen();
     }
   };
 
   window.onNativePause = function () {
     inBackground = true;
+    // A manual boost ends when the app goes to the background.
+    if (boost.active && !boost.auto) stopBoost(false, true);
     optimizerTick();
   };
 
@@ -643,6 +655,7 @@
     ? eval('(' + window.NORAWAY_SCREENS_SRC.toString() + ')')()
     : {};
   var renderCrosshair = __screens.renderCrosshair || function () {};
+  var refreshCrosshairScreen = __screens.refreshCrosshair || renderCrosshair;
   var renderOptimizer = __screens.renderOptimizer || function () {};
 
   // ---------- Optimizer tab (phone performance) ----------
@@ -667,10 +680,23 @@
     return n + ' B';
   }
 
+  // The overlay being on while Noraway is in the background is the closest
+  // signal to "a game is on screen" that Android gives a normal app.
   function gamingSignal() {
-    if (state.crosshair.enabled && overlayAllowed) return 'overlay on';
+    var overlayOn = !!(state.crosshair.enabled && overlayAllowed);
+    if (overlayOn && inBackground) return 'Gaming: overlay on, Noraway in background';
+    if (overlayOn) return 'Overlay on, Noraway open';
     if (inBackground) return 'Noraway in background';
     return '';
+  }
+
+  function gamingTime() {
+    return !!(state.crosshair.enabled && overlayAllowed && inBackground);
+  }
+
+  function updateTopSub() {
+    var el = document.getElementById('topSub');
+    if (el) el.textContent = boost.active ? 'Boost on · open Optimizer to stop' : 'Crosshair, optimizer and tools';
   }
 
   function startBoost(auto) {
@@ -695,6 +721,7 @@
       if (tab === 'optimizer') renderOptimizer();
     }, 500);
     if (tab === 'optimizer') renderOptimizer();
+    updateTopSub();
   }
 
   function stopBoost(autoOnly, silent) {
@@ -707,19 +734,25 @@
     pushOverlay();
     if (!silent) toast('Boost ended. Normal overlay updates are back.');
     if (tab === 'optimizer') renderOptimizer();
+    updateTopSub();
   }
 
   function optimizerTick() {
-    if (!state.phone.gamingWatch) {
-      if (boost.active && boost.auto) stopBoost(true, true);
-      return;
+    if (state.phone.gamingWatch) {
+      if (gamingTime()) {
+        if (!boost.active) startBoost(true);
+      } else if (boost.active && boost.auto) {
+        stopBoost(true, true);
+      }
+    } else if (boost.active && boost.auto) {
+      stopBoost(true, true);
     }
-    var sig = gamingSignal();
-    if (sig && !boost.active) startBoost(true);
-    else if (!sig && boost.active && boost.auto) stopBoost(true, true);
-    else if (tab === 'optimizer' && !boost.active) {
+    if (tab === 'optimizer' && !boost.active) {
       var e = document.getElementById('gameSignal');
-      if (e) e.textContent = sig || 'Not gaming';
+      if (e) {
+        var txt = gamingSignal() || 'Not gaming';
+        if (e.textContent !== txt) e.textContent = txt;
+      }
     }
   }
 
@@ -950,7 +983,23 @@
       applyScale();
       save();
     });
-    document.getElementById('resetState').addEventListener('click', function () {
+    var resetBtn = document.getElementById('resetState');
+    var resetTimer = 0;
+    resetBtn.addEventListener('click', function () {
+      // Ask first: the first tap arms the button, the second tap resets.
+      if (resetBtn.getAttribute('data-confirm') !== '1') {
+        resetBtn.setAttribute('data-confirm', '1');
+        resetBtn.textContent = 'Tap again to reset saved settings';
+        clearTimeout(resetTimer);
+        resetTimer = setTimeout(function () {
+          if (!document.body.contains(resetBtn)) return;
+          resetBtn.removeAttribute('data-confirm');
+          resetBtn.textContent = 'Reset saved settings';
+        }, 4000);
+        return;
+      }
+      resetBtn.removeAttribute('data-confirm');
+      clearTimeout(resetTimer);
       state = defaultState();
       state.crosshair.enabled = false;
       previewMode = 'game';
@@ -1005,5 +1054,5 @@
   applyScale();
   syncOverlay();
   render();
-  setInterval(optimizerTick, 1500);
+  setInterval(optimizerTick, 3000);
 })();

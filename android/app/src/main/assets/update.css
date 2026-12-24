@@ -13,4 +13,4 @@
 .update-bar.good { border-color: rgba(142, 230, 168, 0.4); border-left-color: var(--good); }
 .update-bar-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .update-bar-head b { font-size: 13px; }
-.update-bar .row .btn { flex: 1 1 auto; min-height: 40px; padding: 9px 12px; white-space: nowrap; }
+.update-bar .row .btn { flex: 1 1 auto; min-height: 44px; padding: 9px 12px; white-space: nowrap; }

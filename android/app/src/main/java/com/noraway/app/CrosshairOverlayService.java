@@ -74,9 +74,7 @@ public class CrosshairOverlayService extends Service {
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                     PixelFormat.TRANSLUCENT);
                 params.gravity = Gravity.TOP | Gravity.START;
-                DisplayMetrics dm = getResources().getDisplayMetrics();
-                params.x = Math.max(0, (dm.widthPixels - size) / 2);
-                params.y = Math.max(0, (dm.heightPixels - size) / 2);
+                centreParams();
                 wm.addView(view, params);
             }
             rawConfig = json == null ? "{}" : json;
@@ -131,6 +129,30 @@ public class CrosshairOverlayService extends Service {
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         applyConfig();
+        recentre();
+    }
+
+    /** Centre the overlay window with the current screen size in mind. */
+    private void centreParams() {
+        if (params == null) {
+            return;
+        }
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        params.x = Math.max(0, (dm.widthPixels - params.width) / 2);
+        params.y = Math.max(0, (dm.heightPixels - params.height) / 2);
+    }
+
+    /** Move the window back to the centre after the phone turns or changes size. */
+    private void recentre() {
+        if (wm == null || view == null || params == null) {
+            return;
+        }
+        try {
+            centreParams();
+            wm.updateViewLayout(view, params);
+        } catch (Exception e) {
+            // The window is gone or the window manager refused the update.
+        }
     }
 
     private void removeOverlay() {
