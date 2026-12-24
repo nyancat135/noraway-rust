@@ -8,17 +8,17 @@
 //! stay Offline and say so.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use noraway_core::engine::{Clock, RealClock};
+use noraway_core::clock::{Clock, RealClock};
+use noraway_core::pad_health::{battery_label, stick_axis, trigger_fraction};
 use noraway_core::types::PadButton;
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::core::w;
 
-use crate::runtime::{Command, GamepadsState, InputEvent, PadFamilyStat, Shared};
+use crate::runtime::{GamepadsState, PadFamilyStat, PadLive, Shared};
 
 static RESET: AtomicBool = AtomicBool::new(false);
 
@@ -46,9 +46,17 @@ struct XInputState {
     gamepad: XInputGamepad,
 }
 
-type FnXInputGetState = unsafe extern "system" fn(u32, *mut XInputState) -> u32;
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct XInputBattery {
+    battery_type: u8,
+    battery_level: u8,
+}
 
-fn load_xinput() -> Option<FnXInputGetState> {
+type FnXInputGetState = unsafe extern "system" fn(u32, *mut XInputState) -> u32;
+type FnXInputGetBattery = unsafe extern "system" fn(u32, u8, *mut XInputBattery) -> u32;
+
+fn load_xinput() -> Option<(FnXInputGetState, Option<FnXInputGetBattery>)> {
     for dll in [w!("xinput1_4.dll"), w!("xinput1_3.dll"), w!("xinput9_1_0.dll")] {
         unsafe {
             let module = match LoadLibraryW(dll) {
@@ -57,7 +65,9 @@ fn load_xinput() -> Option<FnXInputGetState> {
             };
             if let Some(proc) = GetProcAddress(module, windows::core::s!("XInputGetState")) {
                 let f: FnXInputGetState = std::mem::transmute(proc);
-                return Some(f);
+                let battery = GetProcAddress(module, windows::core::s!("XInputGetBatteryInformation"))
+                    .map(|p| std::mem::transmute::<unsafe extern "system" fn() -> isize, FnXInputGetBattery>(p));
+                return Some((f, battery));
             }
         }
     }
@@ -86,8 +96,20 @@ fn idx(button: PadButton) -> usize {
     PadButton::ALL.iter().position(|b| *b == button).unwrap_or(0)
 }
 
-/// Read one slot into a full 16-button state.
-unsafe fn read_pad(get_state: FnXInputGetState, slot: u32) -> Option<[bool; 16]> {
+/// One XInput slot: 16 button bits plus raw sticks and triggers.
+#[derive(Clone, Copy, Default)]
+struct RawPad {
+    pressed: [bool; 16],
+    left_trigger: u8,
+    right_trigger: u8,
+    lx: i16,
+    ly: i16,
+    rx: i16,
+    ry: i16,
+}
+
+/// Read one slot into a full 16-button state and the raw stick values.
+unsafe fn read_pad(get_state: FnXInputGetState, slot: u32) -> Option<RawPad> {
     let mut state = XInputState::default();
     if unsafe { get_state(slot, &mut state) } != 0 {
         return None;
@@ -98,7 +120,15 @@ unsafe fn read_pad(get_state: FnXInputGetState, slot: u32) -> Option<[bool; 16]>
     }
     pressed[idx(PadButton::Lt)] = state.gamepad.left_trigger > 128;
     pressed[idx(PadButton::Rt)] = state.gamepad.right_trigger > 128;
-    Some(pressed)
+    Some(RawPad {
+        pressed,
+        left_trigger: state.gamepad.left_trigger,
+        right_trigger: state.gamepad.right_trigger,
+        lx: state.gamepad.thumb_lx,
+        ly: state.gamepad.thumb_ly,
+        rx: state.gamepad.thumb_rx,
+        ry: state.gamepad.thumb_ry,
+    })
 }
 
 struct Tracker {
@@ -146,10 +176,10 @@ impl Tracker {
     }
 }
 
-pub fn spawn(shared: Arc<Mutex<Shared>>, tx: Sender<Command>) {
+pub fn spawn(shared: Arc<Mutex<Shared>>) {
     let _ = thread::Builder::new()
         .name("noraway-gamepad".to_string())
-        .spawn(move || run(shared, tx));
+        .spawn(move || run(shared));
 }
 
 fn report(shared: &Arc<Mutex<Shared>>, pads: Vec<String>, xbox: PadFamilyStat, playstation: PadFamilyStat) {
@@ -159,18 +189,21 @@ fn report(shared: &Arc<Mutex<Shared>>, pads: Vec<String>, xbox: PadFamilyStat, p
             pads,
             xbox,
             playstation,
+            pad: None,
         };
     }
 }
 
-fn run(shared: Arc<Mutex<Shared>>, tx: Sender<Command>) {
-    let Some(get_state) = load_xinput() else {
+fn run(shared: Arc<Mutex<Shared>>) {
+    let Some((get_state, get_battery)) = load_xinput() else {
         report(&shared, Vec::new(), PadFamilyStat::default(), PadFamilyStat::default());
         return;
     };
     let clock = RealClock::new();
     let mut xbox = Tracker::new();
     let mut ps = Tracker::new();
+    let mut battery_text = String::new();
+    let mut battery_tick: u32 = 0;
 
     loop {
         if RESET.swap(false, Ordering::SeqCst) {
@@ -179,52 +212,67 @@ fn run(shared: Arc<Mutex<Shared>>, tx: Sender<Command>) {
         }
         // Poll all four slots; the first connected pad drives buttons and stats.
         let mut pads: Vec<String> = Vec::new();
-        let mut first_state: Option<[bool; 16]> = None;
+        let mut first: Option<(u32, RawPad)> = None;
         for slot in 0..4u32 {
-            if let Some(pressed) = unsafe { read_pad(get_state, slot) } {
+            if let Some(raw) = unsafe { read_pad(get_state, slot) } {
                 pads.push(format!("Xbox controller (XInput slot {})", slot + 1));
-                if first_state.is_none() {
-                    first_state = Some(pressed);
+                if first.is_none() {
+                    first = Some((slot, raw));
                 }
             }
         }
+        // Battery: ask every ~2 seconds (125 polls of 16 ms) or when the pad connects.
+        if battery_tick == 0 {
+            battery_text = match (first.as_ref(), get_battery) {
+                (Some((slot, _)), Some(f)) => {
+                    let mut b = XInputBattery::default();
+                    if unsafe { f(*slot, 0, &mut b) } == 0 {
+                        battery_label(b.battery_type, b.battery_level)
+                    } else {
+                        String::new()
+                    }
+                }
+                _ => String::new(),
+            };
+        }
+        battery_tick = (battery_tick + 1) % 125;
         let now = clock.now_ms();
-        let mut events: Vec<(PadButton, bool)> = Vec::new();
-        let current = first_state.unwrap_or([false; 16]);
-        for (i, button) in PadButton::ALL.iter().enumerate() {
+        let current = first.as_ref().map(|(_, r)| r.pressed).unwrap_or([false; 16]);
+        for i in 0..PadButton::ALL.len() {
             if current[i] != xbox.pressed[i] {
-                events.push((*button, current[i]));
                 if current[i] {
                     xbox.note(now);
                 }
                 xbox.pressed[i] = current[i];
             }
         }
-        let xbox_stat = xbox.stat(now, first_state.is_some());
+        let xbox_stat = xbox.stat(now, first.is_some());
         let ps_stat = ps.stat(now, false);
+        let live = first.as_ref().map(|(slot, r)| PadLive {
+            name: format!("Xbox controller (XInput slot {})", slot + 1),
+            buttons: PadButton::ALL
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| r.pressed[*i])
+                .map(|(_, b)| *b)
+                .collect(),
+            left_x: stick_axis(r.lx),
+            left_y: stick_axis(r.ly),
+            right_x: stick_axis(r.rx),
+            right_y: stick_axis(r.ry),
+            left_trigger: trigger_fraction(r.left_trigger),
+            right_trigger: trigger_fraction(r.right_trigger),
+            battery: battery_text.clone(),
+        });
 
-        let capture = if let Ok(mut s) = shared.lock() {
+        if let Ok(mut s) = shared.lock() {
             s.gamepads = GamepadsState {
                 supported: true,
                 pads,
                 xbox: xbox_stat,
                 playstation: ps_stat,
+                pad: live,
             };
-            s.pad_capture
-        } else {
-            false
-        };
-        for (button, down) in events {
-            if down && capture {
-                if let Ok(mut s) = shared.lock() {
-                    if s.pad_capture {
-                        s.pad_capture_seq += 1;
-                        s.pad_capture_hit = Some((s.pad_capture_seq, button, true));
-                    }
-                }
-                continue;
-            }
-            let _ = tx.send(Command::Input(InputEvent::Pad { button, down }));
         }
         thread::sleep(Duration::from_millis(16));
     }

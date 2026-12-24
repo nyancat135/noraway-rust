@@ -314,7 +314,7 @@ impl NorawayApp {
         let enabled = xh.enabled;
         let overlay_ok = crate::platform::overlay_supported();
         let xh_hint = if overlay_ok {
-            "Always-on-top, transparent and click-through window in the center of the primary screen. It stays visible while you play in windowed or borderless mode."
+            "Always-on-top, transparent and click-through window in the center of the chosen screen (the primary screen by default). It stays visible while you play in windowed or borderless mode."
         } else {
             "The live overlay over other apps is in the Windows build and the Android app. This Linux build shows the preview only."
         };
@@ -333,6 +333,44 @@ impl NorawayApp {
             let on = this.state.crosshair.enabled;
             this.toast(cx, if on { "Crosshair overlay is on." } else { "Crosshair overlay is off." });
         }));
+        // Overlay monitor and show/hide key: useful while a game has focus.
+        let monitors = crate::platform::monitor_count().max(1);
+        let monitor_now = xh.overlay_monitor;
+        let mut monitor_row = div().flex().flex_row().flex_wrap().items_center().gap(px(5.0));
+        for i in 0..monitors.min(16) {
+            let active = monitor_now == i as u32;
+            let label = if i == 0 { format!("Monitor {} (primary)", i + 1) } else { format!("Monitor {}", i + 1) };
+            monitor_row = monitor_row.child(
+                btn_small(format!("xh-monitor-{i}"), label, !active).on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                    this.edit(cx, |s| s.crosshair.overlay_monitor = i as u32);
+                    this.toast(cx, format!("Crosshair overlay moved to monitor {}.", i + 1));
+                })),
+            );
+        }
+        let key_now = xh.overlay_hotkey.clone();
+        let mut hotkey_row = div().flex().flex_row().flex_wrap().items_center().gap(px(5.0));
+        hotkey_row = hotkey_row.child(
+            btn_small("xh-key-off", "Off", !key_now.is_empty()).on_click(cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                this.edit(cx, |s| s.crosshair.overlay_hotkey.clear());
+                this.toast(cx, "Overlay key is off. Use the switch above to show or hide the crosshair.");
+            })),
+        );
+        for key in noraway_core::keymap::OVERLAY_KEY_CHOICES {
+            let active = key_now == *key;
+            let key_owned = key.to_string();
+            hotkey_row = hotkey_row.child(
+                btn_small(format!("xh-key-{key}"), *key, !active).on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                    let key_owned = key_owned.clone();
+                    this.edit(cx, |s| s.crosshair.overlay_hotkey = key_owned.clone());
+                    this.toast(cx, format!("{key_owned} hides and shows the crosshair overlay."));
+                })),
+            );
+        }
+        let hotkey_line = if key_now.is_empty() {
+            "No overlay key. Pick one to hide or show the crosshair without leaving the game.".to_string()
+        } else {
+            format!("Press {key_now} in any window to hide or show the crosshair. The switch above and the saved setting change with it. Windows only; the key works while the game has focus.")
+        };
         let toggle_box = div()
             .flex()
             .flex_col()
@@ -356,7 +394,13 @@ impl NorawayApp {
                             .text_color(c(MUTED))
                             .child(format!("{} · {} · {}%", cfg.shape_label(), cfg.color.to_uppercase(), (cfg.opacity * 100.0).round() as i64)),
                     ),
-            );
+            )
+            .when(overlay_ok, |d| {
+                d.child(divider())
+                    .child(div().flex().flex_col().gap(px(5.0)).child(label("OVERLAY MONITOR")).child(monitor_row))
+                    .child(div().flex().flex_col().gap(px(5.0)).child(label("HIDE / SHOW KEY IN GAME")).child(hotkey_row))
+                    .child(div().text_size(px(11.5)).text_color(c(MUTED)).line_height(px(17.0)).child(hotkey_line))
+            });
         let ban_note = note_box(
             "Ban risk — read this: a crosshair overlay can break the rules of competitive games and can lead to a ban. No app can promise that an overlay is undetectable. Anti-cheat software may still detect or block it, and games in exclusive fullscreen can cover it (use windowed or borderless mode). Noraway only draws a picture in its own transparent window above the screen. Use it at your own risk.",
             WARN,
@@ -688,7 +732,7 @@ impl NorawayApp {
                 )
         };
         let overlay_note_1 = if overlay_ok {
-            "Real overlay window: Noraway opens a separate transparent window without a frame. It is always on top, never takes focus, ignores the mouse and keyboard (clicks and keys go through to the game) and has no taskbar button. It sits in the center of the primary screen. Exclusive fullscreen games can still cover it; use windowed or borderless fullscreen."
+            "Real overlay window: Noraway opens a separate transparent window without a frame. It is always on top, never takes focus, ignores the mouse and keyboard (clicks and keys go through to the game) and has no taskbar button. It sits in the center of the chosen screen (the primary screen by default). Exclusive fullscreen games can still cover it; use windowed or borderless fullscreen."
         } else {
             "No live overlay window in the Linux build: the crosshair screen shows the live preview only. The real overlay over other apps is in the Windows build and in the Android app (with the overlay permission)."
         };

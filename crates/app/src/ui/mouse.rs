@@ -1,7 +1,9 @@
-//! Mouse screen: mouse picture with assignable buttons, devices card and live activity.
+//! Mouse screen: mouse picture, devices card, performance goal, built-in mouse
+//! tests and live activity.
 
 use gpui::prelude::*;
 use gpui::*;
+use noraway_core::device_tests::{click_test_text, polling_rate_goal_line, polling_rate_text};
 use noraway_core::format::{format_gap, format_int, format_rate};
 use noraway_core::types::*;
 
@@ -9,178 +11,11 @@ use super::theme::*;
 use super::widgets::*;
 use super::NorawayApp;
 
-const CHIPS: [(&str, &str); 7] = [
-    ("WheelUp", "Wheel up"),
-    ("LeftClick", "Left click"),
-    ("Mouse5", "Mouse 5"),
-    ("Mouse4", "Mouse 4"),
-    ("RightClick", "Right click"),
-    ("MiddleClick", "Middle click"),
-    ("WheelDown", "Wheel down"),
-];
-
-fn chip_label(trigger: &str) -> &'static str {
-    CHIPS.iter().find(|(t, _)| *t == trigger).map(|(_, l)| *l).unwrap_or("Mouse button")
-}
-
 impl NorawayApp {
-    fn assigned_preset(&self, trigger: &str) -> Option<&Preset> {
-        self.state
-            .presets
-            .iter()
-            .find(|p| p.trigger.kind == TriggerKind::Mouse && p.trigger.code == trigger)
-    }
-
-    fn assign_chip(&mut self, trigger: &str, preset_id: &str, cx: &mut Context<Self>) {
-        let label = chip_label(trigger);
-        if preset_id.is_empty() {
-            if let Some(cur) = self.assigned_preset(trigger).cloned() {
-                let name = cur.name.clone();
-                self.update_preset(&cur.id, cx, |p| p.trigger = PresetTrigger::key(""));
-                self.toast(cx, format!("{label} cleared from {name}"));
-            }
-            self.open_chip = None;
-            cx.notify();
-            return;
-        }
-        let Some(preset) = self.state.presets.iter().find(|p| p.id == preset_id).cloned() else {
-            return;
-        };
-        let name = preset.name.clone();
-        self.open_chip = None;
-        self.update_preset(preset_id, cx, |p| p.trigger = PresetTrigger::mouse(trigger));
-        self.toast(cx, format!("{name} now starts with {label}"));
-    }
-
-    fn mouse_chip(&mut self, trigger: &'static str, cx: &mut Context<Self>) -> AnyElement {
-        let label = chip_label(trigger);
-        let preset = self.assigned_preset(trigger).cloned();
-        let open = self.open_chip.as_deref() == Some(trigger);
-        let sub = match &preset {
-            Some(p) => format!("→ {}", p.name),
-            None => "Assign macro".to_string(),
-        };
-        let tr = trigger.to_string();
-        let button = div()
-            .id(format!("mouse-chip-{trigger}"))
-            .flex()
-            .flex_col()
-            .items_start()
-            .gap(px(2.0))
-            .w(px(178.0))
-            .px(px(13.0))
-            .py(px(9.0))
-            .rounded(px(12.0))
-            .bg(if preset.is_some() { ca(GOOD, 0.07) } else { c(CARD_2) })
-            .border_1()
-            .border_color(if open { c(ACCENT) } else if preset.is_some() { ca(GOOD, 0.4) } else { c(BORDER) })
-            .cursor_pointer()
-            .hover(|s| s.border_color(c(0x4a4b55)))
-            .child(div().text_size(px(12.5)).font_weight(FontWeight::BOLD).child(label))
-            .child(
-                div()
-                    .text_size(px(11.0))
-                    .when(preset.is_some(), |d| d.text_color(c(GOOD)))
-                    .when(preset.is_none(), |d| d.text_color(c(DIM)))
-                    .truncate()
-                    .child(sub),
-            )
-            .on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
-                let tr = tr.clone();
-                this.open_chip = if this.open_chip.as_deref() == Some(tr.as_str()) { None } else { Some(tr) };
-                cx.notify();
-            }));
-
-        let tray: AnyElement = if open {
-            let mut tray = div()
-                .flex()
-                .flex_col()
-                .gap(px(2.0))
-                .w(px(210.0))
-                .p(px(8.0))
-                .rounded(px(12.0))
-                .bg(c(0x101114))
-                .border_1()
-                .border_color(c(BORDER))
-                .shadow_lg()
-                .child(
-                    div()
-                        .px(px(8.0))
-                        .py(px(5.0))
-                        .text_size(px(10.5))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(c(DIM))
-                        .child(format!("Use {label} as trigger for")),
-                );
-            let presets = self.state.presets.clone();
-            for p in presets {
-                let here = p.trigger.kind == TriggerKind::Mouse && p.trigger.code == trigger;
-                let pid = p.id.clone();
-                let tr2 = trigger.to_string();
-                tray = tray.child(
-                    div()
-                        .id(format!("chip-pick-{trigger}-{}", p.id))
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(8.0))
-                        .px(px(8.0))
-                        .py(px(6.0))
-                        .rounded(px(8.0))
-                        .text_size(px(12.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .cursor_pointer()
-                        .when(here, |d| d.bg(c(0x23242b)))
-                        .hover(|s| s.bg(c(HOVER)))
-                        .child(p.name.clone())
-                        .when(here, |d| d.child(div().text_color(c(GOOD)).child("✓")))
-                        .on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
-                            let pid = pid.clone();
-                            let tr2 = tr2.clone();
-                            this.assign_chip(&tr2, &pid, cx);
-                        })),
-                );
-            }
-            if let Some(p) = &preset {
-                let name = p.name.clone();
-                let tr3 = trigger.to_string();
-                tray = tray.child(
-                    div()
-                        .id(format!("chip-clear-{trigger}"))
-                        .flex()
-                        .items_center()
-                        .px(px(8.0))
-                        .py(px(6.0))
-                        .rounded(px(8.0))
-                        .mt(px(3.0))
-                        .border_t_1()
-                        .border_color(c(BORDER_SOFT))
-                        .text_size(px(12.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(c(DANGER))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(c(HOVER)))
-                        .child(format!("Clear trigger (was {name})"))
-                        .on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
-                            let tr3 = tr3.clone();
-                            this.assign_chip(&tr3, "", cx);
-                        })),
-                );
-            }
-            tray.into_any_element()
-        } else {
-            div().into_any_element()
-        };
-
-        div().flex().flex_col().gap(px(6.0)).child(button).child(tray).into_any_element()
-    }
-
     pub fn mouse_screen(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let mouse = self.state.mouse.clone();
-        let host_enabled = self.shared.host.enabled;
         let mon = self.shared.monitor.clone();
         let mouse_connected = mon.source.is_raw();
-        let assigned_count = CHIPS.iter().filter(|(t, _)| self.assigned_preset(t).is_some()).count();
         let mice: Vec<InputDevice> = mon.devices.iter().filter(|d| d.kind == DeviceKind::Mouse).cloned().collect();
         let detected = mice.iter().find(|d| d.active).or_else(|| mice.first()).cloned();
 
@@ -214,15 +49,6 @@ impl NorawayApp {
             .child(dot(if mouse_connected { GOOD } else { DIM }, 6.0))
             .child(if mouse_connected { "Raw input device" } else { "Raw input not running" });
         let card_head = div().flex().items_center().justify_between().gap(px(12.0)).child(title_block).child(helper_chip);
-
-        let mut left_col = div().flex().flex_col().gap(px(10.0)).items_end().w(px(210.0));
-        for t in ["WheelUp", "LeftClick", "Mouse5"] {
-            left_col = left_col.child(self.mouse_chip(t, cx));
-        }
-        let mut right_col = div().flex().flex_col().gap(px(10.0)).items_start().w(px(210.0));
-        for t in ["Mouse4", "RightClick", "MiddleClick"] {
-            right_col = right_col.child(self.mouse_chip(t, cx));
-        }
 
         let art = div()
             .w(px(120.0))
@@ -279,78 +105,18 @@ impl NorawayApp {
             .bg(c(INSET))
             .border_1()
             .border_color(c(BORDER_SOFT))
-            .child(left_col)
-            .child(art)
-            .child(right_col);
+            .child(art);
 
-        let bottom_chip = div().flex().justify_center().mt(px(4.0)).child(self.mouse_chip("WheelDown", cx));
-
-        let mut mode_seg = seg_group();
-        for mode in [MouseMode::Performance, MouseMode::Macros] {
-            let active = mouse.mode == mode;
-            mode_seg = mode_seg.child(seg_item(format!("mouse-mode-{}", mode.label()), mode.label(), active).on_click(
-                cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
-                    this.edit(cx, |s| s.mouse.mode = mode);
-                }),
-            ));
-        }
-        let mode_row = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(12.0))
-            .mt(px(12.0))
-            .child(mode_seg)
-            .child(div().text_size(px(11.5)).text_color(c(DIM)).child(format!("{assigned_count} of {} mouse buttons run a macro", CHIPS.len())));
-
-        let mode_note: AnyElement = if mouse.mode == MouseMode::Performance {
-            note_box(
-                "Device performance is set in your mouse software. Report rate, debounce time and trigger travel live in the mouse firmware (for example Logitech G HUB → Sensitivity → Report Rate). Noraway cannot change them. It measures the rate that really arrives and shows it in Live activity and on Noraway speed.",
-                MUTED,
-            )
-            .into_any_element()
-        } else {
-            note_box(
-                "How mouse macros start: click Assign macro on a button and choose a preset. That preset then starts when you press the mouse button, in the app or in a focused game. F10 stops all macros. Left click, right click and wheel triggers are skipped while Noraway itself is the focused app so normal clicking in the app keeps working.",
-                MUTED,
-            )
-            .into_any_element()
-        };
-
-        let toggle_label = if host_enabled { "Disable macros" } else { "Enable macros" };
-        let enable_btn = if host_enabled { btn_ghost("mouse-toggle", toggle_label) } else { btn_primary("mouse-toggle", toggle_label) }.on_click(
-            cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
-                this.set_macros_enabled(cx, !host_enabled);
-            }),
+        let device_note = note_box(
+            "Device performance is set in your mouse software. Report rate, debounce time and trigger travel live in the mouse firmware (for example Logitech G HUB → Sensitivity → Report Rate). Noraway cannot change them. It measures the rate that really arrives and shows it in Live activity and on Noraway speed.",
+            MUTED,
         );
-        let status_row = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .mt(px(12.0))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(dot(if host_enabled { GOOD } else { DIM }, 7.0))
-                    .child(
-                        div()
-                            .text_size(px(12.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(if host_enabled { "Macros enabled" } else { "Macros disabled" }),
-                    ),
-            )
-            .child(enable_btn);
 
         let left_card = card()
             .flex_1().min_w(px(0.0))
             .child(card_head)
             .child(stage)
-            .child(bottom_chip)
-            .child(mode_row)
-            .child(div().mt(px(12.0)).child(mode_note))
-            .child(status_row);
+            .child(div().mt(px(12.0)).child(device_note));
 
         // ----- right column: devices -----
         let mut device_list = div().flex().flex_col().gap(px(5.0)).mt(px(10.0));
@@ -429,15 +195,6 @@ impl NorawayApp {
             this.edit(cx, |s| s.mouse.requested_rate_hz = hz);
             this.toast(cx, format!("{hz} Hz saved as requested rate. Noraway cannot change mouse hardware."));
         }));
-        let raw_toggle = toggle(
-            "raw-button-input",
-            "Raw button input",
-            Some("Count each raw mouse button report in Live activity and let button triggers fire from raw reports.".into()),
-            mouse.raw_button_input,
-        )
-        .on_click(cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
-            this.edit(cx, |s| s.mouse.raw_button_input = !s.mouse.raw_button_input);
-        }));
 
         let stat_box = |l: &'static str, v: String| {
             div()
@@ -480,7 +237,7 @@ impl NorawayApp {
                 ),
                 MUTED,
             )),
-        ).child(div().mt(px(12.0)).child(raw_toggle)).child(divider()).child(section("Live activity", None)).child(
+        ).child(divider()).child(section("Live activity", None)).child(
             div()
                 .flex()
                 .flex_row()
@@ -497,13 +254,94 @@ impl NorawayApp {
                 .child(live_note),
         );
 
+        // ----- mouse tests: polling rate check and double-click test -----
+        let click = self.shared.click_test.clone();
+        let win_raw = cfg!(windows) && mon.source.is_raw();
+        let poll_text = if win_raw {
+            polling_rate_text(mon.mouse_polling_hz, mon.mouse_polling_samples)
+        } else if mon.source.is_raw() {
+            "The polling rate check reads Raw Input on Windows. On Linux the live rate is shown on Noraway speed.".to_string()
+        } else {
+            "No input source yet. Move the mouse on Windows to measure the report rate.".to_string()
+        };
+        let poll_goal = if win_raw {
+            polling_rate_goal_line(mon.mouse_polling_hz, mouse.requested_rate_hz)
+        } else {
+            format!("Saved rate goal: {} Hz.", mouse.requested_rate_hz)
+        };
+        let click_badge = if click.double_hits > 0 {
+            badge(format!("{} DOUBLE HIT{}", click.double_hits, if click.double_hits == 1 { "" } else { "S" }), WARN)
+        } else if click.presses >= 5 {
+            badge("NO DOUBLE HITS", GOOD)
+        } else {
+            badge("PRESS LEFT CLICK", MUTED)
+        };
+        let tests_card = card()
+            .mt(px(16.0))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(h2("Mouse tests"))
+                    .child(
+                        btn_small("mouse-tests-reset", "Reset tests", true).on_click(cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                            this.runtime.send(crate::runtime::Command::ResetDeviceTests);
+                            this.toast(cx, "Mouse tests reset. Move the mouse, then click to test again.");
+                        })),
+                    ),
+            )
+            .child(section("Polling rate check", Some("from raw report timing".into())))
+            .child(
+                div()
+                    .p(px(12.0))
+                    .rounded(px(12.0))
+                    .bg(c(INSET))
+                    .border_1()
+                    .border_color(c(BORDER_SOFT))
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(div().text_size(px(15.0)).font_weight(FontWeight::BOLD).child(poll_text))
+                    .child(div().text_size(px(11.5)).text_color(c(MUTED)).child(poll_goal))
+                    .child(div().text_size(px(11.0)).text_color(c(DIM)).line_height(px(16.0)).child("Move the mouse in circles for a second. Noraway measures the gaps between the mouse reports; the middle value gives the rate. Windows and USB add small jitter, so the number can be a little off.")),
+            )
+            .child(section("Double-click test", None))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(8.0))
+                    .child(stat_box("PRESSES", format_int(click.presses as f64)))
+                    .child(stat_box("DOUBLE HITS", format_int(click.double_hits as f64))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(8.0))
+                    .mt(px(8.0))
+                    .child(stat_box("SHORTEST GAP", click.shortest_gap_ms.map(|v| format!("{v:.0} ms")).unwrap_or_else(|| "—".to_string())))
+                    .child(stat_box("SHORTEST PRESS", click.shortest_press_ms.map(|v| format!("{v:.0} ms")).unwrap_or_else(|| "—".to_string()))),
+            )
+            .child(
+                div()
+                    .mt(px(10.0))
+                    .flex()
+                    .items_start()
+                    .gap(px(8.0))
+                    .child(click_badge)
+                    .child(div().flex_1().min_w(px(0.0)).text_size(px(11.5)).text_color(c(MUTED)).line_height(px(17.0)).child(click_test_text(&click))),
+            )
+            .child(div().mt(px(8.0)).text_size(px(11.0)).text_color(c(DIM)).line_height(px(16.0)).child("Press left click about 10 times at a normal speed. A double hit means two presses came under 40 ms apart with a release in between, and the first press was shorter than 80 ms. That looks like one click sent twice by a worn switch. Nothing is changed on the mouse. Reset tests clears both tests."));
+
         div()
             .flex()
             .flex_row()
             .items_start()
             .gap(px(16.0))
             .child(left_card)
-            .child(div().flex().flex_col().w(px(430.0)).flex_shrink_0().child(devices_card).child(performance_card))
+            .child(div().flex().flex_col().w(px(430.0)).flex_shrink_0().child(devices_card).child(performance_card).child(tests_card))
             .into_any_element()
     }
 }

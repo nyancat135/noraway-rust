@@ -12,37 +12,15 @@ pub const KEY_NAMES: &[&str] = &[
     "Add", "Subtract", "Decimal", "Divide", "Pause", "PrintScreen", "NumLock", "ScrollLock",
 ];
 
-/// Keys that can be chosen for macro actions (no F10: that is the stop key).
-pub const MACRO_KEY_CHOICES: &[&str] = &[
-    "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S",
-    "T", "U", "V", "W", "X", "Y", "Z", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "Space",
-    "Enter", "Tab", "Escape", "Shift", "Ctrl", "Alt", "Up", "Down", "Left", "Right", "F1", "F2",
-    "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F11", "F12", "Pause", "PrintScreen",
-];
-
-pub const STOP_KEY: &str = "F10";
-pub const VK_F10: u32 = 0x79;
-
-/// Keys the user can choose to turn macros on and off. F10 is always the stop
-/// key and is not in this list.
-pub const TOGGLE_KEY_CHOICES: &[&str] = &[
+/// Keys the user can choose to hide or show the crosshair overlay in game.
+pub const OVERLAY_KEY_CHOICES: &[&str] = &[
     "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F11", "F12",
 ];
 
-/// True when `name` can be used as the macro on/off toggle key.
-pub fn toggle_key_valid(name: &str) -> bool {
-    TOGGLE_KEY_CHOICES.iter().any(|k| *k == name)
+/// True when `name` can be used as the overlay show/hide key.
+pub fn overlay_key_valid(name: &str) -> bool {
+    OVERLAY_KEY_CHOICES.iter().any(|k| *k == name)
 }
-
-pub const MOUSE_TRIGGER_NAMES: &[&str] = &[
-    "LeftClick",
-    "RightClick",
-    "MiddleClick",
-    "Mouse4",
-    "Mouse5",
-    "WheelUp",
-    "WheelDown",
-];
 
 /// Key name -> Windows virtual-key code.
 pub fn key_name_to_vk(name: &str) -> Option<u32> {
@@ -195,7 +173,7 @@ pub fn vk_to_key_name(vk: u32) -> Option<&'static str> {
     Some(name)
 }
 
-/// Trigger key names use the generic name: ShiftLeft / RShift / 0xA0 ... -> "Shift".
+/// Key names use the generic name: ShiftLeft / RShift / 0xA0 ... -> "Shift".
 pub fn normalize_key_name(name: &str) -> &str {
     match name {
         "LShift" | "RShift" | "ShiftLeft" | "ShiftRight" | "Shift" => "Shift",
@@ -203,10 +181,6 @@ pub fn normalize_key_name(name: &str) -> &str {
         "LAlt" | "RAlt" | "AltLeft" | "AltRight" | "Alt" => "Alt",
         other => other,
     }
-}
-
-pub fn is_mouse_trigger_name(name: &str) -> bool {
-    MOUSE_TRIGGER_NAMES.contains(&name)
 }
 
 #[cfg(test)]
@@ -223,24 +197,16 @@ mod tests {
     }
 
     #[test]
-    fn toggle_key_choices_are_real_keys_and_never_f10() {
-        for key in TOGGLE_KEY_CHOICES {
+    fn overlay_keys_are_real_keys() {
+        for key in OVERLAY_KEY_CHOICES {
             assert!(key_name_to_vk(key).is_some(), "{key} has no vk");
-            assert!(toggle_key_valid(key));
+            assert!(overlay_key_valid(key));
         }
-        assert!(!toggle_key_valid("F10"));
-        assert!(!toggle_key_valid(""));
-        assert!(!toggle_key_valid("NotAKey"));
-        for key in TOGGLE_KEY_CHOICES {
-            let vk = key_name_to_vk(key).unwrap();
-            assert_ne!(vk, VK_F10);
-        }
-    }
-
-    #[test]
-    fn f10_is_stop_key() {
-        assert_eq!(key_name_to_vk(STOP_KEY), Some(VK_F10));
-        assert_eq!(vk_to_key_name(VK_F10), Some("F10"));
+        assert!(overlay_key_valid("F8"));
+        assert!(overlay_key_valid("F9"));
+        assert!(!overlay_key_valid("F10"));
+        assert!(!overlay_key_valid(""));
+        assert!(!overlay_key_valid("A"));
     }
 
     #[test]

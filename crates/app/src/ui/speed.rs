@@ -153,7 +153,6 @@ impl NorawayApp {
         let mon = self.shared.monitor.clone();
         let speed = self.shared.speed.clone();
         let gamepads = self.shared.gamepads.clone();
-        let host_enabled = self.shared.host.enabled;
         let target: f32 = if self.state.optimize { SAMPLING_TARGET_OPTIMIZED as f32 } else { self.state.mouse.requested_rate_hz as f32 };
         let source_label = if mon.source.is_raw() {
             "measured from raw input (one event per device report)"
@@ -347,13 +346,7 @@ impl NorawayApp {
                     .items_center()
                     .gap(px(12.0))
                     .mt(px(12.0))
-                    .child(revert_btn)
-                    .child(
-                        div()
-                            .text_size(px(11.5))
-                            .text_color(c(DIM))
-                            .child(if host_enabled { "Macros are enabled." } else { "Macros are disabled." }),
-                    ),
+                    .child(revert_btn),
             );
 
         // ----- right column -----
@@ -429,7 +422,7 @@ impl NorawayApp {
                 "Idle"
             }
         };
-        let pad_status = |connected: bool, rate: f32, has_event: bool| -> &'static str {
+        let pad_status = |connected: bool, _rate: f32, has_event: bool| -> &'static str {
             if !connected {
                 "Offline"
             } else if has_event {

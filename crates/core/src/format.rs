@@ -1,19 +1,6 @@
-//! Text helpers shared by the UI: labels, trigger descriptions, number formats.
+//! Text helpers shared by the UI: labels and number formats.
 
-use crate::engine::EmittedAction;
-use crate::types::{MacroMouseButton, PadButton, PresetTrigger, RateStat, TriggerKind};
-
-pub fn mouse_button_label(button: MacroMouseButton) -> &'static str {
-    match button {
-        MacroMouseButton::Left => "Left click",
-        MacroMouseButton::Right => "Right click",
-        MacroMouseButton::Middle => "Middle click",
-        MacroMouseButton::X1 => "Mouse 4",
-        MacroMouseButton::X2 => "Mouse 5",
-        MacroMouseButton::WheelUp => "Wheel up",
-        MacroMouseButton::WheelDown => "Wheel down",
-    }
-}
+use crate::types::{PadButton, RateStat};
 
 pub fn pad_label(button: PadButton) -> &'static str {
     match button {
@@ -34,97 +21,6 @@ pub fn pad_label(button: PadButton) -> &'static str {
         PadButton::Left => "D-pad left",
         PadButton::Right => "D-pad right",
     }
-}
-
-/// Default keyboard key sent in place of a pad button (SendInput cannot send pad buttons).
-pub fn pad_default_key(button: PadButton) -> &'static str {
-    match button {
-        PadButton::A => "F",
-        PadButton::B => "Escape",
-        PadButton::X => "R",
-        PadButton::Y => "G",
-        PadButton::Lb => "Q",
-        PadButton::Rb => "E",
-        PadButton::Lt => "",
-        PadButton::Rt => "",
-        PadButton::Back => "M",
-        PadButton::Start => "Tab",
-        PadButton::Ls => "Shift",
-        PadButton::Rs => "C",
-        PadButton::Up => "Up",
-        PadButton::Down => "Down",
-        PadButton::Left => "Left",
-        PadButton::Right => "Right",
-    }
-}
-
-/// Mouse trigger name ("Mouse4", "WheelUp") -> action mouse name.
-pub fn trigger_to_mouse(name: &str) -> Option<MacroMouseButton> {
-    match name {
-        "LeftClick" => Some(MacroMouseButton::Left),
-        "RightClick" => Some(MacroMouseButton::Right),
-        "MiddleClick" => Some(MacroMouseButton::Middle),
-        "Mouse4" => Some(MacroMouseButton::X1),
-        "Mouse5" => Some(MacroMouseButton::X2),
-        "WheelUp" => Some(MacroMouseButton::WheelUp),
-        "WheelDown" => Some(MacroMouseButton::WheelDown),
-        _ => None,
-    }
-}
-
-pub fn mouse_to_trigger(button: MacroMouseButton) -> &'static str {
-    match button {
-        MacroMouseButton::Left => "LeftClick",
-        MacroMouseButton::Right => "RightClick",
-        MacroMouseButton::Middle => "MiddleClick",
-        MacroMouseButton::X1 => "Mouse4",
-        MacroMouseButton::X2 => "Mouse5",
-        MacroMouseButton::WheelUp => "WheelUp",
-        MacroMouseButton::WheelDown => "WheelDown",
-    }
-}
-
-pub fn describe_emitted(a: &EmittedAction) -> String {
-    match a {
-        EmittedAction::Key { key, down } => {
-            format!("Key {key} {}", if *down { "down" } else { "up" })
-        }
-        EmittedAction::Mouse { button, down } => format!(
-            "Mouse {} {}",
-            mouse_button_label(*button),
-            if *down { "down" } else { "up" }
-        ),
-        EmittedAction::Move { dx, dy } => format!("Move {dx}, {dy} px"),
-        EmittedAction::Pad {
-            button,
-            key,
-            down,
-        } => format!(
-            "Pad {} → key {key} {}",
-            pad_label(*button),
-            if *down { "down" } else { "up" }
-        ),
-    }
-}
-
-pub fn describe_trigger(t: &PresetTrigger) -> String {
-    if t.code.is_empty() {
-        return "Not set".to_string();
-    }
-    if t.kind == TriggerKind::Mouse {
-        let label = match t.code.as_str() {
-            "LeftClick" => "Left click",
-            "RightClick" => "Right click",
-            "MiddleClick" => "Middle click",
-            "Mouse4" => "Mouse 4",
-            "Mouse5" => "Mouse 5",
-            "WheelUp" => "Wheel up",
-            "WheelDown" => "Wheel down",
-            _ => t.code.as_str(),
-        };
-        return label.to_string();
-    }
-    t.code.clone()
 }
 
 pub fn format_int<T: Into<f64>>(n: T) -> String {
@@ -188,9 +84,8 @@ mod tests {
     }
 
     #[test]
-    fn describes_triggers() {
-        assert_eq!(describe_trigger(&PresetTrigger::mouse("Mouse4")), "Mouse 4");
-        assert_eq!(describe_trigger(&PresetTrigger::key("S")), "S");
-        assert_eq!(describe_trigger(&PresetTrigger::key("")), "Not set");
+    fn pad_labels_are_readable() {
+        assert_eq!(pad_label(PadButton::A), "A");
+        assert_eq!(pad_label(PadButton::Up), "D-pad up");
     }
 }

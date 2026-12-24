@@ -238,6 +238,8 @@ pub fn create_default_crosshair() -> CrosshairState {
         selected_id: "ch-dot-white".to_string(),
         custom: default_custom_crosshair(),
         preview: CrosshairPreviewMode::Game,
+        overlay_monitor: 0,
+        overlay_hotkey: "F8".to_string(),
     }
 }
 
@@ -321,6 +323,17 @@ pub fn migrate_crosshair(raw: Option<&Value>) -> CrosshairState {
             .get("preview")
             .and_then(|v| serde_json::from_value::<CrosshairPreviewMode>(v.clone()).ok())
             .unwrap_or(base.preview),
+        overlay_monitor: r
+            .get("overlayMonitor")
+            .and_then(Value::as_u64)
+            .map(|v| v.min(16) as u32)
+            .unwrap_or(base.overlay_monitor),
+        overlay_hotkey: match r.get("overlayHotkey").and_then(Value::as_str) {
+            Some(v) if v.is_empty() => String::new(),
+            Some(v) if crate::keymap::overlay_key_valid(v) => v.to_string(),
+            Some(_) => base.overlay_hotkey.clone(),
+            None => base.overlay_hotkey.clone(),
+        },
     }
 }
 

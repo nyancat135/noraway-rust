@@ -1,21 +1,26 @@
 //! Shared logic of Noraway (Rust edition).
 //!
-//! This crate holds the data model, the macro engine, the crosshair presets
-//! and the optimizer rules. It has no UI code and makes no Windows calls, so
-//! every part of it can be unit tested on any system.
+//! This crate holds the data model, the crosshair presets and the optimizer
+//! rules. It has no UI code and makes no Windows calls, so every part of it
+//! can be unit tested on any system.
 
+pub mod auto_profile;
+pub mod clock;
 pub mod crosshair;
 pub mod crosshair_raster;
+pub mod defaults;
+pub mod device_tests;
 pub mod diagnostics;
-pub mod engine;
 pub mod format;
+pub mod games;
+pub mod games_catalog;
 pub mod history;
-pub mod host;
 pub mod keymap;
 pub mod optimizer;
-pub mod presets;
+pub mod pad_health;
 pub mod profiles;
-pub mod recorder;
+pub mod readiness;
+pub mod session;
 pub mod share;
 pub mod state;
 pub mod theme;

@@ -1,7 +1,7 @@
 //! Noraway (Rust + GPUI edition).
 //!
-//! Macro recorder/playback, raw input monitor, crosshair overlay and game
-//! priority optimizer for Windows. The window and all screens are drawn with
+//! Raw input monitor, crosshair overlay and game priority optimizer for
+//! Windows, with mouse tools and input speed settings. The window and all screens are drawn with
 //! GPUI. Windows input uses raw Win32 calls from the `platform::win` module.
 //!
 //! Command line:

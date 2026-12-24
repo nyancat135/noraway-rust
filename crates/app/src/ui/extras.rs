@@ -1,16 +1,15 @@
 //! Profiles, backup files and tray/start-up settings on the Theme tab.
 //!
-//! * A profile is a named set of macros, controller bindings, crosshair and
-//!   optimizer switches that loads with one click.
-//! * Export writes one `.json` backup file with macros, crosshair, theme and
-//!   optimizer settings. Import reads that file back.
+//! * A profile is a named set of crosshair and optimizer switches that loads
+//!   with one click.
+//! * Export writes one `.json` backup file with crosshair, theme, optimizer
+//!   settings and hand-added games. Import reads that file back.
 //! * Close to tray, Start minimized and Start with Windows are Windows only.
 
 use gpui::prelude::*;
 use gpui::*;
 use noraway_core::diagnostics::{DiagnosticsInput, build_report};
 use noraway_core::profiles::{active_profile_name, delete_profile, load_profile, profile_summary, save_profile};
-use noraway_core::recorder::{RecordedStep, build_recorded_actions, recording_summary};
 use noraway_core::transfer::{export_bundle, import_bundle};
 
 use super::theme::*;
@@ -59,6 +58,8 @@ impl NorawayApp {
         }
         let name = active_profile_name(&self.state).unwrap_or("Profile").to_string();
         self.after_change(cx);
+        // The profile also holds the optimizer switches: hand them to the watcher.
+        self.sync_optimizers();
         self.toast(cx, format!("Profile loaded: {name}."));
     }
 
@@ -75,7 +76,7 @@ impl NorawayApp {
         let mut list = div().flex().flex_col().gap(px(8.)).w_full();
         if entries.is_empty() {
             list = list.child(note_box(
-                "No saved profiles yet. Set up your macros, crosshair and optimizer for a game, type a name below and press Save profile.",
+                "No saved profiles yet. Set up your crosshair and optimizer for a game, type a name below and press Save profile.",
                 DIM,
             ));
         }
@@ -153,7 +154,7 @@ impl NorawayApp {
                         ACCENT,
                     )),
             )
-            .child(muted("A profile keeps your macros, controller bindings, crosshair and optimizer switches. Press Load to switch a whole game setup in one click. Load or save a profile only when no macro is running."))
+            .child(muted("A profile keeps your crosshair and optimizer switches. Press Load to switch a whole game setup in one click."))
             .child(list)
             .child(
                 div()
@@ -168,7 +169,118 @@ impl NorawayApp {
                     .child(save),
             )
             .child(div().text_size(px(11.)).text_color(c(DIM)).child("Saving with a name that already exists replaces that profile. The player name, theme and tray settings stay the same on every profile."))
+            .child(divider())
+            .child(self.auto_profiles_block(cx))
             .into_any_element()
+    }
+
+    /// Auto game profiles part of the Profiles card: one switch and one row per game.
+    fn auto_profiles_block(&mut self, cx: &mut Context<Self>) -> Div {
+        let auto_on = self.state.auto_profiles;
+        let auto_toggle = toggle(
+            "profiles-auto",
+            "Load a game profile when the game starts",
+            Some("Windows: when a supported game runs, Noraway loads the profile mapped to it. When the game closes, it puts back the profile or the settings you had before.".into()),
+            auto_on,
+        )
+        .on_click(cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+            let on = !this.state.auto_profiles;
+            this.edit(cx, |s| s.auto_profiles = on);
+            this.check_auto_profile(cx);
+            this.toast(cx, if on { "Auto game profiles are on." } else { "Auto game profiles are off." });
+        }));
+
+        let profiles: Vec<(String, String)> = self.state.profiles.iter().map(|p| (p.id.clone(), p.name.clone())).collect();
+        // List the common games, every game found installed on this PC and any
+        // other game that already has a mapping.
+        let mut shown: Vec<(String, String)> = Vec::new();
+        for spec in noraway_core::games::CATALOG {
+            if !spec.common && !self.state.game_profiles.contains_key(spec.key) {
+                continue;
+            }
+            shown.push((spec.key.to_string(), spec.name.to_string()));
+        }
+        for info in &self.shared.games {
+            if (info.installed.is_some() || info.manual) && !shown.iter().any(|(k, _)| k == &info.key) {
+                shown.push((info.key.clone(), info.name.clone()));
+            }
+        }
+        for game in &self.state.manual_games {
+            if !shown.iter().any(|(k, _)| k == &game.key) {
+                shown.push((game.key.clone(), game.name.clone()));
+            }
+        }
+        for key in self.state.game_profiles.keys() {
+            if !shown.iter().any(|(k, _)| k == key) {
+                shown.push((key.clone(), noraway_core::games::name_for(key)));
+            }
+        }
+        let mut rows = div().flex().flex_col().gap(px(7.0)).w_full();
+        for (key, name) in shown {
+            let key_for_ui = key.clone();
+            let mapped = self.state.game_profiles.get(&key).cloned().unwrap_or_default();
+            let mut chips = div().flex().flex_row().flex_wrap().items_center().gap(px(5.0));
+            let off_key = key.clone();
+            let off_name = name.clone();
+            chips = chips.child(
+                btn_small(format!("game-profile-off-{key}"), "Off", !mapped.is_empty()).on_click(
+                    cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                        this.edit(cx, |s| {
+                            s.game_profiles.remove(&off_key);
+                        });
+                        this.check_auto_profile(cx);
+                        this.toast(cx, format!("{off_name} is not mapped to a profile."));
+                    }),
+                ),
+            );
+            for (pid, pname) in &profiles {
+                let active = mapped == *pid;
+                let pid_owned = pid.clone();
+                let pname_owned = pname.clone();
+                let map_key = key.clone();
+                let map_name = name.clone();
+                chips = chips.child(
+                    btn_small(format!("game-profile-{key}-{pid}"), pname.clone(), !active).on_click(
+                        cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                            let pid_owned = pid_owned.clone();
+                            this.edit(cx, |s| {
+                                s.game_profiles.insert(map_key.clone(), pid_owned);
+                            });
+                            this.check_auto_profile(cx);
+                            this.toast(cx, format!("{map_name} now loads the profile {pname_owned}."));
+                        }),
+                    ),
+                );
+            }
+            rows = rows.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .w(px(132.0))
+                            .flex_shrink_0()
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(name),
+                    )
+                    .child(div().flex_1().min_w(px(0.0)).child(chips)),
+            );
+            let _ = key_for_ui;
+        }
+        let note = if crate::platform::game_detection_supported() {
+            "Common games and installed games found on this PC are listed here. Noraway finds a running game by its process name (and folder for shared names) and loads the mapped profile at once. Your saved profile is not changed. If two mapped games run, the first in this list wins; when the last one closes, the earlier setup comes back."
+        } else {
+            "Game detection is in the Windows build only. On this system nothing switches by itself; Load works as before."
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(auto_toggle)
+            .child(rows)
+            .child(div().text_size(px(11.0)).text_color(c(DIM)).line_height(px(16.0)).child(note))
     }
 
     // ---------- backup file ----------
@@ -219,12 +331,19 @@ impl NorawayApp {
                         Ok(text) => match import_bundle(&mut app.state, &text) {
                             Ok(summary) => {
                                 app.after_change(cx);
+                                // Send the imported hand-added games and switches to
+                                // the watcher at once, so their cards and switches
+                                // show as soon as the new game list lands.
+                                app.sync_manual_games();
+                                app.sync_optimizers();
+                                let manual_note = if summary.manual > 0 {
+                                    format!(" and {} hand-added games", summary.manual)
+                                } else {
+                                    String::new()
+                                };
                                 app.toast(
                                     cx,
-                                    format!(
-                                        "Imported {} presets and {} sequences, with crosshair, theme and optimizer settings.",
-                                        summary.presets, summary.sequences
-                                    ),
+                                    format!("Imported crosshair, theme and optimizer settings{manual_note}."),
                                 );
                             }
                             Err(msg) => app.toast(cx, msg),
@@ -252,7 +371,7 @@ impl NorawayApp {
                     .child(h2("Backup file"))
                     .child(badge("JSON", ACCENT)),
             )
-            .child(muted("Export saves your macros, sequences, controller bindings, crosshair, UI colour style and optimizer settings to one .json file. Import loads that file here, for example on another PC. Your player name, profiles and tray settings are not changed."))
+            .child(muted("Export saves your crosshair, UI colour style, optimizer settings and hand-added games to one .json file. Import loads that file here, for example on another PC. Older backups that hold macro data still import: the macro part is ignored. Imported hand-added games get their cards and switches at once. Your player name, profiles and tray settings are not changed."))
             .child(
                 div()
                     .flex()
@@ -313,7 +432,7 @@ impl NorawayApp {
                 toggle(
                     "tray-close",
                     "Close to tray",
-                    Some("The window close button hides Noraway to the tray. Macros keep running. Pick Exit Noraway in the tray menu to quit.".into()),
+                    Some("The window close button hides Noraway to the tray. Noraway keeps running. Pick Exit Noraway in the tray menu to quit.".into()),
                     close_to_tray,
                 )
                 .on_click(cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
@@ -380,52 +499,49 @@ impl NorawayApp {
 
     // ---------- first-run tour ----------
 
-    /// Four-step tour on the first start: enable macros, set a trigger, choose
-    /// a crosshair and allow admin rights. Hidden after Finish or Skip.
+    /// Four-step tour on the first start: choose a crosshair, try the
+    /// optimizer, try the mouse tools and allow admin rights. Hidden after
+    /// Finish or Skip.
     pub fn tour_card(&mut self, cx: &mut Context<Self>) -> AnyElement {
         if !self.state.started || self.state.first_run_tour_done {
             return div().into_any_element();
         }
         let step = self.tour_step.min(3);
-        let macros_on = self.state.macros_enabled;
         let (title, text, primary_label): (&'static str, &'static str, &'static str) = match step {
             0 => (
-                "Turn macros on",
-                "Macros start off so nothing runs before you choose. Press Enable macros below (or the button on the Bindings screen). F10 always stops all macros.",
-                if macros_on { "Next" } else { "Enable macros" },
+                "Choose a crosshair",
+                "Open Crosshair, pick a preset or edit your own values, then turn the overlay on with the switch. On Windows the overlay key hides and shows the crosshair in game.",
+                "Open Crosshair",
             ),
             1 => (
-                "Set a trigger",
-                "Open Bindings, pick a preset and press Set trigger. Then press the key or mouse button that should run the macro. The macro list is on the left.",
-                "Open Bindings",
+                "Set up the optimizer",
+                "Open Optimizer to choose the games that get High priority while they run. Each game has its own switch. Nothing in a game folder or the registry is changed.",
+                "Open Optimizer",
             ),
             2 => (
-                "Choose a crosshair",
-                "Open Crosshair, pick a preset or edit your own values, then turn the overlay on with the switch. On the phone the crosshair uses an overlay too.",
-                "Open Crosshair",
+                "Mouse tools and input speed",
+                "Open Mouse for the polling rate check and double-click test, and Noraway speed to raise the app timer precision and priority while you play.",
+                "Open Mouse",
             ),
             _ => (
                 "Allow admin rights (optional)",
-                "On Windows, Noraway can ask for administrator rights to change game priority and the power plan. Macros, speed numbers, crosshair and profiles work without admin rights.",
+                "On Windows, Noraway can ask for administrator rights to change game priority and the power plan. The crosshair, speed numbers, mouse tools and profiles work without admin rights.",
                 "Finish tour",
             ),
         };
         let primary = btn_primary("tour-next", primary_label).on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| match step {
             0 => {
-                if !this.state.macros_enabled {
-                    this.set_macros_enabled(cx, true);
-                    this.toast(cx, "Macros are on. Press a trigger to run a macro. F10 stops all macros.");
-                }
+                this.screen = Screen::Crosshair;
                 this.tour_step = 1;
                 cx.notify();
             }
             1 => {
-                this.screen = Screen::Bindings;
+                this.screen = Screen::Optimizer;
                 this.tour_step = 2;
                 cx.notify();
             }
             2 => {
-                this.screen = Screen::Crosshair;
+                this.screen = Screen::Mouse;
                 this.tour_step = 3;
                 cx.notify();
             }
@@ -474,40 +590,12 @@ impl NorawayApp {
             .into_any_element()
     }
 
-    // ---------- macro recorder result ----------
-
-    /// Turn the recorded steps into a new preset with an editable sequence.
-    pub fn finish_recorded_macro(&mut self, cx: &mut Context<Self>, steps: Vec<RecordedStep>) {
-        let actions = build_recorded_actions(&steps);
-        if actions.is_empty() {
-            self.toast(cx, "Nothing was recorded. Press Record macro, then press keys or mouse buttons.");
-            return;
-        }
-        let summary = recording_summary(&steps);
-        let (mut preset, mut seq) = noraway_core::presets::create_preset(&self.state);
-        let name = noraway_core::presets::unique_preset_name(&self.state, "Recorded macro");
-        seq.actions = actions;
-        seq.name = name.clone();
-        preset.name = name.clone();
-        let id = preset.id.clone();
-        self.edit(cx, |s| {
-            s.sequences.push(seq);
-            s.presets.push(preset);
-            s.ui.selected_preset_id = id;
-        });
-        self.editing = None;
-        self.open_picker = None;
-        self.seq_open = true;
-        self.screen = Screen::Bindings;
-        self.toast(cx, format!("Recorded {summary} into \"{name}\". Press Set trigger to choose its key."));
-    }
-
     // ---------- diagnostics ----------
 
     /// Plain-text report of the app and system facts that help with bug reports.
     pub fn diagnostics_report(&self) -> String {
         let version = crate::updater::app_version().to_string();
-        let toggle = self.state.toggle_hotkey.clone();
+        let overlay_key = self.state.crosshair.overlay_hotkey.clone();
         let update = self.update_status_line();
         let state_path = noraway_core::state::state_file_path().display().to_string();
         let input_source = if self.shared.monitor.source.is_raw() { "Raw Input" } else { "not connected" };
@@ -516,8 +604,8 @@ impl NorawayApp {
             os: std::env::consts::OS,
             arch: std::env::consts::ARCH,
             admin: self.admin_state(),
-            macros_enabled: self.state.macros_enabled,
-            toggle_key: &toggle,
+            overlay_hotkey: &overlay_key,
+            overlay_enabled: self.state.crosshair.enabled,
             input_source,
             devices: &self.shared.monitor.devices,
             update_status: &update,
@@ -537,7 +625,7 @@ impl NorawayApp {
             .mb(px(16.0))
             .gap(px(12.0))
             .child(div().flex().items_center().justify_between().child(h2("Diagnostics")).child(badge("PLAIN TEXT", ACCENT)))
-            .child(muted("A short plain-text report for bug reports: version, system, admin state, toggle key, input devices, update status and the state file path. It holds no player name and no game data."))
+            .child(muted("A short plain-text report for bug reports: version, system, admin state, overlay state and key, input devices, update status and the state file path. It holds no player name and no game data."))
             .child(div().p(px(12.0)).rounded(px(12.0)).bg(c(INSET)).border_1().border_color(c(BORDER_SOFT)).child(lines))
             .child(
                 div()

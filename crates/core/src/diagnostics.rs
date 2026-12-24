@@ -12,8 +12,8 @@ pub struct DiagnosticsInput<'a> {
     pub arch: &'a str,
     /// `None` = administrator rights are not used on this system.
     pub admin: Option<bool>,
-    pub macros_enabled: bool,
-    pub toggle_key: &'a str,
+    pub overlay_hotkey: &'a str,
+    pub overlay_enabled: bool,
     pub input_source: &'a str,
     pub devices: &'a [InputDevice],
     pub update_status: &'a str,
@@ -32,13 +32,16 @@ pub fn build_report(input: &DiagnosticsInput) -> String {
         None => "not used on this system",
     };
     lines.push(format!("Admin rights: {admin}"));
-    lines.push(format!("Macros enabled: {}", if input.macros_enabled { "yes" } else { "no" }));
-    let toggle = if input.toggle_key.is_empty() {
-        "off (F10 always stops all macros)".to_string()
+    lines.push(format!(
+        "Crosshair overlay: {}",
+        if input.overlay_enabled { "on" } else { "off" }
+    ));
+    let hotkey = if input.overlay_hotkey.is_empty() {
+        "off".to_string()
     } else {
-        format!("{} (F10 always stops all macros)", input.toggle_key)
+        input.overlay_hotkey.to_string()
     };
-    lines.push(format!("Toggle macros key: {toggle}"));
+    lines.push(format!("Overlay show/hide key: {hotkey}"));
     lines.push(format!("Input source: {}", input.input_source));
     lines.push(format!("Input devices: {}", input.devices.len()));
     for device in input.devices {
@@ -66,36 +69,39 @@ mod tests {
             InputDevice { index: 1, kind: DeviceKind::Keyboard, name: "  ".to_string(), active: false },
         ];
         let report = build_report(&DiagnosticsInput {
-            version: "0.2.26",
+            version: "0.3.0",
             os: "windows",
             arch: "x86_64",
             admin: Some(false),
-            macros_enabled: true,
-            toggle_key: "F9",
+            overlay_hotkey: "F8",
+            overlay_enabled: true,
             input_source: "Raw Input",
             devices: &devices,
-            update_status: "Up to date (0.2.26)",
+            update_status: "Up to date (0.3.0)",
             state_path: r"C:\Users\A\AppData\Roaming\Noraway\noraway-state.json",
         });
-        assert!(report.contains("Version: 0.2.26"));
+        assert!(report.contains("Version: 0.3.0"));
         assert!(report.contains("windows (x86_64)"));
         assert!(report.contains("Admin rights: no (normal user)"));
-        assert!(report.contains("Toggle macros key: F9"));
+        assert!(report.contains("Crosshair overlay: on"));
+        assert!(report.contains("Overlay show/hide key: F8"));
         assert!(report.contains("MOUSE: Logitech G Pro [active]"));
         assert!(report.contains("KEYBOARD: (no name)"));
-        assert!(report.contains("Update: Up to date (0.2.26)"));
+        assert!(report.contains("Update: Up to date (0.3.0)"));
         assert!(report.contains("State file:"));
+        assert!(!report.contains("macro"));
+        assert!(!report.contains("Macro"));
     }
 
     #[test]
-    fn no_devices_and_off_toggle_read_plainly() {
+    fn no_devices_and_off_key_read_plainly() {
         let report = build_report(&DiagnosticsInput {
-            version: "0.2.26",
+            version: "0.3.0",
             os: "linux",
             arch: "x86_64",
             admin: None,
-            macros_enabled: false,
-            toggle_key: "",
+            overlay_hotkey: "",
+            overlay_enabled: false,
             input_source: "Raw Input",
             devices: &[],
             update_status: "Could not check: no internet",
@@ -103,7 +109,8 @@ mod tests {
         });
         assert!(report.contains("Input devices: 0"));
         assert!(report.contains("Admin rights: not used on this system"));
-        assert!(report.contains("Toggle macros key: off"));
+        assert!(report.contains("Crosshair overlay: off"));
+        assert!(report.contains("Overlay show/hide key: off"));
         assert!(report.contains("Could not check: no internet"));
     }
 }

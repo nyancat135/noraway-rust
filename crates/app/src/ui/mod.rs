@@ -2,15 +2,12 @@
 //! the poll loop and shared helpers for every screen.
 
 pub mod appearance;
-pub mod bindings;
 pub mod controller;
 pub mod crosshair_screen;
 pub mod extras;
-pub mod fortnite;
 pub mod mouse;
 pub mod optimizer_screen;
 pub mod pads;
-pub mod sequence_editor;
 pub mod speed;
 pub mod theme;
 pub mod updates;
@@ -23,9 +20,6 @@ use std::time::{Duration, Instant};
 use gpui::prelude::*;
 use gpui::*;
 use noraway_core::crosshair::active_crosshair_config;
-use noraway_core::format::describe_trigger;
-use noraway_core::host::HostConfig;
-use noraway_core::optimizer::normalize_plan_guid;
 use noraway_core::state::save_state;
 use noraway_core::types::*;
 
@@ -44,37 +38,31 @@ pub const CONTENT_MAX_W: f32 = 1316.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
-    Bindings,
-    Fortnite,
-    Controller,
+    Crosshair,
     Speed,
     Optimizer,
     Mouse,
-    Crosshair,
+    Controller,
     Appearance,
 }
 
 impl Screen {
-    pub const ALL: [Screen; 8] = [
-        Screen::Bindings,
-        Screen::Fortnite,
-        Screen::Controller,
+    pub const ALL: [Screen; 6] = [
+        Screen::Crosshair,
         Screen::Speed,
         Screen::Optimizer,
         Screen::Mouse,
-        Screen::Crosshair,
+        Screen::Controller,
         Screen::Appearance,
     ];
 
     pub fn tab(self) -> &'static str {
         match self {
-            Screen::Bindings => "Bindings",
-            Screen::Fortnite => "Fortnite",
-            Screen::Controller => "Input settings",
+            Screen::Crosshair => "Crosshair",
             Screen::Speed => "Noraway speed",
             Screen::Optimizer => "Optimizer",
             Screen::Mouse => "Mouse",
-            Screen::Crosshair => "Crosshair",
+            Screen::Controller => "Input settings",
             Screen::Appearance => "Theme",
         }
     }
@@ -118,23 +106,21 @@ impl ThemeColorSlot {
 pub enum Field {
     PlayerName,
     MouseName,
-    PresetName,
-    BindingName,
-    Slot(GameSlotId),
     Hex,
     ThemeColor(ThemeColorSlot),
     /// Name field for "Save current as profile" on the Theme tab.
     ProfileDraft,
     /// Crosshair share code field on the Crosshair screen.
     ShareCode,
+    /// Hand-added game form on the Optimizer screen: name, exe and folder.
+    ManualName,
+    ManualExe,
+    ManualFolder,
 }
 
 /// Sliders that can be dragged.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SliderId {
-    Hold,
-    Repeat,
-    RunCount,
     DotSize,
     ArmTop,
     ArmBottom,
@@ -146,20 +132,6 @@ pub enum SliderId {
     Opacity,
     Rotation,
     Scale,
-    PadGap,
-    Delay(u64),
-}
-
-/// Inline pickers (no popup windows: the choices open in a tray under the control).
-#[derive(Clone, Debug, PartialEq)]
-pub enum Picker {
-    TriggerKey,
-    TriggerMouse,
-    ActionKey(String),
-    ActionPadButton(String),
-    ActionPadKey(String),
-    ActionMouse(String),
-    PadKey,
 }
 
 pub struct NorawayApp {
@@ -173,15 +145,6 @@ pub struct NorawayApp {
     pub toast: Option<(u64, String)>,
     toast_until: Option<Instant>,
     toast_seq: u64,
-    pub seq_open: bool,
-    /// When set, the sequence editor edits this sequence instead of the selected preset's one.
-    pub edit_sequence_id: Option<String>,
-    pub open_picker: Option<Picker>,
-    pub open_chip: Option<String>,
-    pub capturing: bool,
-    capture_seq_seen: u64,
-    pad_seq_seen: u64,
-    pub pad_capture: bool,
     pub dragging_slider: Option<SliderId>,
     drag_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     dirty: bool,
@@ -199,9 +162,27 @@ pub struct NorawayApp {
     pub profile_draft: String,
     /// Crosshair share code typed or copied on the Crosshair screen (not persisted).
     pub share_draft: String,
+    /// Auto game profiles: which game's mapped profile is loaded now.
+    pub auto_profile: noraway_core::auto_profile::AutoProfileState,
+    /// Session log tracker for the optimizer games.
+    pub session: noraway_core::session::SessionTracker,
+    /// Game key shown in the optimizer detail card (not persisted).
+    pub optimizer_game: String,
+    /// Hand-added game form drafts on the Optimizer screen (not persisted).
+    pub manual_name: String,
+    pub manual_exe: String,
+    pub manual_folder: String,
+    /// True after the Optimizer screen asked for one installed-game scan.
+    optimizer_scan_asked: bool,
+    /// PC readiness rows (read-only check on the Optimizer screen).
+    pub readiness: Vec<noraway_core::readiness::ReadinessRow>,
+    pub readiness_loaded: bool,
+    pub readiness_supported: bool,
+    session_tick: u32,
+    overlay_toggle_seen: u64,
+    last_tick: Option<Instant>,
     /// Step of the first-run tour (0-3). Shown until the tour is done or skipped.
     pub tour_step: usize,
-    record_seq_seen: u64,
     shutdown_done: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -211,25 +192,18 @@ impl NorawayApp {
         let state = noraway_core::state::load_state();
         let runtime = Runtime::start();
         let input_focus = cx.focus_handle();
+        let session = noraway_core::session::SessionTracker::from_log(&state.session_log);
         let mut app = Self {
             state,
             runtime,
             shared: Shared::default(),
-            screen: Screen::Bindings,
+            screen: Screen::Crosshair,
             input_focus,
             editing: None,
             edit_text: String::new(),
             toast: None,
             toast_until: None,
             toast_seq: 0,
-            seq_open: false,
-            edit_sequence_id: None,
-            open_picker: None,
-            open_chip: None,
-            capturing: false,
-            capture_seq_seen: 0,
-            pad_seq_seen: 0,
-            pad_capture: false,
             dragging_slider: None,
             drag_bounds: Rc::new(Cell::new(None)),
             dirty: false,
@@ -242,8 +216,20 @@ impl NorawayApp {
             admin_ui: AdminUi::new(),
             profile_draft: String::new(),
             share_draft: String::new(),
+            auto_profile: noraway_core::auto_profile::AutoProfileState::new(),
+            session,
+            optimizer_game: "fortnite".to_string(),
+            manual_name: String::new(),
+            manual_exe: String::new(),
+            manual_folder: String::new(),
+            optimizer_scan_asked: false,
+            readiness: Vec::new(),
+            readiness_loaded: false,
+            readiness_supported: false,
+            session_tick: 0,
+            overlay_toggle_seen: 0,
+            last_tick: None,
             tour_step: 0,
-            record_seq_seen: 0,
             shutdown_done: false,
             _subscriptions: Vec::new(),
         };
@@ -252,16 +238,13 @@ impl NorawayApp {
         theme::apply_theme(&app.state.theme);
 
         // Push the saved settings to the engine and to the optimizer watcher.
-        app.push_sync();
         app.push_overlay();
-        app.runtime.send(Command::SetToggleKey(app.state.toggle_hotkey.clone()));
-        for game in OptimizerGameId::ALL {
-            if let Some(rec) = app.state.pending_restore_for(game) {
-                app.runtime.send(Command::RestorePending(rec));
-            }
-            let settings = app.state.optimizer_for(game);
-            app.runtime.send(Command::SetOptimizer(game, settings));
+        app.runtime.send(Command::SetOverlayKey(app.state.crosshair.overlay_hotkey.clone()));
+        for rec in app.state.optimizer_pending.values() {
+            app.runtime.send(Command::RestorePending(rec.clone()));
         }
+        app.sync_manual_games();
+        app.sync_optimizers();
         if app.state.optimize {
             app.runtime.send(Command::SetSpeed(true));
         }
@@ -289,7 +272,7 @@ impl NorawayApp {
         }
 
         // Close to tray: the close button (and Alt+F4) hides the window while
-        // the app and its macros keep running. Tray menu Exit quits for real.
+        // the app keeps running. Tray menu Exit quits for real.
 
         // Poll the runtime about 25 times per second.
         cx.spawn(async move |this, cx| {
@@ -331,22 +314,75 @@ impl NorawayApp {
 
     // ---------- runtime helpers ----------
 
-    pub fn host_config(&self) -> HostConfig {
-        HostConfig {
-            macros_enabled: self.state.macros_enabled,
-            presets: self.state.presets.clone(),
-            sequences: self.state.sequences.clone(),
-            controller_bindings: self.state.controller_bindings.clone(),
+    pub fn push_overlay(&self) {
+        let cfg = active_crosshair_config(&self.state.crosshair);
+        self.runtime.set_overlay(
+            self.state.crosshair.enabled,
+            &cfg,
+            self.state.crosshair.overlay_monitor,
+        );
+    }
+
+    /// Every game key the optimizer should know: the current list (catalog plus
+    /// installed games found on this PC) and games saved in the state file.
+    pub fn optimizer_keys(&self) -> Vec<String> {
+        let mut keys: Vec<String> = if self.shared.games.is_empty() {
+            noraway_core::games::CATALOG.iter().map(|g| g.key.to_string()).collect()
+        } else {
+            self.shared.games.iter().map(|g| g.key.clone()).collect()
+        };
+        for game in &self.state.manual_games {
+            if !keys.contains(&game.key) {
+                keys.push(game.key.clone());
+            }
+        }
+        for key in self.state.optimizer_games.keys() {
+            if !keys.contains(key) {
+                keys.push(key.clone());
+            }
+        }
+        keys
+    }
+
+    /// Send the hand-added games to the watcher and the game list.
+    pub fn sync_manual_games(&self) {
+        self.runtime.send(Command::SetManualGames(self.state.manual_games.clone()));
+    }
+
+    /// Send the live optimizer switches to the watcher (after a profile load or auto switch).
+    pub fn sync_optimizers(&self) {
+        for key in self.optimizer_keys() {
+            self.runtime
+                .send(Command::SetOptimizer(key.clone(), self.state.optimizer_for(&key)));
         }
     }
 
-    pub fn push_sync(&self) {
-        self.runtime.send(Command::Sync(self.host_config()));
+    /// Read the PC readiness values again (read-only).
+    pub fn refresh_readiness(&mut self, cx: &mut Context<Self>) {
+        let input = crate::platform::readiness();
+        self.readiness_supported = input.supported;
+        self.readiness = noraway_core::readiness::build_readiness(&input);
+        self.readiness_loaded = true;
+        cx.notify();
     }
 
-    pub fn push_overlay(&self) {
-        let cfg = active_crosshair_config(&self.state.crosshair);
-        self.runtime.set_overlay(self.state.crosshair.enabled, &cfg);
+    /// Load or restore a game's mapped profile when the running games change.
+    pub fn check_auto_profile(&mut self, cx: &mut Context<Self>) {
+        let running = self.shared.running_games.clone();
+        if let Some(outcome) = self.auto_profile.update(&mut self.state, &running) {
+            self.after_change(cx);
+            self.sync_optimizers();
+            self.toast(cx, noraway_core::auto_profile::outcome_text(&outcome));
+        }
+    }
+
+    /// Clear the session log and keep counting from zero.
+    pub fn reset_session_log(&mut self, cx: &mut Context<Self>) {
+        self.session.reset();
+        self.session_tick = 0;
+        let log = self.session.log();
+        self.edit(cx, move |s| s.session_log = log);
+        self.toast(cx, "Session log cleared.");
     }
 
     /// Apply a state change, tell the engine, update the overlay and schedule a save.
@@ -357,15 +393,18 @@ impl NorawayApp {
 
     pub fn after_change(&mut self, cx: &mut Context<Self>) {
         theme::apply_theme(&self.state.theme);
-        self.push_sync();
         self.push_overlay();
-        self.runtime.send(Command::SetToggleKey(self.state.toggle_hotkey.clone()));
+        self.runtime.send(Command::SetOverlayKey(self.state.crosshair.overlay_hotkey.clone()));
         self.dirty = true;
         self.save_due = Some(Instant::now());
         cx.notify();
     }
 
     pub fn save_now(&mut self) {
+        let log = self.session.log();
+        if self.state.session_log != log {
+            self.state.session_log = log;
+        }
         let _ = save_state(&self.state);
         self.dirty = false;
         self.save_due = None;
@@ -376,12 +415,6 @@ impl NorawayApp {
             return;
         }
         self.shutdown_done = true;
-        if self.capturing || self.pad_capture {
-            self.runtime.send(Command::SetCapture(false));
-        }
-        if let Ok(mut s) = self.runtime.shared.lock() {
-            s.pad_capture = false;
-        }
         self.save_now();
         self.runtime.send(Command::Shutdown);
         // Give the engine a moment to put priorities back before the process exits.
@@ -394,10 +427,6 @@ impl NorawayApp {
         self.toast = Some((self.toast_seq, text.into()));
         self.toast_until = Some(Instant::now() + Duration::from_millis(3400));
         cx.notify();
-    }
-
-    pub fn host_running(&self, key: &str) -> bool {
-        self.shared.host.running.iter().any(|r| r.key == key)
     }
 
     // ---------- poll loop ----------
@@ -415,29 +444,44 @@ impl NorawayApp {
         }
         let snap = self.runtime.snapshot();
         let old = &self.shared;
-        let changed = snap.host != old.host
-            || snap.monitor.source != old.monitor.source
+        let changed = snap.monitor.source != old.monitor.source
             || snap.monitor.mouse != old.monitor.mouse
             || snap.monitor.keyboard != old.monitor.keyboard
             || snap.monitor.devices != old.monitor.devices
             || snap.monitor.helper_connected != old.monitor.helper_connected
             || snap.monitor.helper_error != old.monitor.helper_error
             || snap.monitor.helper_version != old.monitor.helper_version
+            || snap.monitor.mouse_polling_hz != old.monitor.mouse_polling_hz
+            || snap.monitor.mouse_polling_samples != old.monitor.mouse_polling_samples
             || snap.speed != old.speed
             || snap.optimizer != old.optimizer
-            || snap.gamepads != old.gamepads;
-        let capture_seq = snap.capture_hit.as_ref().map(|c| c.0);
-        let old_capture_seq = self.shared.capture_hit.as_ref().map(|c| c.0);
-        let pad_seq = snap.pad_capture_hit.as_ref().map(|c| c.0);
-        let old_pad_seq = self.shared.pad_capture_hit.as_ref().map(|c| c.0);
+            || snap.games != old.games
+            || snap.gamepads != old.gamepads
+            || snap.running_games != old.running_games
+            || snap.click_test != old.click_test
+            || snap.overlay_toggle_seq != old.overlay_toggle_seq;
+        let games_changed = snap.games != old.games;
+        let overlay_toggle_seq = snap.overlay_toggle_seq;
         let pending_changed = snap.pending != old.pending;
-        let capture = snap.capture_hit.clone();
-        let pad_hit = snap.pad_capture_hit.clone();
-        let record_hit = snap.record_hit.clone();
         let pending = snap.pending.clone();
         self.shared = snap;
-        if changed || capture_seq != old_capture_seq || pad_seq != old_pad_seq {
+        if games_changed {
+            // The installed-game list changed: hand the saved switches for the
+            // new games to the watcher (a new game starts with the default: on).
+            self.sync_optimizers();
+        }
+        if changed {
             cx.notify();
+        }
+
+        // Overlay show/hide key pressed in any window: flip the same switch as the UI toggle.
+        if overlay_toggle_seq > self.overlay_toggle_seen {
+            self.overlay_toggle_seen = overlay_toggle_seq;
+            if crate::platform::overlay_supported() {
+                let on = !self.state.crosshair.enabled;
+                self.edit(cx, |s| s.crosshair.enabled = on);
+                self.toast(cx, if on { "Crosshair overlay is on." } else { "Crosshair overlay is off." });
+            }
         }
 
         // Live rate history: 240 samples, one every 240 ms, so the graph shows 60 seconds.
@@ -453,73 +497,56 @@ impl NorawayApp {
             self.history_tick = 0;
         }
 
-        // Macro recorder finished: turn the recorded steps into a new editable sequence.
-        if let Some((seq, steps)) = record_hit {
-            if seq > self.record_seq_seen {
-                self.record_seq_seen = seq;
-                self.finish_recorded_macro(cx, steps);
-            }
-        }
-
-        // Trigger captured on the Bindings screen.
-        if let Some((seq, trigger)) = capture {
-            if seq > self.capture_seq_seen {
-                self.capture_seq_seen = seq;
-                self.capturing = false;
-                let selected = self.state.ui.selected_preset_id.clone();
-                match trigger {
-                    Some(t) => {
-                        let text = describe_trigger(&t);
-                        self.edit(cx, |s| {
-                            if let Some(p) = s.presets.iter_mut().find(|p| p.id == selected) {
-                                p.trigger = t;
-                            }
-                        });
-                        // Write the new trigger to disk at once so it survives a close or crash.
-                        self.save_now();
-                        self.toast(cx, format!("{text} is now the trigger. Saved."));
-                    }
-                    None => {
-                        self.toast(cx, "Trigger capture cancelled.");
-                    }
-                }
-                cx.notify();
-            }
-        }
-
-        // Controller button chosen with "Set trigger".
-        if let Some((seq, button, _)) = pad_hit {
-            if seq > self.pad_seq_seen {
-                self.pad_seq_seen = seq;
-                if self.pad_capture {
-                    self.pad_capture = false;
-                    if let Ok(mut s) = self.runtime.shared.lock() {
-                        s.pad_capture = false;
-                    }
-                    let before = self.state.ui.controller_button;
-                    self.edit(cx, |s| s.ui.controller_button = button);
-                    if before != button {
-                        self.toast(cx, format!("{} selected.", pads::btn_label(self.state.ui.controller_tab, button)));
-                    }
-                    cx.notify();
-                }
-            }
-        }
-
         // Remember pending restore records in the state file so a crash can be undone.
         if pending_changed || pending != self.pending_in_state() {
             let mut diff = false;
             let cur = self.pending_in_state();
-            for game in OptimizerGameId::ALL {
-                let i = game.index();
-                if pending[i] != cur[i] {
-                    self.state.set_pending_restore_for(game, pending[i].clone());
+            let mut keys: Vec<String> = cur.keys().cloned().collect();
+            for key in pending.keys() {
+                if !keys.contains(key) {
+                    keys.push(key.clone());
+                }
+            }
+            for key in keys {
+                let now = pending.get(&key).cloned();
+                let before = cur.get(&key).cloned();
+                if now != before {
+                    self.state.set_pending_restore_for(&key, now);
                     diff = true;
                 }
             }
             if diff {
                 self.dirty = true;
                 self.save_due = Some(Instant::now());
+            }
+        }
+
+        // Auto game profiles and the session log.
+        self.check_auto_profile(cx);
+        let now = Instant::now();
+        let dt_ms = self
+            .last_tick
+            .map(|t| now.duration_since(t).as_secs_f64() * 1000.0)
+            .unwrap_or(0.0);
+        self.last_tick = Some(now);
+        let live_rate = self.shared.monitor.mouse.rate + self.shared.monitor.keyboard.rate;
+        let session_changed = self.session.tick(
+            dt_ms,
+            &self.shared.running_games,
+            &self.shared.optimizer,
+            live_rate,
+        );
+        if session_changed {
+            self.session_tick += 1;
+            // About every 5 seconds (the poll runs 25 times per second).
+            if self.session_tick >= 125 {
+                self.session_tick = 0;
+                let log = self.session.log();
+                if self.state.session_log != log {
+                    self.state.session_log = log;
+                    self.dirty = true;
+                    self.save_due = Some(Instant::now());
+                }
             }
         }
 
@@ -542,35 +569,13 @@ impl NorawayApp {
         }
     }
 
-    fn pending_in_state(&self) -> [Option<OptimizerPendingRestore>; 5] {
-        std::array::from_fn(|i| self.state.pending_restore_for(OptimizerGameId::ALL[i]))
-    }
-
-    // ---------- trigger capture ----------
-
-    pub fn start_trigger_capture(&mut self, cx: &mut Context<Self>) {
-        if self.capturing {
-            return;
-        }
-        self.capturing = true;
-        self.open_picker = None;
-        self.runtime.send(Command::SetCapture(true));
-        cx.notify();
-    }
-
-    pub fn cancel_capture(&mut self, cx: &mut Context<Self>) {
-        if self.capturing {
-            self.capturing = false;
-            self.runtime.send(Command::SetCapture(false));
-            cx.notify();
-        }
-        if self.pad_capture {
-            self.pad_capture = false;
-            if let Ok(mut s) = self.runtime.shared.lock() {
-                s.pad_capture = false;
-            }
-            cx.notify();
-        }
+    fn pending_in_state(&self) -> std::collections::BTreeMap<String, OptimizerPendingRestore> {
+        self.state
+            .optimizer_pending
+            .iter()
+            .filter(|(_, r)| r.pid > 0)
+            .map(|(k, r)| (k.clone(), r.clone()))
+            .collect()
     }
 
     // ---------- text fields ----------
@@ -579,22 +584,13 @@ impl NorawayApp {
         match field {
             Field::PlayerName => Some(self.state.profile_name.clone()),
             Field::MouseName => Some(self.state.mouse.device_name.clone()),
-            Field::PresetName => self.selected_preset().map(|p| p.name.clone()),
-            Field::BindingName => {
-                let button = self.state.ui.controller_button;
-                Some(match self.state.controller_bindings.iter().find(|b| b.button == button) {
-                    Some(b) => b.name.clone(),
-                    None => format!("{} macro", pads::btn_label(self.state.ui.controller_tab, button)),
-                })
-            }
-            Field::Slot(slot) => {
-                let layout = self.state.ui.bind_tab.layout()?;
-                self.selected_preset().map(|p| p.game_buttons.for_layout(layout).get(*slot).to_string())
-            }
             Field::Hex => Some(self.effective_crosshair().color),
             Field::ThemeColor(slot) => Some(slot.get(&self.state.theme.custom)),
             Field::ProfileDraft => Some(self.profile_draft.clone()),
             Field::ShareCode => Some(self.share_draft.clone()),
+            Field::ManualName => Some(self.manual_name.clone()),
+            Field::ManualExe => Some(self.manual_exe.clone()),
+            Field::ManualFolder => Some(self.manual_folder.clone()),
         }
     }
 
@@ -657,8 +653,11 @@ impl NorawayApp {
                 let limit = match field {
                     Field::PlayerName => 24,
                     Field::MouseName => 40,
-                    Field::PresetName | Field::BindingName | Field::ProfileDraft => 32,
+                    Field::ProfileDraft => 32,
                     Field::ShareCode => 600,
+                    Field::ManualName => 48,
+                    Field::ManualExe => 80,
+                    Field::ManualFolder => 260,
                     _ => 24,
                 };
                 let text: String = self.edit_text.chars().take(limit).collect();
@@ -675,34 +674,6 @@ impl NorawayApp {
             }
             Field::MouseName => {
                 self.edit(cx, |s| s.mouse.device_name = text.to_string());
-            }
-            Field::PresetName => {
-                let id = self.state.ui.selected_preset_id.clone();
-                self.edit(cx, |s| {
-                    if let Some(p) = s.presets.iter_mut().find(|p| p.id == id) {
-                        p.name = text.to_string();
-                    }
-                });
-            }
-            Field::BindingName => {
-                let button = self.state.ui.controller_button;
-                self.edit(cx, |s| {
-                    if let Some(b) = s.controller_bindings.iter_mut().find(|b| b.button == button) {
-                        b.name = text.to_string();
-                    }
-                });
-            }
-            Field::Slot(slot) => {
-                let Some(layout) = self.state.ui.bind_tab.layout() else {
-                    return;
-                };
-                let slot = *slot;
-                let id = self.state.ui.selected_preset_id.clone();
-                self.edit(cx, |s| {
-                    if let Some(p) = s.presets.iter_mut().find(|p| p.id == id) {
-                        p.game_buttons.for_layout_mut(layout).set(slot, text.to_string());
-                    }
-                });
             }
             Field::Hex => {
                 let hex = format!("#{}", text.to_ascii_lowercase());
@@ -728,6 +699,18 @@ impl NorawayApp {
             }
             Field::ShareCode => {
                 self.share_draft = text.to_string();
+                cx.notify();
+            }
+            Field::ManualName => {
+                self.manual_name = text.to_string();
+                cx.notify();
+            }
+            Field::ManualExe => {
+                self.manual_exe = text.to_string();
+                cx.notify();
+            }
+            Field::ManualFolder => {
+                self.manual_folder = text.to_string();
                 cx.notify();
             }
         }
@@ -765,18 +748,6 @@ impl NorawayApp {
     pub fn slider_range(&self, id: SliderId) -> (f32, f32, f32) {
         let cfg = self.effective_crosshair();
         match id {
-            SliderId::Hold => {
-                let v = self.selected_preset().map(|p| p.button_hold_ms).unwrap_or(5) as f32;
-                (v, 0.0, 200.0)
-            }
-            SliderId::Repeat => {
-                let v = self.selected_preset().map(|p| p.repeat_gap_ms).unwrap_or(5) as f32;
-                (v, 0.0, 500.0)
-            }
-            SliderId::RunCount => {
-                let v = self.selected_preset().map(|p| p.repeat_count.max(1)).unwrap_or(1) as f32;
-                (v, 1.0, 50.0)
-            }
             SliderId::DotSize => (cfg.dot_size, 1.0, 20.0),
             SliderId::ArmTop => (cfg.arm_top, 0.0, 60.0),
             SliderId::ArmBottom => (cfg.arm_bottom, 0.0, 60.0),
@@ -788,39 +759,12 @@ impl NorawayApp {
             SliderId::Opacity => (cfg.opacity * 100.0, 10.0, 100.0),
             SliderId::Rotation => (cfg.rotation, 0.0, 360.0),
             SliderId::Scale => (cfg.scale, 0.5, 3.0),
-            SliderId::PadGap => {
-                let v = self
-                    .state
-                    .controller_bindings
-                    .iter()
-                    .find(|b| b.button == self.state.ui.controller_button)
-                    .map(|b| b.repeat_gap_ms)
-                    .unwrap_or(250) as f32;
-                (v, 0.0, 5000.0)
-            }
-            SliderId::Delay(hash) => {
-                let v = self
-                    .action_id_by_hash(hash)
-                    .and_then(|id| self.find_action(&id).cloned())
-                    .map(|a| if let MacroAction::Delay { ms, .. } = a { ms as f32 } else { 0.0 })
-                    .unwrap_or(50.0);
-                (v, 5.0, 1000.0)
-            }
         }
     }
 
     pub fn slider_label(&self, id: SliderId) -> String {
         let (value, _, _) = self.slider_range(id);
         match id {
-            SliderId::Hold | SliderId::Repeat | SliderId::PadGap | SliderId::Delay(..) => format!("{} ms", value.round() as i64),
-            SliderId::RunCount => {
-                let n = value.round() as i64;
-                if n <= 1 {
-                    "Once".to_string()
-                } else {
-                    format!("{n} times")
-                }
-            }
             SliderId::Opacity => format!("{}%", value.round() as i64),
             SliderId::Rotation => format!("{}°", value.round() as i64),
             SliderId::Scale => format!("{:.2}×", value),
@@ -834,62 +778,14 @@ impl NorawayApp {
     }
 
     fn set_slider(&mut self, id: SliderId, raw: f32, cx: &mut Context<Self>) {
-        match id {
-            SliderId::Hold => {
-                let v = raw.round().clamp(0.0, 200.0) as u32;
-                let pid = self.state.ui.selected_preset_id.clone();
-                self.edit(cx, |s| {
-                    if let Some(p) = s.presets.iter_mut().find(|p| p.id == pid) {
-                        p.button_hold_ms = v;
-                    }
-                });
-            }
-            SliderId::Repeat => {
-                let v = (raw / 5.0).round().clamp(0.0, 100.0) as u32 * 5;
-                let pid = self.state.ui.selected_preset_id.clone();
-                self.edit(cx, |s| {
-                    if let Some(p) = s.presets.iter_mut().find(|p| p.id == pid) {
-                        p.repeat_gap_ms = v;
-                    }
-                });
-            }
-            SliderId::RunCount => {
-                let v = raw.round().clamp(1.0, 50.0) as u32;
-                let pid = self.state.ui.selected_preset_id.clone();
-                self.edit(cx, |s| {
-                    if let Some(p) = s.presets.iter_mut().find(|p| p.id == pid) {
-                        p.repeat_count = v;
-                    }
-                });
-            }
-            SliderId::PadGap => {
-                let v = (raw / 50.0).round().clamp(0.0, 100.0) as u32 * 50;
-                self.ensure_binding(cx);
-                let button = self.state.ui.controller_button;
-                self.edit(cx, |s| {
-                    if let Some(b) = s.controller_bindings.iter_mut().find(|b| b.button == button) {
-                        b.repeat_gap_ms = v;
-                    }
-                });
-            }
-            SliderId::Delay(hash) => {
-                let v = raw.round().clamp(5.0, 1000.0) as u32;
-                if let Some(action_id) = self.action_id_by_hash(hash) {
-                    self.edit_sequence_action(&action_id, cx, |a| {
-                        if let MacroAction::Delay { ms, .. } = a {
-                            *ms = v;
-                        }
-                    });
-                }
-            }
-            _ => {
+        {
+            {
                 let v = match id {
                     SliderId::DotSize => (raw * 2.0).round() / 2.0,
                     SliderId::Thickness | SliderId::Gap | SliderId::OutlineThickness => (raw * 2.0).round() / 2.0,
                     SliderId::Opacity => raw.round() / 100.0,
                     SliderId::Rotation | SliderId::ArmTop | SliderId::ArmBottom | SliderId::ArmLeft | SliderId::ArmRight => raw.round(),
                     SliderId::Scale => (raw * 20.0).round() / 20.0,
-                    _ => raw,
                 };
                 self.edit_custom(cx, |cfg| match id {
                     SliderId::DotSize => cfg.dot_size = v,
@@ -903,8 +799,6 @@ impl NorawayApp {
                     SliderId::Opacity => cfg.opacity = v,
                     SliderId::Rotation => cfg.rotation = v,
                     SliderId::Scale => cfg.scale = v,
-                    SliderId::PadGap => {}
-                    _ => {}
                 });
             }
         }
@@ -1098,10 +992,10 @@ impl NorawayApp {
                         if this.screen != screen {
                             this.anim_seq += 1;
                         }
-                        this.cancel_capture(cx);
+                        if screen == Screen::Optimizer {
+                            this.refresh_readiness(cx);
+                        }
                         this.editing = None;
-                        this.open_picker = None;
-                        this.open_chip = None;
                         this.screen = screen;
                         this.edit(cx, |s| s.started = true);
                     }),
@@ -1117,10 +1011,7 @@ impl NorawayApp {
             .gap(px(10.0))
             .cursor_pointer()
             .on_click(cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _window, cx| {
-                this.cancel_capture(cx);
                 this.editing = None;
-                this.open_picker = None;
-                this.open_chip = None;
                 this.edit(cx, |s| s.started = false);
             }))
             .child(
@@ -1261,7 +1152,7 @@ impl NorawayApp {
         let entity = cx.entity();
         canvas(
             |_, _, _| {},
-            move |_, _, window, cx| {
+            move |_, _, window, _cx| {
                 let e = entity.clone();
                 window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _window, cx| {
                     if phase == DispatchPhase::Bubble && ev.dragging() {
@@ -1280,7 +1171,6 @@ impl NorawayApp {
     }
 
     fn start_screen(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let name = self.state.profile_name.clone();
         let art = div()
             .flex()
             .flex_col()
@@ -1291,7 +1181,7 @@ impl NorawayApp {
             .bg(c(0x111216))
             .border_r_1()
             .border_color(c(BORDER_SOFT))
-            .child(label("GAME MACROS · INPUT SPEED"))
+            .child(label("CROSSHAIR · INPUT SPEED · OPTIMIZER"))
             .child(
                 div()
                     .flex()
@@ -1353,7 +1243,7 @@ impl NorawayApp {
                     return;
                 }
                 this.editing = None;
-                this.screen = Screen::Bindings;
+                this.screen = Screen::Crosshair;
                 this.edit(cx, |s| s.started = true);
                 let name = this.state.profile_name.trim().to_string();
                 this.toast(cx, format!("Welcome back, {name}."));
@@ -1424,7 +1314,7 @@ impl NorawayApp {
                                     .text_size(px(14.0))
                                     .text_color(c(MUTED))
                                     .line_height(px(21.0))
-                                    .child("Macros, controller key fallbacks, input speed, mouse tools, crosshairs and a game optimizer — in one small native Windows app."),
+                                    .child("Crosshair overlay, input speed, mouse tools, controller health and a game optimizer — in one small native Windows app."),
                             )
                             .child(welcome)
                             .child(div().flex().items_center().gap(px(10.0)).child(unlock).child(another))
@@ -1448,8 +1338,6 @@ impl Render for NorawayApp {
             self.start_screen(cx)
         } else {
             let screen_body: AnyElement = match self.screen {
-                Screen::Bindings => self.bindings_screen(cx),
-                Screen::Fortnite => self.fortnite_screen(cx),
                 Screen::Controller => self.controller_screen(cx),
                 Screen::Speed => self.speed_screen(cx),
                 Screen::Optimizer => {
@@ -1566,14 +1454,6 @@ pub enum FieldStyle {
     Title,
     Input,
     Hex,
-}
-
-/// Stable hash of an action id, used to refer to an action from a slider.
-pub fn hash_id(id: &str) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    id.hash(&mut h);
-    h.finish()
 }
 
 /// Format a float without a trailing ".0".

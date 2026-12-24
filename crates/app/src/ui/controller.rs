@@ -1,45 +1,16 @@
 //! Controller screen: Xbox / PlayStation / Switch pictures with clickable
-//! buttons, bindings that send keyboard fallback keys, and the macro editor.
+//! buttons, the selected button chip and the controller health card.
 
 use gpui::prelude::*;
 use gpui::*;
-use noraway_core::presets::create_controller_binding;
 use noraway_core::types::*;
 
 use super::theme::*;
 use super::widgets::*;
-use super::{pads, Field, FieldStyle, NorawayApp, SliderId};
+use super::{pads, NorawayApp};
 
 impl NorawayApp {
-    /// Return the binding for the selected controller button, creating a fresh one when needed.
-    pub fn ensure_binding(&mut self, cx: &mut Context<Self>) -> Option<ControllerBinding> {
-        let selected = self.state.ui.controller_button;
-        if let Some(b) = self.state.controller_bindings.iter().find(|b| b.button == selected) {
-            return Some(b.clone());
-        }
-        let label = pads::btn_label(self.state.ui.controller_tab, selected);
-        let (binding, seq) = create_controller_binding(selected, &format!("{label} macro"));
-        let b = binding.clone();
-        self.edit(cx, |s| {
-            s.sequences.push(seq);
-            s.controller_bindings.push(binding);
-        });
-        Some(b)
-    }
-
-    fn delete_binding(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(b) = self.state.controller_bindings.iter().find(|b| b.id == id).cloned() else {
-            return;
-        };
-        self.edit(cx, |s| {
-            s.controller_bindings.retain(|b| b.id != id);
-            s.sequences.retain(|q| q.id != b.sequence_id);
-        });
-        self.edit_sequence_id = None;
-        self.toast(cx, format!("{} removed.", b.name));
-    }
-
-    fn hotspot(&self, cx: &mut Context<Self>, layout: BindTab, b: PadButton, selected: PadButton) -> Stateful<Div> {
+    fn hotspot(&self, cx: &mut Context<Self>, layout: PadTab, b: PadButton, selected: PadButton) -> Stateful<Div> {
         let (x, y, w, h, rect) = pads::hotspot(layout, b);
         let is_sel = selected == b;
         div()
@@ -69,21 +40,14 @@ impl NorawayApp {
 
     pub fn controller_screen(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let tab = self.state.ui.controller_tab;
-        let layout: BindTab = match tab {
-            BindTab::Playstation => BindTab::Playstation,
-            BindTab::Switch => BindTab::Switch,
-            _ => BindTab::Xbox,
+        let layout: PadTab = match tab {
+            PadTab::Playstation => PadTab::Playstation,
+            PadTab::Switch => PadTab::Switch,
+            _ => PadTab::Xbox,
         };
         let selected = self.state.ui.controller_button;
         let sel_label = pads::btn_label(layout, selected);
         let gamepads = self.shared.gamepads.clone();
-        let host_enabled = self.shared.host.enabled;
-        let existing = self.state.controller_bindings.iter().find(|b| b.button == selected).cloned();
-        let bindings = self.state.controller_bindings.clone();
-        let pad_capturing = self.pad_capture;
-
-        // The sequence editor edits the binding of the selected controller button.
-        self.edit_sequence_id = existing.as_ref().map(|b| b.sequence_id.clone());
 
         // ----- picture with hotspots -----
         let mut picture = div()
@@ -98,11 +62,9 @@ impl NorawayApp {
         }
 
         let mut tabs_seg = seg_group();
-        for t in [BindTab::Playstation, BindTab::Xbox, BindTab::Switch, BindTab::All] {
+        for t in PadTab::ALL {
             tabs_seg = tabs_seg.child(seg_item(format!("pad-tab-{}", t.label()), t.label(), tab == t).on_click(
                 cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
-                    this.editing = None;
-                    this.open_picker = None;
                     this.edit(cx, |s| s.ui.controller_tab = t);
                 }),
             ));
@@ -128,11 +90,11 @@ impl NorawayApp {
                         .text_size(px(11.5))
                         .text_color(c(DIM))
                         .text_center()
-                        .child("Click a button on the controller to bind it. Picture: original Noraway artwork, generated for this app (own work, free to use)."),
+                        .child("Click a button on the controller to see its name in each layout. Picture: original Noraway artwork, generated for this app (own work, free to use)."),
                 ),
         );
 
-        let left_more: AnyElement = if tab == BindTab::All {
+        let left_more: AnyElement = if tab == PadTab::All {
             let mut table = div().flex().flex_col().gap(px(2.0)).mt(px(12.0));
             let head = div()
                 .flex()
@@ -162,10 +124,10 @@ impl NorawayApp {
                         .on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
                             this.edit(cx, |s| s.ui.controller_button = b);
                         }))
-                        .child(div().w(px(84.0)).text_size(px(12.0)).font_weight(FontWeight::SEMIBOLD).child(pads::btn_label(BindTab::Xbox, b)))
-                        .child(div().w(px(110.0)).text_size(px(12.0)).child(pads::btn_label(BindTab::Playstation, b)))
-                        .child(div().w(px(110.0)).text_size(px(12.0)).child(pads::btn_label(BindTab::Switch, b)))
-                        .child(div().flex_1().min_w(px(0.0)).text_size(px(12.0)).text_color(c(MUTED)).child(pads::name(BindTab::Xbox, b))),
+                        .child(div().w(px(84.0)).text_size(px(12.0)).font_weight(FontWeight::SEMIBOLD).child(pads::btn_label(PadTab::Xbox, b)))
+                        .child(div().w(px(110.0)).text_size(px(12.0)).child(pads::btn_label(PadTab::Playstation, b)))
+                        .child(div().w(px(110.0)).text_size(px(12.0)).child(pads::btn_label(PadTab::Switch, b)))
+                        .child(div().flex_1().min_w(px(0.0)).text_size(px(12.0)).text_color(c(MUTED)).child(pads::name(PadTab::Xbox, b))),
                 );
             }
             left_card = left_card.child(table);
@@ -179,26 +141,16 @@ impl NorawayApp {
         } else {
             gamepads.pads.join(" · ")
         };
-        let cap_label = if pad_capturing { "Press a button on your controller…" } else { "Set trigger" };
-        let cap_btn = btn_ghost("pad-set-trigger", cap_label).on_click(cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
-            this.pad_capture = !this.pad_capture;
-            if let Ok(mut s) = this.runtime.shared.lock() {
-                s.pad_capture = this.pad_capture;
-            }
-            cx.notify();
-        }));
-        let toggle_label = if host_enabled { "Disable macros" } else { "Enable macros" };
-        let toggle_btn = if host_enabled { btn_ghost("pad-toggle", toggle_label) } else { btn_primary("pad-toggle", toggle_label) }.on_click(
-            cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
-                this.set_macros_enabled(cx, !host_enabled);
-            }),
-        );
         let selected_chip = div()
             .flex()
             .items_center()
             .gap(px(8.0))
             .child(label("SELECTED BUTTON"))
-            .child(chip(format!("{} · {}", if tab == BindTab::All { "Xbox" } else { pads::layout_title(tab) }, sel_label)));
+            .child(chip(format!(
+                "{} · {}",
+                if tab == PadTab::All { "Xbox" } else { pads::layout_title(tab) },
+                sel_label
+            )));
         let connection = div()
             .flex()
             .items_center()
@@ -216,59 +168,9 @@ impl NorawayApp {
             div()
                 .text_size(px(11.5))
                 .text_color(c(DIM))
-                .child("Playing through XInput. Button presses start the binding of the matching pad button.")
+                .child("Playing through XInput. Live sticks, triggers, buttons and battery are in Controller health below.")
                 .into_any_element()
         };
-
-        let mut binding_list = div().flex().flex_col().gap(px(4.0)).w_full();
-        for b in &bindings {
-            let bid = b.id.clone();
-            let bid2 = b.id.clone();
-            let button = b.button;
-            let sel = button == selected;
-            let meta = if b.playback == ControllerBindingMode::Repeat {
-                format!("Repeat · {} ms", b.repeat_gap_ms)
-            } else {
-                "Once".to_string()
-            };
-            binding_list = binding_list.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .p(px(6.0))
-                    .pl(px(9.0))
-                    .rounded(px(10.0))
-                    .border_1()
-                    .when(sel, |d| d.bg(c(0x23242b)).border_color(c(0x36373f)))
-                    .when(!sel, |d| d.border_color(clear()))
-                    .child(
-                        div()
-                            .id(format!("binding-row-{}", b.id))
-                            .flex()
-                            .flex_1().min_w(px(0.0))
-                            .items_center()
-                            .gap(px(9.0))
-                            .cursor_pointer()
-                            .overflow_hidden()
-                            .on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
-                                this.edit(cx, |s| s.ui.controller_button = button);
-                            }))
-                            .child(chip(pads::name(BindTab::Xbox, b.button)))
-                            .child(div().flex_1().min_w(px(0.0)).text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).truncate().child(b.name.clone()))
-                            .child(div().text_size(px(11.0)).text_color(c(DIM)).whitespace_nowrap().child(meta)),
-                    )
-                    .child(
-                        btn_small(format!("binding-del-{bid}"), "✕", true)
-                            .text_color(c(DANGER))
-                            .border_color(ca(DANGER, 0.3))
-                            .on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
-                                let bid2 = bid2.clone();
-                                this.delete_binding(&bid2, cx);
-                            })),
-                    ),
-            );
-        }
 
         let left_card = left_card
             .child(
@@ -281,119 +183,164 @@ impl NorawayApp {
                     .border_t_1()
                     .border_color(c(BORDER_SOFT))
                     .w_full()
-                    .child(div().flex().items_center().justify_between().child(selected_chip).child(toggle_btn))
+                    .child(selected_chip)
                     .child(connection)
-                    .child(connection_hint)
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(9.0))
-                            .child(cap_btn)
-                            .child(badge(format!("{} bindings", bindings.len()), MUTED)),
-                    )
-                    .when(!bindings.is_empty(), |d| d.child(binding_list)),
+                    .child(connection_hint),
             )
             .child(left_more);
 
-        // ----- macro editor -----
-        let name_field = self.field(cx, Field::BindingName, FieldStyle::Input, "Macro name");
-        let playback = existing.as_ref().map(|b| b.playback).unwrap_or(ControllerBindingMode::Once);
-        let mut pb_seg = seg_group();
-        for mode in [ControllerBindingMode::Once, ControllerBindingMode::Repeat] {
-            pb_seg = pb_seg.child(seg_item(format!("pad-pb-{}", mode.label()), mode.label(), playback == mode).on_click(
-                cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
-                    this.ensure_binding(cx);
-                    let button = this.state.ui.controller_button;
-                    this.edit(cx, |s| {
-                        if let Some(b) = s.controller_bindings.iter_mut().find(|b| b.button == button) {
-                            b.playback = mode;
-                        }
-                    });
-                }),
-            ));
-        }
-        let gap_slider = self.slider(cx, SliderId::PadGap, "Repeat gap");
-        let actions_count = existing
-            .as_ref()
-            .and_then(|b| self.state.sequences.iter().find(|q| q.id == b.sequence_id))
-            .map(|q| q.actions.len())
-            .unwrap_or(0);
-        let saver = btn_primary("pad-save", "✓ Save binding").on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
-            if let Some(_b) = this.ensure_binding(cx) {
-                let saved_label = pads::btn_label(this.state.ui.controller_tab, this.state.ui.controller_button);
-                this.toast(cx, format!("Saved binding for {saved_label}"));
-            }
-        }));
-        let editor = card()
-            .w(px(480.0))
-            .flex_shrink_0()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(h2("Macro editor"))
-                    .child(badge(
-                        format!("{sel_label} · {}", if existing.is_some() { "saved" } else { "new" }),
-                        if existing.is_some() { GOOD } else { MUTED },
-                    )),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(5.0))
-                    .mt(px(12.0))
-                    .child(label("MACRO NAME"))
-                    .child(name_field),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_end()
-                    .gap(px(14.0))
-                    .mt(px(12.0))
-                    .child(div().flex().flex_col().gap(px(5.0)).child(label("PLAYBACK")).child(pb_seg))
-                    .child(div().flex().flex_col().gap(px(5.0)).flex_1().min_w(px(0.0)).child(label("REPEAT GAP")).child(gap_slider)),
-            )
-            .child(section("Sequence", Some(format!("{actions_count} actions"))))
-            .child(self.sequence_editor(cx))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.0))
-                    .mt(px(14.0))
-                    .child(saver)
-                    .child(
-                        div()
-                            .flex_1().min_w(px(0.0))
-                            .text_size(px(11.5))
-                            .text_color(c(DIM))
-                            .line_height(px(16.0))
-                            .child("Once: one run per press. Repeat: press to start, press again to stop."),
-                    ),
-            )
-            .child(
-                div()
-                    .mt(px(10.0))
-                    .text_size(px(11.5))
-                    .text_color(c(DIM))
-                    .line_height(px(17.0))
-                    .child("Noraway plays controller macros as keyboard and mouse input. A Pad action sends the keyboard key shown next to it, because the input API cannot press controller buttons."),
-            );
-
+        let health = self.pad_health_card(&gamepads);
         div()
             .flex()
-            .flex_row()
-            .items_start()
+            .flex_col()
             .gap(px(16.0))
             .w_full()
             .min_w(px(0.0))
             .child(left_card)
-            .child(editor)
+            .child(health)
+            .into_any_element()
+    }
+
+    /// Controller health card: live sticks, triggers, held buttons and battery.
+    fn pad_health_card(&self, gamepads: &crate::runtime::GamepadsState) -> AnyElement {
+        use noraway_core::pad_health::{stick_percent, trigger_percent};
+        let head = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(h2("Controller health"))
+            .child(badge(
+                if gamepads.pad.is_some() { "LIVE" } else { "NO CONTROLLER" },
+                if gamepads.pad.is_some() { GOOD } else { DIM },
+            ));
+        let Some(pad) = gamepads.pad.as_ref() else {
+            let text = if cfg!(windows) {
+                "Connect an Xbox-compatible controller by USB or Bluetooth and press a button. Live sticks, triggers, buttons and battery come from XInput on Windows."
+            } else {
+                "Live sticks, triggers, buttons and battery are read through XInput on Windows. On Linux the controller buttons work in the tester."
+            };
+            return card()
+                .child(head)
+                .child(div().mt(px(10.0)).child(note_box(text, MUTED)))
+                .into_any_element();
+        };
+        let stick = |title: &'static str, x: f32, y: f32| -> AnyElement {
+            let x = x.clamp(-1.0, 1.0);
+            let y = y.clamp(-1.0, 1.0);
+            let edge = x.abs().max(y.abs()) > 0.95;
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(6.0))
+                .child(label(title))
+                .child(
+                    div()
+                        .relative()
+                        .size(px(132.0))
+                        .rounded(px(999.0))
+                        .bg(c(INSET))
+                        .border_1()
+                        .border_color(c(BORDER))
+                        .child(div().absolute().left(px(65.0)).top(px(8.0)).w(px(1.0)).h(px(114.0)).bg(c(BORDER_SOFT)))
+                        .child(div().absolute().top(px(65.0)).left(px(8.0)).h(px(1.0)).w(px(114.0)).bg(c(BORDER_SOFT)))
+                        .child(
+                            div()
+                                .absolute()
+                                .left(relative(0.5 + x * 0.40))
+                                .top(relative(0.5 + y * 0.40))
+                                .ml(px(-7.0))
+                                .mt(px(-7.0))
+                                .size(px(14.0))
+                                .rounded(px(999.0))
+                                .bg(if edge { c(WARN) } else { c(ACCENT) }),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(format!("X {:+}% · Y {:+}%", stick_percent(x), stick_percent(y))),
+                )
+                .into_any_element()
+        };
+        let trigger_bar = |title: &'static str, v: f32| -> AnyElement {
+            let v = v.clamp(0.0, 1.0);
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .w_full()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(label(title))
+                        .child(div().text_size(px(12.0)).font_weight(FontWeight::SEMIBOLD).child(format!("{}%", trigger_percent(v)))),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .h(px(10.0))
+                        .w_full()
+                        .rounded(px(999.0))
+                        .bg(c(INSET))
+                        .border_1()
+                        .border_color(c(BORDER_SOFT))
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(0.0))
+                                .top(px(0.0))
+                                .bottom(px(0.0))
+                                .w(relative(v))
+                                .rounded(px(999.0))
+                                .bg(c(ACCENT)),
+                        ),
+                )
+                .into_any_element()
+        };
+        let buttons: AnyElement = if pad.buttons.is_empty() {
+            div().text_size(px(11.5)).text_color(c(DIM)).child("No button is held.").into_any_element()
+        } else {
+            let mut row = div().flex().flex_row().flex_wrap().items_center().gap(px(5.0));
+            for b in &pad.buttons {
+                row = row.child(chip(pads::name(PadTab::Xbox, *b)));
+            }
+            row.into_any_element()
+        };
+        let battery = if pad.battery.is_empty() {
+            "battery not read".to_string()
+        } else {
+            pad.battery.clone()
+        };
+        card()
+            .child(head)
+            .child(div().mt(px(8.0)).text_size(px(11.5)).text_color(c(MUTED)).child(format!("{} · {battery}", pad.name)))
+            .child(
+                div()
+                    .mt(px(12.0))
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_start()
+                    .gap(px(22.0))
+                    .child(stick("LEFT STICK", pad.left_x, pad.left_y))
+                    .child(stick("RIGHT STICK", pad.right_x, pad.right_y))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(10.0))
+                            .flex_1()
+                            .min_w(px(220.0))
+                            .child(trigger_bar("LEFT TRIGGER (LT)", pad.left_trigger))
+                            .child(trigger_bar("RIGHT TRIGGER (RT)", pad.right_trigger)),
+                    ),
+            )
+            .child(div().mt(px(12.0)).flex().flex_col().gap(px(5.0)).child(label("BUTTONS HELD NOW")).child(buttons))
+            .child(div().mt(px(10.0)).text_size(px(11.0)).text_color(c(DIM)).line_height(px(16.0)).child("Live values of the first connected controller. A dot that does not sit in the middle while you touch nothing can mean stick drift. This test changes no controller setting. Stick Y: up is negative."))
             .into_any_element()
     }
 }

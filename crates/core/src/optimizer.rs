@@ -1,48 +1,24 @@
-//! Game optimizer rules (Fortnite and Rocket League).
+//! Game optimizer rules for every game in the catalog and every installed game
+//! that Noraway finds in the Steam and Epic libraries.
 //!
 //! What it does: while the game runs, raise the priority of the game process
 //! (and its threads, I/O and memory priority) and lower the priority of Noraway
-//! itself. For Rocket League it can also switch the Windows power plan to High
-//! performance and put the old plan back after. Nothing else. No game file,
-//! config or registry key is read or written, and the game process is never
-//! injected, hooked or opened for memory access.
+//! itself. It can also switch the Windows power plan to High performance and
+//! put the old plan back after. Nothing else. No game file is written, no game
+//! config or registry key is changed, and the game process is never injected,
+//! hooked or opened for memory access.
 //!
 //! This module is pure data and decisions. The Windows calls live in the app
-//! crate.
+//! crate, and the game catalog and process matching live in `games`.
 
 use serde_json::Value;
 
 use crate::types::{
-    FortniteOptimizerSettings, GameOptimizerSettings, OptimizerActionItem, OptimizerGame,
-    OptimizerGameId, OptimizerPendingRestore, OptimizerPhase, OptimizerPowerPlanStatus,
-    OptimizerPriority, OptimizerStatus, RocketLeagueOptimizerSettings,
+    GameOptimizerSettings, OptimizerActionItem, OptimizerGame, OptimizerPendingRestore, OptimizerPhase,
+    OptimizerPowerPlanStatus, OptimizerPriority, OptimizerStatus,
 };
 
-/// The Fortnite game process. The launcher (FortniteLauncher.exe) is not boosted.
-pub const FORTNITE_MAIN_PROCESS: &str = "FortniteClient-Win64-Shipping.exe";
-/// Known names of the Fortnite shipping game process, best match first.
-pub const FORTNITE_PROCESS_NAMES: [&str; 3] = [
-    FORTNITE_MAIN_PROCESS,
-    "FortniteClient-Win64-Shipping_EAC.exe",
-    "FortniteClient-Win64-Shipping_BE.exe",
-];
-
-/// The Rocket League game process (same exe name for the Steam and Epic builds).
-pub const ROCKET_LEAGUE_MAIN_PROCESS: &str = "RocketLeague.exe";
-/// Rocket League_EAC.exe is the Easy Anti-Cheat bootstrapper that starts the game.
-pub const ROCKET_LEAGUE_PROCESS_NAMES: [&str; 2] = [ROCKET_LEAGUE_MAIN_PROCESS, "RocketLeague_EAC.exe"];
-
-/// Valorant game process (Riot Client and the launcher are ignored).
-pub const VALORANT_MAIN_PROCESS: &str = "VALORANT-Win64-Shipping.exe";
-pub const VALORANT_PROCESS_NAMES: [&str; 2] = [VALORANT_MAIN_PROCESS, "VALORANT.exe"];
-
-/// Counter-Strike 2 game process.
-pub const CS2_MAIN_PROCESS: &str = "cs2.exe";
-pub const CS2_PROCESS_NAMES: [&str; 1] = [CS2_MAIN_PROCESS];
-
-/// Apex Legends game process (DirectX 11 first, then the DirectX 12 build).
-pub const APEX_MAIN_PROCESS: &str = "r5apex.exe";
-pub const APEX_PROCESS_NAMES: [&str; 2] = [APEX_MAIN_PROCESS, "r5apex_dx12.exe"];
+pub use crate::games::{ProcessEntry, match_game_process, match_rule_process};
 
 pub const PRIORITY_CLASS_IDLE: u32 = 0x40;
 pub const PRIORITY_CLASS_BELOW_NORMAL: u32 = 0x4000;
@@ -65,63 +41,26 @@ pub const POWER_PLAN_ULTIMATE: &str = "e9a42b02d5df448daa0003f14749eb61";
 pub const IO_PRIORITY_HIGH: u32 = 3;
 pub const MEMORY_PRIORITY_HIGH: u32 = 5;
 
-pub fn process_names_for_game(game: OptimizerGameId) -> &'static [&'static str] {
-    match game {
-        OptimizerGameId::RocketLeague => &ROCKET_LEAGUE_PROCESS_NAMES,
-        OptimizerGameId::Fortnite => &FORTNITE_PROCESS_NAMES,
-        OptimizerGameId::Valorant => &VALORANT_PROCESS_NAMES,
-        OptimizerGameId::Cs2 => &CS2_PROCESS_NAMES,
-        OptimizerGameId::Apex => &APEX_PROCESS_NAMES,
-    }
-}
-
-pub fn main_process_for_game(game: OptimizerGameId) -> &'static str {
-    match game {
-        OptimizerGameId::RocketLeague => ROCKET_LEAGUE_MAIN_PROCESS,
-        OptimizerGameId::Fortnite => FORTNITE_MAIN_PROCESS,
-        OptimizerGameId::Valorant => VALORANT_MAIN_PROCESS,
-        OptimizerGameId::Cs2 => CS2_MAIN_PROCESS,
-        OptimizerGameId::Apex => APEX_MAIN_PROCESS,
-    }
-}
-
-pub fn is_game_process_name(game: OptimizerGameId, name: &str) -> bool {
-    let lower = name.trim().to_lowercase();
-    process_names_for_game(game)
-        .iter()
-        .any(|n| n.to_lowercase() == lower)
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ProcessEntry {
-    pub pid: u32,
-    pub name: String,
-}
-
-/// Pick the game process out of a process list (by exe name only).
-/// The main name wins, then the EAC and BE variants. Launchers are ignored.
-pub fn match_game_process(game: OptimizerGameId, list: &[ProcessEntry]) -> Option<ProcessEntry> {
-    let names = process_names_for_game(game);
-    let mut best: Option<(usize, &ProcessEntry)> = None;
-    for p in list {
-        let lower = p.name.trim().to_lowercase();
-        let Some(rank) = names.iter().position(|n| n.to_lowercase() == lower) else {
-            continue;
-        };
-        match best {
-            Some((best_rank, best_p)) if rank > best_rank || (rank == best_rank && p.pid >= best_p.pid) => {}
-            _ => best = Some((rank, p)),
-        }
-    }
-    best.map(|(_, p)| p.clone())
-}
-
 // ---------- priority values ----------
 
 pub fn target_priority_class(choice: OptimizerPriority) -> u32 {
     match choice {
         OptimizerPriority::AboveNormal => PRIORITY_CLASS_ABOVE_NORMAL,
         OptimizerPriority::High => PRIORITY_CLASS_HIGH,
+    }
+}
+
+/// Order of the Windows priority classes: higher means more CPU time first.
+/// The class numbers are flags, so they must be ranked, not compared as numbers.
+pub fn priority_rank(class: u32) -> u8 {
+    match class {
+        PRIORITY_CLASS_REALTIME => 5,
+        PRIORITY_CLASS_HIGH => 4,
+        PRIORITY_CLASS_ABOVE_NORMAL => 3,
+        PRIORITY_CLASS_NORMAL => 2,
+        PRIORITY_CLASS_BELOW_NORMAL => 1,
+        PRIORITY_CLASS_IDLE => 0,
+        _ => 2,
     }
 }
 
@@ -183,12 +122,14 @@ fn as_obj(raw: &Value) -> Option<&serde_json::Map<String, Value>> {
     raw.as_object()
 }
 
-pub fn normalize_optimizer_settings(raw: Option<&Value>) -> FortniteOptimizerSettings {
-    let base = FortniteOptimizerSettings::default();
+/// Clean one game's saved optimizer settings. Missing fields take the default
+/// (optimizer on, High priority, I/O and memory on, lower Noraway on).
+pub fn normalize_optimizer_settings(raw: Option<&Value>) -> GameOptimizerSettings {
+    let base = GameOptimizerSettings::default();
     let Some(r) = raw.and_then(as_obj) else {
         return base;
     };
-    FortniteOptimizerSettings {
+    GameOptimizerSettings {
         enabled: r.get("enabled").and_then(Value::as_bool).unwrap_or(base.enabled),
         priority: match r.get("priority").and_then(Value::as_str) {
             Some("above-normal") => OptimizerPriority::AboveNormal,
@@ -200,31 +141,13 @@ pub fn normalize_optimizer_settings(raw: Option<&Value>) -> FortniteOptimizerSet
             .get("lowerNoraway")
             .and_then(Value::as_bool)
             .unwrap_or(base.lower_noraway),
-    }
-}
-
-pub fn normalize_rocket_league_optimizer_settings(
-    raw: Option<&Value>,
-) -> RocketLeagueOptimizerSettings {
-    let base = RocketLeagueOptimizerSettings::default();
-    let common = normalize_optimizer_settings(raw);
-    let power_plan = raw
-        .and_then(as_obj)
-        .and_then(|r| r.get("powerPlan"))
-        .and_then(Value::as_bool)
-        .unwrap_or(base.power_plan);
-    RocketLeagueOptimizerSettings {
-        enabled: common.enabled,
-        priority: common.priority,
-        io_memory: common.io_memory,
-        lower_noraway: common.lower_noraway,
-        power_plan,
+        power_plan: r.get("powerPlan").and_then(Value::as_bool).unwrap_or(base.power_plan),
     }
 }
 
 pub fn normalize_pending_restore(
     raw: Option<&Value>,
-    fallback_game: OptimizerGameId,
+    fallback_game: &str,
 ) -> Option<OptimizerPendingRestore> {
     let r = raw.and_then(as_obj)?;
     let pid = r.get("pid").and_then(Value::as_u64)?;
@@ -235,17 +158,15 @@ pub fn normalize_pending_restore(
     if name.is_empty() {
         return None;
     }
-    let game = match r.get("game").and_then(Value::as_str) {
-        Some("rocket-league") => OptimizerGameId::RocketLeague,
-        Some("fortnite") => OptimizerGameId::Fortnite,
-        Some("valorant") => OptimizerGameId::Valorant,
-        Some("cs2") => OptimizerGameId::Cs2,
-        Some("apex") => OptimizerGameId::Apex,
-        _ => fallback_game,
-    };
+    let game = r
+        .get("game")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|k| crate::games::valid_key(k))
+        .unwrap_or(fallback_game)
+        .to_string();
     let plan_hex = normalize_plan_guid(r.get("originalPowerPlan").and_then(Value::as_str).unwrap_or(""));
-    let plan_changed = game == OptimizerGameId::RocketLeague
-        && r.get("powerPlanChanged").and_then(Value::as_bool).unwrap_or(false)
+    let plan_changed = r.get("powerPlanChanged").and_then(Value::as_bool).unwrap_or(false)
         && plan_hex.len() == 32;
     let orig_class = r.get("originalClass").and_then(Value::as_u64).unwrap_or(0) as u32;
     Some(OptimizerPendingRestore {
@@ -279,12 +200,12 @@ pub fn pending_restore_matches(record: &OptimizerPendingRestore, processes: &[Pr
 // ---------- status model for the UI ----------
 
 pub fn optimizer_actions(
-    game_id: OptimizerGameId,
+    game_name: &str,
     settings: &GameOptimizerSettings,
     game: Option<&OptimizerGame>,
     active: bool,
 ) -> Vec<OptimizerActionItem> {
-    let label = game_id.label();
+    let label = game_name;
     let target = settings.priority.label();
     let mut list = vec![
         OptimizerActionItem {
@@ -312,7 +233,7 @@ pub fn optimizer_actions(
             done: active && game.map(|g| g.lowered_own).unwrap_or(false),
         });
     }
-    if game_id == OptimizerGameId::RocketLeague && settings.power_plan {
+    if settings.power_plan {
         list.push(OptimizerActionItem {
             label: "Switch the Windows power plan to High performance".to_string(),
             done: active && game.map(|g| g.plan_changed).unwrap_or(false),
@@ -329,7 +250,8 @@ pub fn optimizer_actions(
 
 #[derive(Clone, Debug)]
 pub struct OptimizerStatusInput {
-    pub game_id: OptimizerGameId,
+    pub game_key: String,
+    pub game_name: String,
     pub settings: GameOptimizerSettings,
     pub phase: OptimizerPhase,
     pub game: Option<OptimizerGame>,
@@ -344,9 +266,6 @@ fn power_plan_status(
     active: bool,
     game: Option<&OptimizerGame>,
 ) -> Option<OptimizerPowerPlanStatus> {
-    if input.game_id != OptimizerGameId::RocketLeague {
-        return None;
-    }
     let wanted = input.settings.power_plan;
     let switched = active && game.map(|g| g.plan_changed).unwrap_or(false);
     let mut current = "Off";
@@ -373,7 +292,7 @@ fn power_plan_status(
 
 pub fn build_optimizer_status(i: OptimizerStatusInput) -> OptimizerStatus {
     let active = i.phase == OptimizerPhase::Active && i.game.is_some();
-    let label = i.game_id.label();
+    let label = i.game_name.as_str();
     let target_class = target_priority_class(i.settings.priority);
     let power_plan = power_plan_status(&i, active, i.game.as_ref());
     let mut note = i.note.clone().unwrap_or_default();
@@ -388,8 +307,10 @@ pub fn build_optimizer_status(i: OptimizerStatusInput) -> OptimizerStatus {
             );
         }
     }
+    let actions = optimizer_actions(label, &i.settings, i.game.as_ref(), active);
     OptimizerStatus {
-        game_id: i.game_id,
+        game_key: i.game_key,
+        game_name: i.game_name,
         phase: i.phase,
         enabled: i.settings.enabled,
         active,
@@ -403,21 +324,23 @@ pub fn build_optimizer_status(i: OptimizerStatusInput) -> OptimizerStatus {
                 "Normal".to_string()
             }
         }),
-        actions: optimizer_actions(i.game_id, &i.settings, i.game.as_ref(), active),
+        actions,
         admin_required: i.admin_required,
         error_code: i.error_code,
-        power_plan_supported: i.game_id == OptimizerGameId::RocketLeague,
+        power_plan_supported: true,
         power_plan,
         note,
     }
 }
 
 pub fn empty_optimizer_status(
-    game_id: OptimizerGameId,
+    game_key: &str,
+    game_name: &str,
     settings: &GameOptimizerSettings,
 ) -> OptimizerStatus {
     build_optimizer_status(OptimizerStatusInput {
-        game_id,
+        game_key: game_key.to_string(),
+        game_name: game_name.to_string(),
         settings: settings.clone(),
         phase: OptimizerPhase::Off,
         game: None,
@@ -429,7 +352,7 @@ pub fn empty_optimizer_status(
 }
 
 pub fn phase_label(status: &OptimizerStatus) -> String {
-    let label = status.game_id.label();
+    let label = status.game_name.as_str();
     if status.admin_required {
         return "Needs administrator rights".to_string();
     }
@@ -472,88 +395,36 @@ mod tests {
         ProcessEntry {
             pid,
             name: name.to_string(),
+            path: None,
         }
     }
 
     #[test]
-    fn picks_main_process_first() {
-        let list = vec![
-            entry(10, "FortniteClient-Win64-Shipping_BE.exe"),
-            entry(20, "FortniteClient-Win64-Shipping.exe"),
-            entry(30, "FortniteLauncher.exe"),
-            entry(40, "EpicGamesLauncher.exe"),
-        ];
-        let hit = match_game_process(OptimizerGameId::Fortnite, &list).unwrap();
-        assert_eq!(hit.pid, 20);
-        assert_eq!(hit.name, "FortniteClient-Win64-Shipping.exe");
-    }
-
-    #[test]
-    fn picks_rocket_league_and_skips_launchers() {
-        let list = vec![
-            entry(1, "steam.exe"),
-            entry(2, "EpicGamesLauncher.exe"),
-            entry(3, "RocketLeague_EAC.exe"),
-            entry(4, "rocketleague.exe"),
-        ];
-        let hit = match_game_process(OptimizerGameId::RocketLeague, &list).unwrap();
-        assert_eq!(hit.pid, 4);
-        assert!(match_game_process(OptimizerGameId::RocketLeague, &[entry(9, "steam.exe")]).is_none());
-        assert!(match_game_process(OptimizerGameId::Fortnite, &[entry(9, "RocketLeague.exe")]).is_none());
-    }
-
-    #[test]
-    fn picks_the_newer_games_by_exe_name_only() {
-        let list = vec![
-            entry(1, "RiotClientServices.exe"),
-            entry(2, "VALORANT.exe"),
-            entry(3, "VALORANT-Win64-Shipping.exe"),
-            entry(4, "cs2.exe"),
-            entry(5, "r5apex_dx12.exe"),
-            entry(6, "r5apex.exe"),
-            entry(7, "explorer.exe"),
-        ];
-        let val = match_game_process(OptimizerGameId::Valorant, &list).unwrap();
-        assert_eq!(val.pid, 3);
-        assert_eq!(val.name, "VALORANT-Win64-Shipping.exe");
-        let cs2 = match_game_process(OptimizerGameId::Cs2, &list).unwrap();
-        assert_eq!(cs2.pid, 4);
-        let apex = match_game_process(OptimizerGameId::Apex, &list).unwrap();
-        assert_eq!(apex.pid, 6);
-        assert_eq!(apex.name, "r5apex.exe");
-        // No cross-matching between games.
-        assert!(match_game_process(OptimizerGameId::Valorant, &[entry(9, "cs2.exe")]).is_none());
-        assert!(match_game_process(OptimizerGameId::Cs2, &[entry(9, "VALORANT.exe")]).is_none());
-        assert!(match_game_process(OptimizerGameId::Apex, &[entry(9, "cs2.exe")]).is_none());
-        assert!(match_game_process(OptimizerGameId::Fortnite, &[entry(9, "r5apex.exe")]).is_none());
-        assert_eq!(process_names_for_game(OptimizerGameId::Valorant).len(), 2);
-        assert_eq!(main_process_for_game(OptimizerGameId::Cs2), "cs2.exe");
-        assert_eq!(main_process_for_game(OptimizerGameId::Apex), "r5apex.exe");
-    }
-
-    #[test]
-    fn pending_restore_understands_the_new_game_ids() {
-        for (name, id) in [
-            ("valorant", OptimizerGameId::Valorant),
-            ("cs2", OptimizerGameId::Cs2),
-            ("apex", OptimizerGameId::Apex),
-        ] {
+    fn pending_restore_understands_game_keys() {
+        for key in ["fortnite", "rocket-league", "valorant", "cs2", "apex", "roblox", "minecraft"] {
             let raw = serde_json::json!({
-                "game": name, "pid": 55, "name": "game.exe", "originalClass": 32, "classChanged": true
+                "game": key, "pid": 55, "name": "game.exe", "originalClass": 32, "classChanged": true
             });
-            let rec = normalize_pending_restore(Some(&raw), OptimizerGameId::Fortnite).unwrap();
-            assert_eq!(rec.game, Some(id));
-            assert!(!rec.power_plan_changed, "only Rocket League has a power plan");
+            let rec = normalize_pending_restore(Some(&raw), "fortnite").unwrap();
+            assert_eq!(rec.game.as_deref(), Some(key));
+            assert!(!rec.power_plan_changed);
         }
+        // An unknown or missing game key falls back to the caller's key.
+        let raw = serde_json::json!({ "game": "BAD KEY", "pid": 7, "name": "x.exe" });
+        assert_eq!(normalize_pending_restore(Some(&raw), "roblox").unwrap().game.as_deref(), Some("roblox"));
     }
 
     #[test]
-    fn priority_names_match_windows_classes() {
+    fn priority_names_and_ranks_match_windows_classes() {
         assert_eq!(priority_class_name(0x80), "High");
         assert_eq!(priority_class_name(0x8000), "Above normal");
         assert_eq!(priority_class_name(0x20), "Normal");
         assert_eq!(priority_class_name(0x4000), "Below normal");
         assert_eq!(target_priority_class(OptimizerPriority::AboveNormal), 0x8000);
+        // Ranks follow real priority order, not the flag numbers.
+        assert!(priority_rank(PRIORITY_CLASS_HIGH) > priority_rank(PRIORITY_CLASS_ABOVE_NORMAL));
+        assert!(priority_rank(PRIORITY_CLASS_ABOVE_NORMAL) > priority_rank(PRIORITY_CLASS_BELOW_NORMAL));
+        assert!(priority_rank(PRIORITY_CLASS_BELOW_NORMAL) > priority_rank(PRIORITY_CLASS_IDLE));
     }
 
     #[test]
@@ -576,18 +447,28 @@ mod tests {
     }
 
     #[test]
-    fn settings_and_pending_restore_normalize() {
+    fn settings_default_to_on_and_normalize() {
+        // No saved settings: optimized while the game runs.
+        let base = normalize_optimizer_settings(None);
+        assert!(base.enabled);
+        assert_eq!(base.priority, OptimizerPriority::High);
+        assert!(base.io_memory);
+        assert!(base.lower_noraway);
+        assert!(!base.power_plan);
+
         let raw = serde_json::json!({
-            "enabled": true, "priority": "above-normal", "ioMemory": false, "lowerNoraway": true, "powerPlan": true
+            "enabled": false, "priority": "above-normal", "ioMemory": false, "lowerNoraway": false, "powerPlan": true
         });
-        let rl = normalize_rocket_league_optimizer_settings(Some(&raw));
-        assert!(rl.enabled);
-        assert_eq!(rl.priority, OptimizerPriority::AboveNormal);
-        assert!(!rl.io_memory);
-        assert!(rl.power_plan);
-        let fnite = normalize_optimizer_settings(Some(&raw));
-        assert!(fnite.enabled);
-        assert_eq!(fnite.priority, OptimizerPriority::AboveNormal);
+        let g = normalize_optimizer_settings(Some(&raw));
+        assert!(!g.enabled);
+        assert_eq!(g.priority, OptimizerPriority::AboveNormal);
+        assert!(!g.io_memory);
+        assert!(!g.lower_noraway);
+        assert!(g.power_plan);
+        // Bad priority text falls back to High.
+        let bad = normalize_optimizer_settings(Some(&serde_json::json!({ "priority": "realtime" })));
+        assert_eq!(bad.priority, OptimizerPriority::High);
+        assert!(bad.enabled);
 
         let pending = serde_json::json!({
             "game": "rocket-league", "pid": 4242, "name": "RocketLeague.exe", "originalClass": 32,
@@ -595,19 +476,19 @@ mod tests {
             "originalMemory": -1, "powerPlanChanged": true,
             "originalPowerPlan": "{381b4222-f694-41f0-9685-ff5bb260df2e}"
         });
-        let rec = normalize_pending_restore(Some(&pending), OptimizerGameId::Fortnite).unwrap();
-        assert_eq!(rec.game, Some(OptimizerGameId::RocketLeague));
+        let rec = normalize_pending_restore(Some(&pending), "fortnite").unwrap();
+        assert_eq!(rec.game.as_deref(), Some("rocket-league"));
         assert_eq!(rec.pid, 4242);
         assert!(rec.power_plan_changed);
         assert_eq!(rec.original_power_plan, POWER_PLAN_BALANCED);
-        assert!(normalize_pending_restore(Some(&serde_json::json!({"pid": 0, "name": "x"})), OptimizerGameId::Fortnite).is_none());
-        assert!(normalize_pending_restore(None, OptimizerGameId::Fortnite).is_none());
+        assert!(normalize_pending_restore(Some(&serde_json::json!({"pid": 0, "name": "x"})), "fortnite").is_none());
+        assert!(normalize_pending_restore(None, "fortnite").is_none());
     }
 
     #[test]
     fn pending_restore_needs_same_pid_and_name() {
         let rec = OptimizerPendingRestore {
-            game: Some(OptimizerGameId::Fortnite),
+            game: Some("fortnite".to_string()),
             pid: 100,
             name: "FortniteClient-Win64-Shipping.exe".to_string(),
             ..Default::default()
@@ -622,17 +503,38 @@ mod tests {
 
     #[test]
     fn status_notes_are_honest() {
-        let s = GameOptimizerSettings::from(&RocketLeagueOptimizerSettings::default());
-        let off = empty_optimizer_status(OptimizerGameId::RocketLeague, &s);
+        let off_settings = GameOptimizerSettings::off();
+        let off = empty_optimizer_status("fortnite", "Fortnite", &off_settings);
         assert_eq!(off.phase, OptimizerPhase::Off);
+        assert_eq!(off.game_key, "fortnite");
+        assert_eq!(off.game_name, "Fortnite");
         assert_eq!(off.note, "Off. Noraway watches nothing and changes no priority.");
         assert!(off.power_plan.is_some());
         assert!(off.power_plan.as_ref().unwrap().current == "Off");
 
-        let mut on = s.clone();
+        let mut on = off_settings.clone();
         on.enabled = true;
         let watching = build_optimizer_status(OptimizerStatusInput {
-            game_id: OptimizerGameId::RocketLeague,
+            game_key: "fortnite".into(),
+            game_name: "Fortnite".into(),
+            settings: on.clone(),
+            phase: OptimizerPhase::Watching,
+            game: None,
+            noraway_priority: None,
+            admin_required: false,
+            error_code: None,
+            note: None,
+        });
+        assert_eq!(watching.note, "Watching for Fortnite. Nothing is changed until the game starts.");
+        assert_eq!(watching.actions.len(), 6); // class, threads, io, mem, own, put back (power plan off)
+        assert!(!watching.power_plan.as_ref().unwrap().wanted);
+        assert!(watching.power_plan_supported);
+
+        // The power plan switch is offered for every game, not only Rocket League.
+        on.power_plan = true;
+        let with_plan = build_optimizer_status(OptimizerStatusInput {
+            game_key: "roblox".into(),
+            game_name: "Roblox".into(),
             settings: on,
             phase: OptimizerPhase::Watching,
             game: None,
@@ -641,8 +543,8 @@ mod tests {
             error_code: None,
             note: None,
         });
-        assert_eq!(watching.note, "Watching for Rocket League. Nothing is changed until the game starts.");
-        assert_eq!(watching.actions.len(), 6); // class, threads, io, mem, own, put back (power plan off)
-        assert!(watching.power_plan.unwrap().wanted == false);
+        assert_eq!(with_plan.actions.len(), 7);
+        assert!(with_plan.actions.iter().any(|a| a.label.contains("power plan")));
+        assert_eq!(phase_label(&with_plan), "Watching for Roblox");
     }
 }

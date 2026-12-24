@@ -6,10 +6,11 @@
 pub mod autostart;
 pub mod elevate;
 pub mod gamepad;
-pub mod input;
+pub mod installed;
 pub mod optimize;
 pub mod overlay;
 pub mod rawin;
+pub mod readiness;
 pub mod speed;
 pub mod tray;
 
@@ -18,12 +19,9 @@ use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use noraway_core::engine::EmittedAction;
 use noraway_core::types::*;
 
-use crate::runtime::{
-    Command, OverlayControl, PlatformBridge, Runtime, Shared, engine_loop, make_runtime,
-};
+use crate::runtime::{Command, OverlayControl, PlatformBridge, Runtime, Shared, engine_loop, make_runtime};
 use noraway_core::crosshair::default_custom_crosshair;
 
 /// Input filter window in milliseconds. The "Optimize" profile sets it to 0,
@@ -37,15 +35,11 @@ pub struct WinBridge {
 }
 
 impl PlatformBridge for WinBridge {
-    fn send_action(&mut self, action: &EmittedAction) {
-        input::send_action(action);
-    }
-
     fn apply_speed(&mut self, optimize: bool, shared: &Arc<Mutex<Shared>>) -> SpeedStatus {
         self.speed.apply(optimize, shared)
     }
 
-    fn set_optimizer(&mut self, game: OptimizerGameId, settings: GameOptimizerSettings) {
+    fn set_optimizer(&mut self, game: &str, settings: GameOptimizerSettings) {
         self.optimizer.set(game, settings);
     }
 
@@ -53,15 +47,27 @@ impl PlatformBridge for WinBridge {
         self.optimizer.restore_pending(record);
     }
 
+    fn scan_games(&mut self) {
+        self.optimizer.scan();
+    }
+
+    fn set_manual_games(&mut self, games: Vec<noraway_core::games::ManualGame>) {
+        self.optimizer.set_manual(games);
+    }
+
     fn reset_stats(&mut self) {
         rawin::reset_stats();
         gamepad::reset_stats();
     }
 
+    fn reset_tests(&mut self) {
+        rawin::reset_polling();
+    }
+
     fn shutdown(&mut self) {
         self.optimizer.shutdown();
         self.speed.restore();
-        self.overlay.set_overlay(false, &default_custom_crosshair());
+        self.overlay.set_overlay(false, &default_custom_crosshair(), 0);
     }
 }
 
@@ -70,7 +76,7 @@ pub fn start_runtime() -> Runtime {
     let (tx, rx) = channel::<Command>();
 
     rawin::spawn(shared.clone(), tx.clone());
-    gamepad::spawn(shared.clone(), tx.clone());
+    gamepad::spawn(shared.clone());
 
     let overlay_handle = overlay::spawn_thread();
     let optimizer = optimize::spawn(shared.clone());
@@ -85,23 +91,7 @@ pub fn start_runtime() -> Runtime {
     thread::Builder::new()
         .name("noraway-engine".to_string())
         .spawn(move || {
-            // Macro timing needs 1 ms sleep steps; without it Windows rounds
-            // short sleeps up to about 15.6 ms. The timer period is per process.
-            unsafe {
-                let _ = windows::Win32::Media::timeBeginPeriod(1);
-            }
-            // Keep playback on time even when the game runs at High priority or
-            // the optimizer lowers the rest of Noraway while the game runs.
-            unsafe {
-                let _ = windows::Win32::System::Threading::SetThreadPriority(
-                    windows::Win32::System::Threading::GetCurrentThread(),
-                    windows::Win32::System::Threading::THREAD_PRIORITY_TIME_CRITICAL,
-                );
-            }
             engine_loop(bridge, shared_engine, rx);
-            unsafe {
-                let _ = windows::Win32::Media::timeEndPeriod(1);
-            }
         })
         .expect("noraway engine thread");
 

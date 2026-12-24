@@ -1,14 +1,12 @@
 //! Linux input monitor: reads `/dev/input/event*` (evdev).
 //!
-//! It does three jobs:
+//! It does two jobs:
 //! * counts mouse and keyboard activity for the speed screen (live rate, gap,
-//!   peak, total),
-//! * feeds trigger keys / mouse buttons / gamepad buttons to the macro host,
+//!   peak, total) and feeds the overlay show/hide key,
 //! * lists the detected devices.
 //!
-//! The virtual device that `super::input` creates for macro output is ignored,
-//! so Noraway never triggers itself. Reading input devices needs the `input`
-//! group (or root). Without it the monitor stays off and the screen says why.
+//! Reading input devices needs the `input` group (or root). Without it the
+//! monitor stays off and the screen says why.
 
 use std::collections::VecDeque;
 use std::fs::{self, File, OpenOptions};
@@ -23,18 +21,38 @@ use std::time::{Duration, Instant};
 use noraway_core::keymap::key_name_to_vk;
 use noraway_core::types::*;
 
-use super::input::{VIRTUAL_DEVICE_NAME, evdev_to_key_name};
 use crate::runtime::{Command, InputEvent, InputSource, Shared};
 
 const O_NONBLOCK: i32 = 0o4000;
 
 const EV_KEY: u16 = 1;
 const EV_REL: u16 = 2;
-const EV_ABS: u16 = 3;
 
 const REL_X: u16 = 0;
 const REL_Y: u16 = 1;
 const REL_WHEEL: u16 = 8;
+
+/// Linux evdev key code -> key name (the names used by the core key map).
+/// The codes follow the AT keyboard tables in <linux/input-event-codes.h>.
+pub fn evdev_to_key_name(code: u16) -> Option<&'static str> {
+    let name = match code {
+        1 => "Escape", 2 => "1", 3 => "2", 4 => "3", 5 => "4", 6 => "5", 7 => "6", 8 => "7", 9 => "8",
+        10 => "9", 11 => "0", 12 => "Minus", 13 => "Equal", 14 => "Backspace", 15 => "Tab", 16 => "Q",
+        17 => "W", 18 => "E", 19 => "R", 20 => "T", 21 => "Y", 22 => "U", 23 => "I", 24 => "O", 25 => "P",
+        26 => "BracketLeft", 27 => "BracketRight", 28 => "Enter", 29 => "Ctrl", 30 => "A", 31 => "S", 32 => "D",
+        33 => "F", 34 => "G", 35 => "H", 36 => "J", 37 => "K", 38 => "L", 39 => "Semicolon", 40 => "Quote",
+        41 => "Backquote", 42 => "Shift", 43 => "Backslash", 44 => "Z", 45 => "X", 46 => "C", 47 => "V", 48 => "B",
+        49 => "N", 50 => "M", 51 => "Comma", 52 => "Period", 53 => "Slash", 55 => "Multiply", 56 => "Alt",
+        57 => "Space", 58 => "CapsLock", 59 => "F1", 60 => "F2", 61 => "F3", 62 => "F4", 63 => "F5", 64 => "F6",
+        65 => "F7", 66 => "F8", 67 => "F9", 68 => "F10", 69 => "NumLock", 70 => "ScrollLock", 71 => "Num7",
+        72 => "Num8", 73 => "Num9", 74 => "Subtract", 75 => "Num4", 76 => "Num5", 77 => "Num6", 78 => "Add",
+        79 => "Num1", 80 => "Num2", 81 => "Num3", 82 => "Num0", 83 => "Decimal", 87 => "F11", 88 => "F12",
+        98 => "Divide", 99 => "PrintScreen", 102 => "Home", 103 => "Up", 104 => "PageUp", 105 => "Left",
+        106 => "Right", 107 => "End", 108 => "Down", 109 => "PageDown", 110 => "Insert", 111 => "Delete",
+        _ => return None,
+    };
+    Some(name)
+}
 
 const BTN_LEFT: u16 = 0x110;
 const BTN_RIGHT: u16 = 0x111;
@@ -44,9 +62,6 @@ const BTN_EXTRA: u16 = 0x114;
 
 const KEY_A: u16 = 30;
 const BTN_GAMEPAD: u16 = 0x130;
-
-const ABS_HAT0X: u16 = 0x10;
-const ABS_HAT0Y: u16 = 0x11;
 
 static RESET: AtomicBool = AtomicBool::new(false);
 
@@ -193,9 +208,6 @@ impl Monitor {
                 continue;
             }
             let name = sysfs_attr(&ev, "name").unwrap_or_else(|| "Unknown input device".to_string());
-            if name.starts_with(VIRTUAL_DEVICE_NAME) {
-                continue;
-            }
             let caps_ev = sysfs_attr(&ev, "capabilities/ev").unwrap_or_default();
             let caps_key = sysfs_attr(&ev, "capabilities/key").unwrap_or_default();
             let caps_rel = sysfs_attr(&ev, "capabilities/rel").unwrap_or_default();
@@ -231,7 +243,6 @@ impl Monitor {
                         self.mouse.hit(now);
                     } else if code == REL_WHEEL && value != 0 {
                         self.mouse.hit(now);
-                        let _ = tx.send(Command::Input(InputEvent::Wheel { up: value > 0 }));
                     }
                 }
                 EV_KEY => {
@@ -259,22 +270,8 @@ impl Monitor {
                     }
                 }
             }
-            DevKind::Pad => match ty {
-                EV_KEY => {
-                    if let Some(button) = pad_button(code) {
-                        if value == 0 || value == 1 {
-                            let _ = tx.send(Command::Input(InputEvent::Pad {
-                                button,
-                                down: value == 1,
-                            }));
-                        }
-                    }
-                }
-                EV_ABS if (code == ABS_HAT0X || code == ABS_HAT0Y) && value >= -1 && value <= 1 => {
-                    send_hat(tx, code, value);
-                }
-                _ => {}
-            },
+            // Controllers are listed as devices; button events are not used here.
+            DevKind::Pad => {}
         }
     }
 
@@ -361,40 +358,6 @@ fn mouse_button_name(code: u16) -> Option<&'static str> {
     }
 }
 
-fn pad_button(code: u16) -> Option<PadButton> {
-    let button = match code {
-        0x130 => PadButton::A,
-        0x131 => PadButton::B,
-        0x133 => PadButton::X,
-        0x134 => PadButton::Y,
-        0x136 => PadButton::Lb,
-        0x137 => PadButton::Rb,
-        0x138 => PadButton::Lt,
-        0x139 => PadButton::Rt,
-        0x13a => PadButton::Back,
-        0x13b => PadButton::Start,
-        0x13d => PadButton::Ls,
-        0x13e => PadButton::Rs,
-        _ => return None,
-    };
-    Some(button)
-}
-
-fn send_hat(tx: &Sender<Command>, code: u16, value: i32) {
-    let (neg, pos) = if code == ABS_HAT0X {
-        (PadButton::Left, PadButton::Right)
-    } else {
-        (PadButton::Up, PadButton::Down)
-    };
-    let _ = tx.send(Command::Input(InputEvent::Pad { button: neg, down: false }));
-    let _ = tx.send(Command::Input(InputEvent::Pad { button: pos, down: false }));
-    if value < 0 {
-        let _ = tx.send(Command::Input(InputEvent::Pad { button: neg, down: true }));
-    } else if value > 0 {
-        let _ = tx.send(Command::Input(InputEvent::Pad { button: pos, down: true }));
-    }
-}
-
 pub fn spawn(shared: Arc<Mutex<Shared>>, tx: Sender<Command>) {
     let _ = thread::Builder::new()
         .name("noraway-evdev".to_string())
@@ -463,12 +426,18 @@ mod tests {
     }
 
     #[test]
-    fn mouse_and_pad_buttons_map_to_core_names() {
+    fn mouse_buttons_map_to_core_names() {
         assert_eq!(mouse_button_name(BTN_LEFT), Some("left"));
         assert_eq!(mouse_button_name(BTN_SIDE), Some("x1"));
-        assert_eq!(pad_button(0x130), Some(PadButton::A));
-        assert_eq!(pad_button(0x13b), Some(PadButton::Start));
-        assert_eq!(pad_button(0x132), None); // BTN_C is not a pad button
+        assert_eq!(mouse_button_name(BTN_EXTRA), Some("x2"));
+        assert_eq!(mouse_button_name(0x999), None);
+    }
+
+    #[test]
+    fn evdev_codes_map_to_key_names() {
+        assert_eq!(evdev_to_key_name(30), Some("A"));
+        assert_eq!(evdev_to_key_name(66), Some("F8"));
+        assert_eq!(evdev_to_key_name(0x2ff), None);
     }
 
     #[test]

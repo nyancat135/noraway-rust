@@ -1,27 +1,34 @@
-//! Backup file: export and import macros, crosshair, theme and optimizer
-//! settings as one JSON file. No account and no server are needed.
+//! Backup file: export and import crosshair, theme, optimizer settings
+//! and hand-added games as one JSON file. No account and no server are needed.
 
 use serde_json::{Value, json};
 
-use crate::presets::migrate_state;
+use crate::defaults::migrate_state;
 use crate::types::PersistedState;
 
 pub const BACKUP_FORMAT: &str = "noraway-backup";
 pub const BACKUP_VERSION: u32 = 1;
 
 /// Names of the state sections that travel in a backup file.
-const SECTIONS: [&str; 11] = [
-    "presets",
-    "sequences",
-    "controllerBindings",
+const SECTIONS: [&str; 5] = [
     "crosshair",
     "optimize",
-    "optimizer",
-    "rocketLeagueOptimizer",
-    "optimizerValorant",
-    "optimizerCs2",
-    "optimizerApex",
+    "optimizerGames",
+    "manualGames",
     "theme",
+];
+
+/// Macro sections that old backup files may hold. They are ignored, but a
+/// backup that holds only these is still a valid (empty) backup.
+const LEGACY_MACRO_SECTIONS: [&str; 3] = ["presets", "sequences", "controllerBindings"];
+
+/// Optimizer sections in old backup files (one per game, before the map).
+const LEGACY_OPTIMIZERS: [(&str, &str); 5] = [
+    ("optimizer", "fortnite"),
+    ("rocketLeagueOptimizer", "rocket-league"),
+    ("optimizerValorant", "valorant"),
+    ("optimizerCs2", "cs2"),
+    ("optimizerApex", "apex"),
 ];
 
 /// Build the text of a backup file from the current settings.
@@ -29,16 +36,10 @@ pub fn export_bundle(state: &PersistedState) -> String {
     let bundle = json!({
         "format": BACKUP_FORMAT,
         "version": BACKUP_VERSION,
-        "presets": state.presets,
-        "sequences": state.sequences,
-        "controllerBindings": state.controller_bindings,
         "crosshair": state.crosshair,
         "optimize": state.optimize,
-        "optimizer": state.optimizer,
-        "rocketLeagueOptimizer": state.rocket_league_optimizer,
-        "optimizerValorant": state.optimizer_valorant,
-        "optimizerCs2": state.optimizer_cs2,
-        "optimizerApex": state.optimizer_apex,
+        "optimizerGames": state.optimizer_games,
+        "manualGames": state.manual_games,
         "theme": state.theme,
     });
     serde_json::to_string_pretty(&bundle).unwrap_or_else(|_| "{}".to_string())
@@ -47,15 +48,16 @@ pub fn export_bundle(state: &PersistedState) -> String {
 /// What an import changed, for the message on screen.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImportSummary {
-    pub presets: usize,
-    pub sequences: usize,
-    pub bindings: usize,
+    /// Hand-added games that came from the backup (0 when it has none).
+    pub manual: usize,
 }
 
-/// Read a backup file into the current settings. Macros, crosshair, theme and
-/// optimizer settings are replaced; the player name, profiles, mouse and tray
-/// settings stay as they are. Every value is cleaned the same way as the state
-/// file, so a hand-edited or old backup file cannot break the app.
+/// Read a backup file into the current settings. Crosshair, theme, optimizer
+/// settings and hand-added games are replaced; the player name, profiles,
+/// mouse and tray settings stay as they are. An old backup without hand-added
+/// games keeps the ones added on this PC. Old macro sections in a backup are
+/// ignored. Every value is cleaned the same way as the state file, so a
+/// hand-edited or old backup file cannot break the app.
 pub fn import_bundle(state: &mut PersistedState, text: &str) -> Result<ImportSummary, String> {
     let value: Value = serde_json::from_str(text).map_err(|_| "The file is not valid JSON.".to_string())?;
     let obj = value
@@ -68,9 +70,12 @@ pub fn import_bundle(state: &mut PersistedState, text: &str) -> Result<ImportSum
     if version == 0 || version > BACKUP_VERSION as u64 {
         return Err("This backup was made by a newer Noraway version. Update the app first.".to_string());
     }
-    if !SECTIONS.iter().any(|key| obj.contains_key(*key)) {
+    let has_legacy = LEGACY_OPTIMIZERS.iter().any(|(key, _)| obj.contains_key(*key));
+    let has_macros = LEGACY_MACRO_SECTIONS.iter().any(|key| obj.contains_key(*key));
+    if !SECTIONS.iter().any(|key| obj.contains_key(*key)) && !has_legacy && !has_macros {
         return Err("This backup file has no settings in it.".to_string());
     }
+    let has_manual = obj.contains_key("manualGames");
 
     let mut merged = serde_json::to_value(&*state).map_err(|_| "Could not read the current settings.".to_string())?;
     {
@@ -82,62 +87,72 @@ pub fn import_bundle(state: &mut PersistedState, text: &str) -> Result<ImportSum
                 base.insert(key.to_string(), section.clone());
             }
         }
+        // Old backups have one optimizer section per game: fold them into the map.
+        for (field, game_key) in LEGACY_OPTIMIZERS {
+            if let Some(section) = obj.get(field) {
+                let map = base
+                    .entry("optimizerGames".to_string())
+                    .or_insert_with(|| json!({}));
+                if let Some(m) = map.as_object_mut() {
+                    m.entry(game_key.to_string()).or_insert_with(|| section.clone());
+                }
+            }
+        }
         // Profiles are a separate part of the state file, not part of a backup.
         base.remove("profiles");
         base.remove("activeProfileId");
     }
     let clean = migrate_state(Some(&merged));
-    state.presets = clean.presets;
-    state.sequences = clean.sequences;
-    state.controller_bindings = clean.controller_bindings;
     state.crosshair = clean.crosshair;
     state.optimize = clean.optimize;
-    state.optimizer = clean.optimizer;
-    state.rocket_league_optimizer = clean.rocket_league_optimizer;
-    state.optimizer_valorant = clean.optimizer_valorant;
-    state.optimizer_cs2 = clean.optimizer_cs2;
-    state.optimizer_apex = clean.optimizer_apex;
+    state.optimizer_games = clean.optimizer_games;
+    state.manual_games = clean.manual_games;
     state.theme = clean.theme;
-    if !state.presets.iter().any(|p| p.id == state.ui.selected_preset_id) {
-        state.ui.selected_preset_id = state.presets.first().map(|p| p.id.clone()).unwrap_or_default();
-    }
     state.active_profile_id.clear();
     Ok(ImportSummary {
-        presets: state.presets.len(),
-        sequences: state.sequences.len(),
-        bindings: state.controller_bindings.len(),
+        manual: if has_manual { state.manual_games.len() } else { 0 },
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::presets::create_default_state;
+    use crate::defaults::{create_default_state, uid};
     use crate::theme::ThemeStyle;
-    use crate::types::PlaybackMode;
 
     #[test]
-    fn export_then_import_restores_macros_crosshair_theme_and_optimizer() {
+    fn export_then_import_restores_crosshair_theme_and_optimizer() {
         let mut source = create_default_state();
-        source.presets.truncate(2);
-        source.presets[0].name = "My edit".to_string();
-        source.presets[0].playback = PlaybackMode::Toggle;
-        source.sequences.truncate(2);
         source.crosshair.enabled = true;
         source.crosshair.selected_id = "ch-plus-green".to_string();
         source.theme.style = ThemeStyle::NeonPurple;
         source.theme.animations = false;
-        source.optimizer.enabled = true;
-        source.rocket_league_optimizer.enabled = true;
-        source.rocket_league_optimizer.power_plan = true;
-        source.optimizer_valorant.enabled = true;
-        source.optimizer_cs2.enabled = true;
-        source.optimizer_apex.enabled = true;
+        let mut rocket = crate::types::GameOptimizerSettings::default();
+        rocket.power_plan = true;
+        source.set_optimizer_for("rocket-league", rocket);
+        source.set_optimizer_for("roblox", crate::types::GameOptimizerSettings::off());
+        source.set_optimizer_for("minecraft", crate::types::GameOptimizerSettings::default());
+        source.set_optimizer_for("my-indie-game", crate::types::GameOptimizerSettings::off());
+        source.manual_games.push(crate::games::ManualGame {
+            key: "my-indie-game".to_string(),
+            name: "My Indie Game".to_string(),
+            exe: "indie.exe".to_string(),
+            folder: r"C:\Games\Indie".to_string(),
+        });
 
         let text = export_bundle(&source);
         let v: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(v["format"], "noraway-backup");
         assert_eq!(v["version"], 1);
+        assert!(v["optimizerGames"]["minecraft"]["enabled"] == true);
+        assert!(v["optimizerGames"]["roblox"]["enabled"] == false);
+        assert_eq!(v["manualGames"][0]["name"], "My Indie Game");
+        assert_eq!(v["manualGames"][0]["exe"], "indie.exe");
+        assert_eq!(v["manualGames"][0]["folder"], r"C:\Games\Indie");
+        // Macro data never goes into a backup.
+        for key in ["presets", "sequences", "controllerBindings"] {
+            assert!(v.get(key).is_none(), "backup still has {key}");
+        }
 
         let mut target = create_default_state();
         target.profile_name = "Nyan".to_string();
@@ -146,21 +161,77 @@ mod tests {
         target.tray.close_to_tray = true;
 
         let summary = import_bundle(&mut target, &text).unwrap();
-        assert_eq!(summary.presets, 2);
-        assert_eq!(summary.sequences, 2);
-        assert_eq!(target.presets, source.presets);
-        assert_eq!(target.sequences, source.sequences);
         assert_eq!(target.crosshair, source.crosshair);
         assert_eq!(target.theme, source.theme);
-        assert_eq!(target.optimizer, source.optimizer);
-        assert_eq!(target.rocket_league_optimizer, source.rocket_league_optimizer);
-        assert_eq!(target.optimizer_valorant, source.optimizer_valorant);
-        assert_eq!(target.optimizer_cs2, source.optimizer_cs2);
-        assert_eq!(target.optimizer_apex, source.optimizer_apex);
+        assert_eq!(target.optimizer_games, source.optimizer_games);
+        assert!(target.optimizer_for("rocket-league").power_plan);
+        assert!(!target.optimizer_for("roblox").enabled);
+        assert!(!target.optimizer_for("my-indie-game").enabled);
+        assert_eq!(summary.manual, 1);
+        assert_eq!(target.manual_games, source.manual_games);
         // Things outside a backup stay as they were.
         assert_eq!(target.profile_name, "Nyan");
         assert!(target.tray.close_to_tray);
-        assert_eq!(target.ui.selected_preset_id, source.presets[0].id);
+    }
+
+    #[test]
+    fn backup_carries_hand_added_games_and_cleans_them() {
+        let mut source = create_default_state();
+        source.manual_games.push(crate::games::ManualGame {
+            key: "my-game".to_string(),
+            name: "My Game".to_string(),
+            exe: "mygame.exe".to_string(),
+            folder: r"C:\Games\My Game".to_string(),
+        });
+        source.set_optimizer_for("my-game", crate::types::GameOptimizerSettings::off());
+
+        let text = export_bundle(&source);
+        let mut target = create_default_state();
+        target.manual_games.push(crate::games::ManualGame {
+            key: "old-game".to_string(),
+            name: "Old Game".to_string(),
+            exe: "old.exe".to_string(),
+            folder: String::new(),
+        });
+        let summary = import_bundle(&mut target, &text).unwrap();
+        assert_eq!(summary.manual, 1);
+        // The backup's list replaces the old one, and its switch comes back too.
+        assert_eq!(target.manual_games, source.manual_games);
+        assert!(!target.optimizer_for("my-game").enabled);
+
+        // An old backup without the section keeps the hand-added games on this PC.
+        let old = json!({ "format": BACKUP_FORMAT, "version": 1, "theme": { "style": "ocean" } }).to_string();
+        let summary = import_bundle(&mut target, &old).unwrap();
+        assert_eq!(summary.manual, 0);
+        assert_eq!(target.manual_games, source.manual_games);
+
+        // A backup with only hand-added games is not empty; bad entries are
+        // dropped and a catalog name gets a free key.
+        let edited = json!({
+            "format": BACKUP_FORMAT,
+            "version": 1,
+            "manualGames": [
+                { "key": "fortnite", "name": "Fortnite", "exe": "Fortnite.exe", "folder": "" },
+                { "name": "", "exe": "x.exe" },
+                { "key": "clean-me", "name": "Clean Me", "exe": "C:/Games/Clean/clean.exe", "folder": "C:/Games/Clean/" }
+            ],
+            "optimizerGames": { "fortnite-2": { "enabled": false } }
+        })
+        .to_string();
+        let summary = import_bundle(&mut target, &edited).unwrap();
+        assert_eq!(summary.manual, 2);
+        assert_eq!(target.manual_games.len(), 2);
+        assert_eq!(target.manual_games[0].key, "fortnite-2");
+        assert!(!target.optimizer_for("fortnite-2").enabled);
+        assert_eq!(target.manual_games[1].key, "clean-me");
+        assert_eq!(target.manual_games[1].exe, "clean.exe");
+        assert_eq!(target.manual_games[1].folder, r"C:\Games\Clean");
+
+        // An empty list is still a valid section and clears the old games.
+        let empty = json!({ "format": BACKUP_FORMAT, "version": 1, "manualGames": [] }).to_string();
+        let summary = import_bundle(&mut target, &empty).unwrap();
+        assert_eq!(summary.manual, 0);
+        assert!(target.manual_games.is_empty());
     }
 
     #[test]
@@ -180,7 +251,7 @@ mod tests {
     }
 
     #[test]
-    fn hand_edited_backup_values_are_cleaned() {
+    fn old_macro_backups_import_safely_and_are_ignored() {
         let text = json!({
             "format": BACKUP_FORMAT,
             "version": 1,
@@ -192,20 +263,54 @@ mod tests {
             }],
             "sequences": [{ "id": "seq-1", "name": "Hand made", "actions": [
                 { "id": "a1", "type": "delay", "ms": 99999999 }
-            ] }]
+            ] }],
+            "controllerBindings": [{ "id": "cb-1", "button": "y", "sequenceId": "seq-1" }]
         })
         .to_string();
         let mut state = create_default_state();
         let summary = import_bundle(&mut state, &text).unwrap();
-        assert_eq!(summary.presets, 1);
-        assert_eq!(state.presets[0].name, "Hand made");
-        assert!(state.presets[0].button_hold_ms <= 500);
+        assert_eq!(summary.manual, 0);
         assert_eq!(state.theme.style, ThemeStyle::NeonPurple);
         assert!(state.theme.animations);
         assert_eq!(state.theme.custom.bg, "#aabbcc");
         assert!(state.crosshair.enabled);
         assert_eq!(state.crosshair.custom.dot_size, 20.0);
-        assert_eq!(state.sequences[0].actions.len(), 1);
+        let saved = serde_json::to_value(&state).unwrap();
+        for key in ["presets", "sequences", "controllerBindings"] {
+            assert!(saved.get(key).is_none(), "imported state still has {key}");
+        }
+
+        // A backup that only holds macro data is accepted as an empty backup.
+        let only_macros = json!({
+            "format": BACKUP_FORMAT, "version": 1,
+            "presets": [{ "id": "p-1", "name": "One", "sequenceId": "seq-1" }],
+            "sequences": []
+        })
+        .to_string();
+        let before = state.clone();
+        import_bundle(&mut state, &only_macros).unwrap();
+        assert_eq!(state, before);
+    }
+
+    #[test]
+    fn old_backups_with_one_section_per_game_still_import() {
+        let text = json!({
+            "format": BACKUP_FORMAT,
+            "version": 1,
+            "optimizer": { "enabled": true },
+            "rocketLeagueOptimizer": { "enabled": false, "powerPlan": true },
+            "optimizerValorant": { "enabled": false, "priority": "above-normal" }
+        })
+        .to_string();
+        let mut state = create_default_state();
+        import_bundle(&mut state, &text).unwrap();
+        assert!(state.optimizer_for("fortnite").enabled);
+        assert!(!state.optimizer_for("rocket-league").enabled);
+        assert!(state.optimizer_for("rocket-league").power_plan);
+        assert!(!state.optimizer_for("valorant").enabled);
+        assert_eq!(state.optimizer_for("valorant").priority, crate::types::OptimizerPriority::AboveNormal);
+        // A game that was not in the backup keeps the default (on).
+        assert!(state.optimizer_for("cs2").enabled);
     }
 
     #[test]
@@ -217,5 +322,6 @@ mod tests {
         import_bundle(&mut state, &text).unwrap();
         assert!(state.active_profile_id.is_empty());
         assert_eq!(state.profiles.len(), 1);
+        let _ = uid("t");
     }
 }

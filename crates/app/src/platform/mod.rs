@@ -30,6 +30,36 @@ pub fn overlay_supported() -> bool {
     cfg!(windows)
 }
 
+/// Number of monitors the overlay can use (0 = primary, 1 = second, ...).
+#[cfg(windows)]
+pub fn monitor_count() -> usize {
+    win::overlay::monitor_count()
+}
+#[cfg(not(windows))]
+pub fn monitor_count() -> usize {
+    1
+}
+
+/// Read the PC readiness values (read-only). Other systems report unsupported.
+#[cfg(windows)]
+pub fn readiness() -> noraway_core::readiness::ReadinessInput {
+    win::readiness::read_input()
+}
+#[cfg(not(windows))]
+pub fn readiness() -> noraway_core::readiness::ReadinessInput {
+    noraway_core::readiness::ReadinessInput::default()
+}
+
+/// True when this build can see which of the optimizer games run (Windows).
+#[cfg(windows)]
+pub fn game_detection_supported() -> bool {
+    true
+}
+#[cfg(not(windows))]
+pub fn game_detection_supported() -> bool {
+    false
+}
+
 // ---------- system tray and Start with Windows (Windows only) ----------
 
 /// True when this build has a system tray icon.
