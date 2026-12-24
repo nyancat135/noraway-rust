@@ -1,0 +1,26 @@
+/* Key/value rows: label on the left, bold value in one right-aligned column. */
+.seq { display: flex; flex-direction: column; }
+.seq > div {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: 12px;
+  align-items: baseline;
+  padding: 7px 0;
+  border-top: 1px solid var(--border-soft);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.seq > div:first-child { border-top: 0; padding-top: 1px; }
+.seq > div:last-child { padding-bottom: 1px; }
+.seq > div > span:first-child { color: var(--muted); }
+.seq > div > span:last-child {
+  min-width: 0;
+  color: var(--text);
+  font-weight: 700;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 330px) {
+  .seq > div { grid-template-columns: minmax(0, 1fr); row-gap: 2px; }
+  .seq > div > span:last-child { text-align: left; }
+}
