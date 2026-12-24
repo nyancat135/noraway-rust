@@ -1,7 +1,7 @@
 //! Raw Input monitor: a hidden message-only window receives `WM_INPUT` for
 //! every mouse and keyboard on the system (even when another app has focus),
 //! counts real hardware events per 100 ms window, and reports honest rates,
-//! average gaps and peaks. Injected events from Noraway itself are skipped.
+//! average gaps and peaks.
 
 use std::mem::size_of;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,7 +9,8 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 
-use noraway_core::engine::{Clock, RealClock};
+use noraway_core::device_tests::PollingProbe;
+use noraway_core::clock::{Clock, RealClock};
 use noraway_core::types::{DeviceKind, InputDevice, RateStat};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
@@ -24,7 +25,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{PCWSTR, s, w};
 
 use super::FILTER_MS;
-use super::input::EXTRA_INFO;
 use crate::runtime::{Command, InputEvent, InputSource, Shared};
 
 const RID_INPUT: u32 = 0x1000_0003;
@@ -37,10 +37,16 @@ const WM_INPUT: u32 = 0x00FF;
 const WM_TIMER: u32 = 0x0113;
 
 static RESET: AtomicBool = AtomicBool::new(false);
+static RESET_POLL: AtomicBool = AtomicBool::new(false);
 
 /// Ask the monitor thread to clear all counters on its next tick.
 pub fn reset_stats() {
     RESET.store(true, Ordering::SeqCst);
+}
+
+/// Ask the monitor thread to clear the mouse polling-rate probe.
+pub fn reset_polling() {
+    RESET_POLL.store(true, Ordering::SeqCst);
 }
 
 // ---------- raw layouts (kept local so the layout is fixed and clear) ----------
@@ -170,6 +176,7 @@ struct RawState {
     clock: RealClock,
     mouse: Counter,
     keyboard: Counter,
+    poll: PollingProbe,
     devices: Vec<InputDevice>,
     mouse_active: Option<usize>,
     keyboard_active: Option<usize>,
@@ -227,14 +234,13 @@ unsafe fn handle_raw_input(lparam: LPARAM) {
     match header.dw_type {
         0 /* RIM_TYPEMOUSE */ => {
             let mouse = unsafe { *(payload as *const RawMouse) };
-            // Synthetic input from SendInput has no device handle and carries our tag.
-            if h == 0 || mouse.extra_info == EXTRA_INFO as u32 {
+            if h == 0 {
                 return;
             }
             let buttons = mouse.button_flags;
             let mut events: Vec<InputEvent> = Vec::new();
             let mut pressed = false;
-            let mut pair = |flag: u16, name: &str, events: &mut Vec<InputEvent>, pressed: &mut bool| {
+            let pair = |flag: u16, name: &str, events: &mut Vec<InputEvent>, pressed: &mut bool| {
                 if buttons & flag != 0 {
                     events.push(InputEvent::Mouse { name: name.to_string(), down: true });
                     *pressed = true;
@@ -248,13 +254,7 @@ unsafe fn handle_raw_input(lparam: LPARAM) {
             pair(0x0010, "middle", &mut events, &mut pressed);
             pair(0x0040, "x1", &mut events, &mut pressed);
             pair(0x0100, "x2", &mut events, &mut pressed);
-            if buttons & 0x0400 != 0 {
-                let delta = mouse.button_data as i16;
-                if delta != 0 {
-                    events.push(InputEvent::Wheel { up: delta > 0 });
-                    pressed = true;
-                }
-            }
+            let _ = mouse.button_data;
             let moved = mouse.last_x != 0 || mouse.last_y != 0;
             if !moved && !pressed && events.is_empty() {
                 return; // no useful change (for example a horizontal wheel tilt)
@@ -262,6 +262,8 @@ unsafe fn handle_raw_input(lparam: LPARAM) {
             with_state(|st| {
                 let now = st.clock.now_ms();
                 st.mouse.note(now, pressed);
+                // Every real mouse report feeds the polling-rate check.
+                st.poll.note(now);
                 if let Some(pos) = st.devices.iter().position(|d| d.kind == DeviceKind::Mouse) {
                     st.mouse_active = Some(pos);
                     for (i, d) in st.devices.iter_mut().enumerate() {
@@ -278,8 +280,7 @@ unsafe fn handle_raw_input(lparam: LPARAM) {
         }
         1 /* RIM_TYPEKEYBOARD */ => {
             let kb = unsafe { *(payload as *const RawKeyboard) };
-            // Synthetic input from SendInput has no device handle and carries our tag.
-            if h == 0 || kb.extra_info == EXTRA_INFO as u32 {
+            if h == 0 {
                 return;
             }
             if kb.vkey == 0 {
@@ -310,9 +311,14 @@ fn on_timer(st: &mut RawState) {
         st.mouse.clear();
         st.keyboard.clear();
     }
+    if RESET_POLL.swap(false, Ordering::SeqCst) {
+        st.poll.reset();
+    }
     let now = st.clock.now_ms();
     let mouse = st.mouse.tick(now);
     let keyboard = st.keyboard.tick(now);
+    let polling_hz = st.poll.measured_hz();
+    let polling_samples = st.poll.samples();
     let devices = st.devices.clone();
     st.ticks += 1;
     if st.ticks % 50 == 0 {
@@ -342,6 +348,8 @@ fn on_timer(st: &mut RawState) {
         s.monitor.helper_connected = true;
         s.monitor.helper_version = Some("Rust Raw Input".to_string());
         s.monitor.helper_error = None;
+        s.monitor.mouse_polling_hz = polling_hz;
+        s.monitor.mouse_polling_samples = polling_samples;
     }
 }
 
@@ -362,6 +370,7 @@ fn run(shared: Arc<Mutex<Shared>>, tx: Sender<Command>) {
             clock: RealClock::new(),
             mouse: Counter::default(),
             keyboard: Counter::default(),
+            poll: PollingProbe::default(),
             devices,
             mouse_active: None,
             keyboard_active: None,

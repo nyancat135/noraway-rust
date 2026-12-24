@@ -2,7 +2,7 @@
 //! positions, copied from the Electron app (GamepadDiagram.tsx).
 //! Pictures are the original Noraway artwork (free to use).
 
-use noraway_core::types::{BindTab, PadButton};
+use noraway_core::types::{PadButton, PadTab};
 
 pub const PICTURE_XBOX: &str = "pads/pad-xbox.webp";
 pub const PICTURE_PLAYSTATION: &str = "pads/pad-playstation.webp";
@@ -32,25 +32,25 @@ fn idx(b: PadButton) -> usize {
     PadButton::ALL.iter().position(|x| *x == b).unwrap_or(0)
 }
 
-/// Picture for a layout tab (the "All binds" tab shows the Xbox picture).
-pub fn picture(layout: BindTab) -> &'static str {
+/// Picture for a layout tab (the "All" tab shows the Xbox picture).
+pub fn picture(layout: PadTab) -> &'static str {
     match layout {
-        BindTab::Playstation => PICTURE_PLAYSTATION,
-        BindTab::Switch => PICTURE_SWITCH,
+        PadTab::Playstation => PICTURE_PLAYSTATION,
+        PadTab::Switch => PICTURE_SWITCH,
         _ => PICTURE_XBOX,
     }
 }
 
-pub fn layout_title(layout: BindTab) -> &'static str {
+pub fn layout_title(layout: PadTab) -> &'static str {
     match layout {
-        BindTab::Playstation => "PlayStation",
-        BindTab::Switch => "Switch",
+        PadTab::Playstation => "PlayStation",
+        PadTab::Switch => "Switch",
         _ => "Xbox",
     }
 }
 
 /// Label shown on the picture and in the selected chip.
-pub fn btn_label(layout: BindTab, b: PadButton) -> &'static str {
+pub fn btn_label(layout: PadTab, b: PadButton) -> &'static str {
     const XBOX: [&str; 16] = [
         "A", "B", "X", "Y", "LB", "RB", "LT", "RT", "Back", "Start", "LS", "RS", "Up", "Down", "Left", "Right",
     ];
@@ -62,14 +62,14 @@ pub fn btn_label(layout: BindTab, b: PadButton) -> &'static str {
     ];
     let i = idx(b);
     match layout {
-        BindTab::Playstation => PLAYSTATION[i],
-        BindTab::Switch => SWITCH[i],
+        PadTab::Playstation => PLAYSTATION[i],
+        PadTab::Switch => SWITCH[i],
         _ => XBOX[i],
     }
 }
 
-/// Friendly name of a button across layouts (for the "All binds" table and toasts).
-pub fn name(layout: BindTab, b: PadButton) -> &'static str {
+/// Friendly name of a button across layouts (for the "All" table and the selected chip).
+pub fn name(layout: PadTab, b: PadButton) -> &'static str {
     const CROSS: [&str; 16] = [
         "Cross", "Circle", "Square", "Triangle", "L1", "R1", "L2", "R2", "Share", "Options", "L3", "R3",
         "D-pad up", "D-pad down", "D-pad left", "D-pad right",
@@ -84,8 +84,8 @@ pub fn name(layout: BindTab, b: PadButton) -> &'static str {
     ];
     let i = idx(b);
     match layout {
-        BindTab::Playstation => CROSS[i],
-        BindTab::Switch => SWITCH[i],
+        PadTab::Playstation => CROSS[i],
+        PadTab::Switch => SWITCH[i],
         _ => XBOX[i],
     }
 }
@@ -150,11 +150,11 @@ const SWITCH_BOXES: [(f32, f32, f32, f32, bool); 16] = [
 
 /// Hotspot box in percent of the picture box: (left%, top%, width%, height%, is_rect).
 /// The label sits on the centre of the real button.
-pub fn hotspot(layout: BindTab, b: PadButton) -> (f32, f32, f32, f32, bool) {
+pub fn hotspot(layout: PadTab, b: PadButton) -> (f32, f32, f32, f32, bool) {
     let i = idx(b);
     let (cx, cy, w, h, rect) = match layout {
-        BindTab::Playstation => PLAYSTATION_BOXES[i],
-        BindTab::Switch => SWITCH_BOXES[i],
+        PadTab::Playstation => PLAYSTATION_BOXES[i],
+        PadTab::Switch => SWITCH_BOXES[i],
         _ => XBOX_BOXES[i],
     };
     (cx - w / 2.0, cy - h / 2.0, w, h, rect)
@@ -166,7 +166,7 @@ mod tests {
 
     #[test]
     fn every_hotspot_stays_inside_the_picture() {
-        for layout in [BindTab::Xbox, BindTab::Playstation, BindTab::Switch] {
+        for layout in [PadTab::Xbox, PadTab::Playstation, PadTab::Switch] {
             for b in PadButton::ALL {
                 let (x, y, w, h, _) = hotspot(layout, b);
                 assert!(x >= 0.0 && y >= 0.0, "{layout:?} {b:?} starts outside: {x},{y}");

@@ -1,12 +1,8 @@
 //! Linux platform layer for Noraway.
 //!
 //! What is real on Linux:
-//! * macro playback through a virtual keyboard + mouse device (`/dev/uinput`),
-//!   including the Drag edit hold: keys stay down while the trigger is held and
-//!   go up when it is released,
-//! * input monitor and triggers from `/dev/input/event*` (evdev): live rates,
-//!   mouse and keyboard triggers, F10 stop, device names from sysfs,
-//! * gamepad buttons and D-pad from the kernel input devices,
+//! * input monitor from `/dev/input/event*` (evdev): live rates and device
+//!   names from sysfs,
 //! * process priority for "Optimize" (`setpriority`).
 //!
 //! What stays Windows only and says so on screen:
@@ -15,7 +11,6 @@
 //!   classes, I/O and memory priority, power plan).
 
 pub mod evdev;
-pub mod input;
 pub mod overlay;
 pub mod speed;
 
@@ -23,7 +18,6 @@ use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use noraway_core::engine::EmittedAction;
 use noraway_core::optimizer::{OptimizerStatusInput, build_optimizer_status};
 use noraway_core::types::*;
 
@@ -35,22 +29,20 @@ pub struct LinuxBridge {
 }
 
 impl PlatformBridge for LinuxBridge {
-    fn send_action(&mut self, action: &EmittedAction) {
-        input::send_action(action);
-    }
-
     fn apply_speed(&mut self, optimize: bool, shared: &Arc<Mutex<Shared>>) -> SpeedStatus {
         self.speed.apply(optimize, shared)
     }
 
-    fn set_optimizer(&mut self, game: OptimizerGameId, settings: GameOptimizerSettings) {
+    fn set_optimizer(&mut self, game: &str, settings: GameOptimizerSettings) {
         let note = if settings.enabled {
             "The game optimizer is Windows only. On Linux nothing is changed for other processes."
         } else {
             "Off. Noraway watches nothing and changes no priority."
         };
+        let name = noraway_core::games::name_for(game);
         let status = build_optimizer_status(OptimizerStatusInput {
-            game_id: game,
+            game_key: game.to_string(),
+            game_name: name,
             settings,
             phase: OptimizerPhase::Off,
             game: None,
@@ -60,16 +52,26 @@ impl PlatformBridge for LinuxBridge {
             note: Some(note.to_string()),
         });
         if let Ok(mut s) = self.shared.lock() {
-            s.optimizer[game.index()] = status;
-            s.pending[game.index()] = None;
+            s.optimizer.insert(game.to_string(), status);
+            s.pending.remove(game);
         }
     }
 
     fn restore_pending(&mut self, _record: OptimizerPendingRestore) {}
 
+    fn set_manual_games(&mut self, games: Vec<noraway_core::games::ManualGame>) {
+        // No installed-game scan on Linux, but hand-added games get their cards here.
+        let (infos, _) = noraway_core::games::build_library(&[], &games);
+        if let Ok(mut s) = self.shared.lock() {
+            s.games = infos;
+        }
+    }
+
     fn reset_stats(&mut self) {
         evdev::reset_stats();
     }
+
+    fn reset_tests(&mut self) {}
 
     fn shutdown(&mut self) {
         self.speed.restore();
@@ -81,8 +83,6 @@ pub fn start_runtime() -> Runtime {
     let (tx, rx) = channel::<Command>();
 
     evdev::spawn(shared.clone(), tx.clone());
-    // Create the virtual input device now so /dev/uinput errors show up early.
-    input::init();
 
     let bridge = Box::new(LinuxBridge {
         speed: speed::SpeedCtl::new(),

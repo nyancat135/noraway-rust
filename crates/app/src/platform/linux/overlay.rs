@@ -13,5 +13,5 @@ use crate::runtime::OverlayControl;
 pub struct OverlayHandle;
 
 impl OverlayControl for OverlayHandle {
-    fn set_overlay(&self, _enabled: bool, _config: &CrosshairConfig) {}
+    fn set_overlay(&self, _enabled: bool, _config: &CrosshairConfig, _monitor: u32) {}
 }

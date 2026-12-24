@@ -1,0 +1,541 @@
+/* Noraway for Android - Crosshair and Optimizer screens.
+ * app.js runs this source inside its own scope (window.NORAWAY_SCREENS_SRC),
+ * so these screens share the state and helpers of app.js.
+ */
+window.NORAWAY_SCREENS_SRC = function () {
+  function renderCrosshair() {
+    refreshOverlayAllowed();
+    var cfg = activeCrosshair();
+    var c = state.crosshair;
+    var mode = previewMode;
+    var presets = DATA.crosshairPresets || [];
+    // Only the shapes and colours that really occur in the preset list.
+    var usedShapes = [];
+    var usedColors = [];
+    presets.forEach(function (p) {
+      var pc = p.config || {};
+      var sh = pc.shape || 'plus';
+      if (usedShapes.indexOf(sh) < 0) usedShapes.push(sh);
+      if (pc.color && usedColors.indexOf(pc.color) < 0) usedColors.push(pc.color);
+    });
+    if (gallery.shape !== 'all' && usedShapes.indexOf(gallery.shape) < 0) gallery.shape = 'all';
+    if (gallery.color !== 'all' && !usedColors.some(function (col) { return String(col).toLowerCase() === gallery.color; })) gallery.color = 'all';
+    var shapes = SHAPES.map(function (s) {
+      return '<option value="' + s[0] + '"' + (cfg.shape === s[0] ? ' selected' : '') + '>' + esc(s[1]) + '</option>';
+    }).join('');
+    var colors = [];
+    (DATA.crosshairPresets || []).forEach(function (p) {
+      var col = p.config && p.config.color;
+      if (col && colors.indexOf(col) < 0) colors.push(col);
+    });
+    var swatches = colors.map(function (col) {
+      return '<button class="swatch' + (cfg.color && cfg.color.toLowerCase() === col.toLowerCase() ? ' on' : '') +
+        '" data-color="' + esc(col) + '" style="background:' + esc(col) + '" title="' + esc(col) + '"></button>';
+    }).join('');
+
+    function slider(key, label, min, max, step) {
+      var v = Number(cfg[key]) || 0;
+      if (key === 'opacity' && cfg[key] == null) v = 1;
+      if (key === 'scale' && cfg[key] == null) v = 1;
+      return '<div class="slider-row"><div class="lab"><span>' + esc(label) + '</span><b id="val-' + key + '">' + fmt(v, step < 1 ? 2 : 0) + '</b></div>' +
+        '<input type="range" data-k="' + key + '" min="' + min + '" max="' + max + '" step="' + step + '" value="' + v + '"></div>';
+    }
+
+    var overlayBlock;
+    if (!nativeBridge()) {
+      overlayBlock = '<div class="note">The overlay runs in the Noraway Android app. Open this page in the app to show the crosshair over other apps.</div>';
+    } else if (!overlayAllowed) {
+      overlayBlock =
+        '<div class="note warn">Noraway needs the "Display over other apps" permission to show the crosshair above a game. Android asks you to turn it on by hand in system settings. Noraway does not ask for any other risky permission.</div>' +
+        '<button class="btn primary" id="btnAllow">Allow “Display over other apps”</button>';
+    } else {
+      overlayBlock =
+        '<div class="check"><div class="t"><b>Show crosshair over other apps</b>' +
+        '<span>A small transparent, touch-through crosshair in the centre of the screen.</span></div>' +
+        '<button class="switch' + (c.enabled ? ' on' : '') + '" id="overlaySwitch" aria-label="Show crosshair over other apps"></button></div>' +
+        '<div class="row between"><span class="badge ' + (c.enabled ? 'good pulse' : '') + '">' + (c.enabled ? 'Overlay ON' : 'Overlay OFF') + '</span>' +
+        '<span class="small">' + esc(shapeLabel(cfg.shape)) + ' · ' + esc(String(cfg.color || '').toUpperCase()) + ' · ' + Math.round((Number(cfg.opacity) || 1) * 100) + '%</span></div>';
+    }
+
+    var customCfg = state.crosshair.custom || {};
+    var presetTiles = '<button class="preset-tile' + (c.selectedId === 'custom' ? ' on' : '') + '" data-id="custom" data-custom="1">' +
+      '<canvas width="152" height="152" data-tile="custom"></canvas><span class="nm">Custom crosshair</span>' +
+      '<span class="meta">' + esc(shapeLabel(customCfg.shape || 'plus')) + ' · Your values</span></button>';
+    presets.forEach(function (p) {
+      var pc = p.config || {};
+      var pshape = pc.shape || 'plus';
+      var pcol = pc.color || '';
+      presetTiles += '<button class="preset-tile' + (c.selectedId === p.id ? ' on' : '') + '" data-id="' + esc(p.id) + '"' +
+        ' data-name="' + esc(p.name) + '" data-shape="' + esc(pshape) + '" data-pcolor="' + esc(String(pcol).toLowerCase()) + '">' +
+        '<canvas width="152" height="152" data-tile="' + esc(p.id) + '"></canvas>' +
+        '<span class="nm">' + esc(p.name) + '</span>' +
+        '<span class="meta">' + esc(shapeLabel(pshape)) + ' · ' + esc(String(pcol).toUpperCase()) + '</span></button>';
+    });
+
+    var shapeButtons = '<button class="filter-chip' + (gallery.shape === 'all' ? ' on' : '') + '" data-gshape="all">All shapes</button>';
+    SHAPES.forEach(function (s) {
+      if (usedShapes.indexOf(s[0]) < 0) return;
+      shapeButtons += '<button class="filter-chip' + (gallery.shape === s[0] ? ' on' : '') + '" data-gshape="' + esc(s[0]) + '">' + esc(s[1]) + '</button>';
+    });
+    var colorButtons = '<button class="color-chip all' + (gallery.color === 'all' ? ' on' : '') + '" data-gcolor="all" data-all="1" aria-label="All colours">All</button>';
+    usedColors.forEach(function (col) {
+      var lc = String(col).toLowerCase();
+      colorButtons += '<button class="color-chip' + (gallery.color === lc ? ' on' : '') + '" data-gcolor="' + esc(lc) + '" style="background:' + esc(col) + '" title="' + esc(col) + '" aria-label="Colour ' + esc(col) + '"></button>';
+    });
+
+    var opScale = clampOverlayScale(c.overlayScalePortrait);
+    var olScale = clampOverlayScale(c.overlayScaleLandscape);
+    var overlaySize =
+      '<div class="overlay-size">' +
+        '<div class="slider-row"><div class="lab"><span>Portrait overlay size</span><b id="val-overlayScalePortrait">' + fmt(opScale, 2) + '×</b></div>' +
+        '<input type="range" data-ok="overlayScalePortrait" min="0.5" max="2" step="0.05" value="' + opScale + '" aria-label="Portrait overlay size"></div>' +
+        '<div class="slider-row"><div class="lab"><span>Landscape overlay size</span><b id="val-overlayScaleLandscape">' + fmt(olScale, 2) + '×</b></div>' +
+        '<input type="range" data-ok="overlayScaleLandscape" min="0.5" max="2" step="0.05" value="' + olScale + '" aria-label="Landscape overlay size"></div>' +
+        '<p class="small">Android does not let an app see which game is in front, so the overlay uses the portrait size in portrait and the landscape size in landscape. It changes when the phone turns.</p>' +
+      '</div>';
+
+    view.innerHTML =
+      '<div class="card">' +
+        '<div class="card-h"><h2>Crosshair</h2><span class="badge">' + esc(shapeLabel(cfg.shape)) + '</span></div>' +
+        '<div class="seg" id="previewSeg">' + PREVIEW_MODES.map(function (m) {
+          return '<button data-mode="' + m[0] + '" class="' + (mode === m[0] ? 'on' : '') + '">' + esc(m[1]) + '</button>';
+        }).join('') + '</div>' +
+        '<div class="preview-wrap ' + esc(mode) + '"><canvas id="previewCanvas" width="480" height="480" style="width:230px;height:230px"></canvas></div>' +
+        '<p>Live preview of ' + esc(activePresetName()) + '. Pick a preset or change any value and the preview updates at once. The outline flips to the opposite tone so it stays visible on dark and bright areas.</p>' +
+      '</div>' +
+      '<div class="card">' +
+        '<div class="card-h"><h2>Overlay over other apps</h2><span class="badge ' + (overlayAllowed ? 'good' : 'warn') + '">' + (overlayAllowed ? 'Permission on' : 'Permission needed') + '</span></div>' +
+        overlayBlock +
+        overlaySize +
+        '<div class="note warn">Ban risk: a crosshair overlay can break the rules of competitive games and can lead to a ban. No app can promise that an overlay is undetectable. Noraway only draws a picture in its own transparent system window above the screen. Use it at your own risk.</div>' +
+      '</div>' +
+      '<div class="card">' +
+        '<div class="card-h"><h2>Presets gallery</h2><span class="badge">' + presets.length + ' presets</span></div>' +
+        '<p class="small">Tap a preset to use it. Search by name or pick a shape and a colour to narrow the list.</p>' +
+        '<div class="gallery-tools">' +
+          '<input type="search" id="gallerySearch" class="gallery-search" placeholder="Search presets" aria-label="Search presets" value="' + esc(gallery.query) + '" autocomplete="off" autocapitalize="off" spellcheck="false">' +
+          '<div class="chip-row" id="galleryShapeRow" role="group" aria-label="Filter by shape">' + shapeButtons + '</div>' +
+          '<div class="color-row" id="galleryColorRow" role="group" aria-label="Filter by colour">' + colorButtons + '</div>' +
+          '<div class="row between">' +
+            '<span class="small" id="galleryCount" aria-live="polite"></span>' +
+            '<button class="filter-chip" id="galleryClear" type="button">Clear filters</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="preset-grid" id="presetGrid">' + presetTiles + '</div>' +
+        '<div class="note gallery-empty" id="galleryEmpty" hidden>No preset matches. Change the search text or pick another filter.</div>' +
+      '</div>' +
+      '<div class="card">' +
+        '<div class="card-h"><h2>Custom editor</h2><span class="badge">' + (c.selectedId === 'custom' ? 'Editing custom' : 'Edits move to custom') + '</span></div>' +
+        '<p class="small">Your own values are saved on the phone and used by the overlay.</p>' +
+        '<div class="field"><label>Shape</label><select id="edShape">' + shapes + '</select></div>' +
+        '<div class="field"><label>Colour</label><div class="swatches" id="edColors">' + swatches + '</div></div>' +
+        '<div class="check"><div class="t"><b>Center dot</b><span>Adds a dot on top of the shape.</span></div>' +
+          '<button class="switch' + (cfg.dot ? ' on' : '') + '" data-toggle="dot" aria-label="Center dot"></button></div>' +
+        '<div class="check"><div class="t"><b>Outline</b><span>Draws a thin line around the crosshair in the opposite tone.</span></div>' +
+          '<button class="switch' + (cfg.outline ? ' on' : '') + '" data-toggle="outline" aria-label="Outline"></button></div>' +
+        slider('dotSize', 'Dot size', 1, 20, 0.5) +
+        slider('armTop', 'Top arm', 0, 60, 1) +
+        slider('armBottom', 'Bottom arm', 0, 60, 1) +
+        slider('armLeft', 'Left arm', 0, 60, 1) +
+        slider('armRight', 'Right arm', 0, 60, 1) +
+        slider('thickness', 'Thickness', 1, 12, 0.5) +
+        slider('gap', 'Gap', 0, 40, 0.5) +
+        slider('outlineThickness', 'Outline thickness', 0.5, 6, 0.5) +
+        slider('opacity', 'Opacity', 0.1, 1, 0.05) +
+        slider('rotation', 'Rotation', 0, 360, 1) +
+        slider('scale', 'Scale', 0.5, 3, 0.05) +
+        '<p class="small">Gap moves the arms away from the center. Scale multiplies the whole crosshair. Rotation turns it in degrees.</p>' +
+        '<div class="share-box">' +
+          '<div class="field"><label>Share code</label>' +
+          '<input type="text" id="shareCode" placeholder="NAW1-…" value="" autocomplete="off" autocapitalize="off" spellcheck="false"></div>' +
+          '<div class="row"><button class="btn" id="shareCopy" type="button">Copy code</button>' +
+          '<button class="btn primary" id="shareApply" type="button">Apply code</button></div>' +
+          '<p class="small">The share code holds your custom crosshair only. Send it to a friend, or paste a code from the PC build.</p>' +
+        '</div>' +
+      '</div>';
+
+    drawPreviewAndTiles();
+    applyGalleryFilter();
+
+    var search = document.getElementById('gallerySearch');
+    if (search) {
+      // Filter in place while typing: no page rebuild, so the box keeps focus.
+      search.addEventListener('input', function () {
+        gallery.query = search.value || '';
+        applyGalleryFilter();
+      });
+    }
+    var shapeRow = document.getElementById('galleryShapeRow');
+    if (shapeRow) {
+      shapeRow.addEventListener('click', function (ev) {
+        var b = ev.target.closest ? ev.target.closest('button[data-gshape]') : null;
+        if (!b) return;
+        gallery.shape = b.getAttribute('data-gshape') || 'all';
+        applyGalleryFilter();
+      });
+    }
+    var colorRow = document.getElementById('galleryColorRow');
+    if (colorRow) {
+      colorRow.addEventListener('click', function (ev) {
+        var b = ev.target.closest ? ev.target.closest('button[data-gcolor]') : null;
+        if (!b) return;
+        gallery.color = b.getAttribute('data-gcolor') || 'all';
+        applyGalleryFilter();
+      });
+    }
+    var clearBtn = document.getElementById('galleryClear');
+    if (clearBtn) {
+      clearBtn.addEventListener('click', function () {
+        gallery.query = '';
+        gallery.shape = 'all';
+        gallery.color = 'all';
+        var box = document.getElementById('gallerySearch');
+        if (box) box.value = '';
+        applyGalleryFilter();
+      });
+    }
+
+    var seg = document.getElementById('previewSeg');
+    if (seg) {
+      seg.addEventListener('click', function (ev) {
+        var b = ev.target.closest ? ev.target.closest('button[data-mode]') : null;
+        if (!b) return;
+        previewMode = b.getAttribute('data-mode');
+        state.crosshair.preview = previewMode;
+        save();
+        renderCrosshair();
+      });
+    }
+    var allow = document.getElementById('btnAllow');
+    if (allow) {
+      allow.addEventListener('click', function () {
+        var n = nativeBridge();
+        if (n) n.openOverlaySettings();
+      });
+    }
+    var sw = document.getElementById('overlaySwitch');
+    if (sw) {
+      sw.addEventListener('click', function () {
+        state.crosshair.enabled = !state.crosshair.enabled;
+        save();
+        syncOverlay();
+        renderCrosshair();
+        toast(state.crosshair.enabled ? 'Crosshair overlay is on.' : 'Crosshair overlay is off.');
+      });
+    }
+    var grid = document.getElementById('presetGrid');
+    if (grid) {
+      grid.addEventListener('click', function (ev) {
+        var b = ev.target.closest ? ev.target.closest('button[data-id]') : null;
+        if (!b) return;
+        var picked = b.getAttribute('data-id');
+        state.crosshair.selectedId = picked;
+        var pickedName = 'Custom crosshair';
+        if (picked !== 'custom') {
+          for (var pi = 0; pi < presets.length; pi++) {
+            if (presets[pi].id === picked) { pickedName = presets[pi].name; break; }
+          }
+        }
+        save();
+        syncOverlay();
+        renderCrosshair();
+        toast('Preset: ' + pickedName + '.');
+      });
+    }
+    bindEditor();
+  }
+
+  // Smooth preview updates: the shown crosshair eases toward the new values.
+  var previewShown = null, previewGoal = null, previewRaf = 0;
+  var PREVIEW_NUMS = ['dotSize', 'armTop', 'armBottom', 'armLeft', 'armRight', 'thickness', 'gap', 'outlineThickness', 'opacity', 'rotation', 'scale'];
+  var PREVIEW_DEF = { dotSize: 4, armTop: 0, armBottom: 0, armLeft: 0, armRight: 0, thickness: 2, gap: 0, outlineThickness: 1, opacity: 1, rotation: 0, scale: 1 };
+
+  function previewCopy(cfg) { return JSON.parse(JSON.stringify(cfg || {})); }
+
+  function smoothPreview(cfg) {
+    var pv = document.getElementById('previewCanvas');
+    if (!pv || heavyPaused) return;
+    if (!animationsOn() || !previewShown) {
+      previewShown = previewCopy(cfg);
+      previewGoal = previewCopy(cfg);
+      drawCrosshair(pv, cfg);
+      return;
+    }
+    previewGoal = previewCopy(cfg);
+    if (previewRaf) return;
+    var step = function () {
+      previewRaf = 0;
+      var pv2 = document.getElementById('previewCanvas');
+      if (!pv2 || !previewGoal) return;
+      var goal = previewGoal, shown = previewShown, moving = false;
+      for (var i = 0; i < PREVIEW_NUMS.length; i++) {
+        var k = PREVIEW_NUMS[i];
+        var rvA = shown[k], rvB = goal[k];
+        if (rvA == null && rvB == null) { delete shown[k]; continue; }
+        var a = Number(rvA == null ? PREVIEW_DEF[k] : rvA);
+        var b = Number(rvB == null ? PREVIEW_DEF[k] : rvB);
+        var d = b - a;
+        if (Math.abs(d) > 0.002) { shown[k] = a + d * 0.38; moving = true; } else { shown[k] = b; }
+      }
+      shown.shape = goal.shape; shown.color = goal.color; shown.dot = goal.dot; shown.outline = goal.outline;
+      if (!heavyPaused) drawCrosshair(pv2, shown);
+      if (moving) previewRaf = requestAnimationFrame(step);
+      else previewShown = previewCopy(goal);
+    };
+    previewRaf = requestAnimationFrame(step);
+  }
+
+  function drawPreviewAndTiles() {
+    var cfg = activeCrosshair();
+    var pv = document.getElementById('previewCanvas');
+    if (pv) {
+      previewShown = previewCopy(cfg);
+      previewGoal = previewCopy(cfg);
+      drawCrosshair(pv, cfg);
+    }
+    var tiles = document.querySelectorAll('canvas[data-tile]');
+    for (var i = 0; i < tiles.length; i++) {
+      var cv = tiles[i];
+      var id = cv.getAttribute('data-tile');
+      if (id === 'custom') {
+        drawCrosshair(cv, state.crosshair.custom);
+      } else {
+        var list = DATA.crosshairPresets || [];
+        for (var j = 0; j < list.length; j++) {
+          if (list[j].id === id) { drawCrosshair(cv, list[j].config); break; }
+        }
+      }
+    }
+  }
+
+  function ensureCustom() {
+    if (state.crosshair.selectedId !== 'custom') {
+      state.crosshair.custom = JSON.parse(JSON.stringify(activeCrosshair()));
+      state.crosshair.selectedId = 'custom';
+    }
+    state.crosshair.custom.shape = state.crosshair.custom.shape || 'plus';
+  }
+
+  function bindEditor() {
+    if (editorBound) return;
+    editorBound = true;
+    view.addEventListener('input', function (ev) {
+      var t = ev.target;
+      if (t && t.tagName === 'INPUT' && t.type === 'range' && t.getAttribute('data-ok')) {
+        var okey = t.getAttribute('data-ok');
+        state.crosshair[okey] = clampOverlayScale(t.value);
+        var olab = document.getElementById('val-' + okey);
+        if (olab) olab.textContent = fmt(state.crosshair[okey], 2) + '×';
+        save();
+        syncOverlay();
+        return;
+      }
+      if (!t || t.tagName !== 'INPUT' || t.type !== 'range' || !t.getAttribute('data-k')) return;
+      var key = t.getAttribute('data-k');
+      ensureCustom();
+      state.crosshair.custom[key] = Number(t.value);
+      var lab = document.getElementById('val-' + key);
+      if (lab) lab.textContent = fmt(t.value, Number(t.step) < 1 ? 2 : 0);
+      smoothPreview(activeCrosshair());
+      syncOverlay();
+      save();
+    });
+    view.addEventListener('change', function (ev) {
+      var t = ev.target;
+      if (t && t.id === 'edShape') {
+        ensureCustom();
+        state.crosshair.custom.shape = t.value;
+        save();
+        syncOverlay();
+        renderCrosshair();
+      }
+    });
+    view.addEventListener('click', function (ev) {
+      var t = ev.target;
+      if (!t || !t.closest) return;
+      if (t.closest('#shareCopy')) {
+        ensureCustom();
+        var code = shareCodeFromConfig(state.crosshair.custom);
+        var box = document.getElementById('shareCode');
+        if (box) { box.value = code; try { box.focus(); box.select(); } catch (e) { /* ignore */ } }
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(code).then(function () {
+              toast('Share code copied. Paste it on the PC or phone.');
+            }, function () {
+              toast('Share code is in the box. Long-press to copy it.');
+            });
+          } else {
+            toast('Share code is in the box. Long-press to copy it.');
+          }
+        } catch (e) {
+          toast('Share code is in the box. Long-press to copy it.');
+        }
+        return;
+      }
+      if (t.closest('#shareApply')) {
+        var sbox = document.getElementById('shareCode');
+        try {
+          var shared = configFromShareCode(sbox ? sbox.value : '');
+          ensureCustom();
+          state.crosshair.custom = shared;
+          state.crosshair.selectedId = 'custom';
+          save();
+          syncOverlay();
+          renderCrosshair();
+          toast('Share code applied.');
+        } catch (err) {
+          toast((err && err.message) ? err.message : 'That share code is not valid.');
+        }
+        return;
+      }
+      var sw = t.closest('[data-color]');
+      if (sw) {
+        ensureCustom();
+        state.crosshair.custom.color = sw.getAttribute('data-color');
+        save();
+        syncOverlay();
+        renderCrosshair();
+        return;
+      }
+      var tg = t.closest('[data-toggle]');
+      if (tg) {
+        var key = tg.getAttribute('data-toggle');
+        ensureCustom();
+        state.crosshair.custom[key] = !state.crosshair.custom[key];
+        save();
+        syncOverlay();
+        renderCrosshair();
+      }
+    });
+  }
+
+  function renderOptimizer() {
+    var s = perfSnapshot();
+    var isNative = !!nativeBridge();
+    var n = nativeBridge();
+    var readable = false;
+    try { readable = !!(n && n.gameForegroundReadable && n.gameForegroundReadable()); } catch (e) { readable = false; }
+    var sig = gamingSignal();
+    var ramPct = (s.ramTotalMb && s.ramFreeMb != null) ? Math.round(s.ramFreeMb * 100 / s.ramTotalMb) : null;
+    var therm = s.thermalStatus ? ('Android thermal status: ' + s.thermalStatus) : '';
+    var cpuT = (s.cpuTempC != null) ? (s.cpuTempC + ' °C') : 'not readable';
+    var battT = (s.batteryTempC != null) ? (s.batteryTempC + ' °C') : '';
+
+    function line(k, v, cls) {
+      return '<div><span>' + esc(k) + '</span><span' + (cls ? ' class="' + cls + '"' : '') + '>' + v + '</span></div>';
+    }
+
+    var statusRows =
+      line('RAM free', (s.ramFreeMb != null ? fmtMb(s.ramFreeMb) + ' of ' + fmtMb(s.ramTotalMb) + (ramPct != null ? ' · ' + ramPct + '%' : '') : 'not readable')) +
+      line('Low memory flag', s.lowMemory == null ? '—' : (s.lowMemory ? 'YES (system reports low memory)' : 'No')) +
+      line('Battery', (s.batteryPct != null ? s.batteryPct + '% · ' + (s.charging ? 'charging' : 'on battery') : 'not readable')) +
+      line('Battery saver', s.saver == null ? '—' : (s.saver ? 'On' : 'Off')) +
+      line('Refresh rate', (s.refreshHz != null ? (s.refreshHz + ' Hz now · max ' + (s.maxRefreshHz != null ? s.maxRefreshHz + ' Hz' : '—')) : 'not readable')) +
+      line('CPU cores', (s.cores ? (s.cores + ' cores' + (s.cpuMaxMhz ? ' · up to ' + Math.round(s.cpuMaxMhz) + ' MHz' : '')) : 'not readable')) +
+      line('Temperature', (cpuT + (battT ? ' · battery ' + battT : '') + (therm ? ' · ' + therm : ''))) +
+      line('Game in foreground', (readable ? 'Readable' : 'Not readable (Android hides which app is in front)')) +
+      line('Gaming signal now', '<span id="gameSignal">' + (sig ? esc(sig) : 'Not gaming') + '</span>') +
+      line('Device', esc((s.device || 'Unknown') + (s.android ? ' · Android ' + s.android : '')));
+
+    var ba = '';
+    if (boost.active || boost.after) {
+      var b = boost.before || {};
+      var a = boost.after || {};
+      var ramBefore = b.ramFreeMb != null ? fmtMb(b.ramFreeMb) : '—';
+      var ramAfter = a.ramFreeMb != null ? fmtMb(a.ramFreeMb) : '…';
+      var delta = (b.ramFreeMb != null && a.ramFreeMb != null) ? (a.ramFreeMb - b.ramFreeMb) : null;
+      ba = '<div class="card inset">' +
+        '<div class="card-h"><h2>Before / After</h2><span class="badge ' + (boost.active ? 'good pulse' : '') + '">' + (boost.active ? (boost.auto ? 'Boost on (auto)' : 'Boost on') : 'Last boost') + '</span></div>' +
+        '<div class="seq">' +
+          '<div><span>Free RAM</span><span>' + ramBefore + ' → ' + ramAfter + (delta != null ? ' (' + (delta >= 0 ? '+' : '') + Math.round(delta) + ' MB)' : '') + '</span></div>' +
+          '<div><span>Noraway cache cleared</span><span>' + fmtBytes(boost.cacheFreed) + '</span></div>' +
+          '<div><span>Overlay update interval</span><span>' + boost.rateBefore + ' ms → ' + overlayRateMs + ' ms</span></div>' +
+          '<div><span>Live preview redraws</span><span>on → ' + (heavyPaused ? 'paused' : 'back on') + '</span></div>' +
+          '<div><span>Battery saver</span><span>' + (b.saver == null ? '—' : (b.saver ? 'On' : 'Off')) + ' → unchanged</span></div>' +
+          '<div><span>Refresh rate</span><span>' + (b.refreshHz != null ? b.refreshHz + ' Hz' : '—') + ' → unchanged</span></div>' +
+          '<div><span>Other apps and game priority</span><span>not touched</span></div>' +
+        '</div>' +
+        '<p class="small">Free RAM is measured again right after the boost. Android can give freed memory to other apps again at any time. Noraway cannot free other apps\' memory and cannot raise the priority of a game.</p>' +
+      '</div>';
+    }
+
+    var shortcuts = [
+      ['battery', 'Battery: set Noraway to Unrestricted', 'Settings → Apps → Noraway → Battery → Unrestricted. On Samsung: Settings → Battery → Background usage limits → Never sleeping apps.'],
+      ['display', 'Display: refresh rate / motion smoothness', 'Settings → Display → Refresh rate (or Motion smoothness on Samsung). Choose the highest rate for smooth play, or 60 Hz to save battery.'],
+      ['dnd', 'Do Not Disturb / notification policy', 'Settings → Notifications → Do Not Disturb. Turn on Game mode inside Do Not Disturb on Android 12 and newer.'],
+      ['game', 'Game mode / Game Launcher', 'Settings → Apps → Game mode (Android 12+), or the Game Launcher app on Samsung phones.'],
+      ['developer', 'Developer options', 'Settings → About phone → tap Build number seven times, then Settings → System → Developer options.']
+    ];
+    var shortcutHtml = shortcuts.map(function (x) {
+      return '<button class="btn" data-setting="' + x[0] + '">' + esc(x[1]) + '</button>';
+    }).join('');
+
+    var tips = [
+      'Close apps you do not need before you play. Free RAM helps games load and reduces stutter.',
+      'Keep the phone cool. Take the case off for long sessions and do not play while charging if the phone gets hot. Heat is the main cause of throttling.',
+      'Choose the screen refresh rate on purpose: 60, 90 or 120 Hz for a smoother picture, or a lower rate to save battery.',
+      'Set Noraway to Unrestricted battery so the crosshair overlay is less likely to be closed when you switch to a game.',
+      'Turn on Do Not Disturb while you play so calls and pop-ups do not cover the game.',
+      'Let the phone restart now and then. It clears memory and background services on its own.',
+      'Do not use memory cleaners or booster apps. They free memory for a moment and then Android fills it again.'
+    ].map(function (t) { return '<div class="note"><b>·</b> ' + esc(t) + '</div>'; }).join('');
+
+    view.innerHTML =
+      '<div class="note warn"><b>What the phone optimizer can and cannot do.</b> Android does not let an app raise the priority of another game or change its settings. Noraway changes only its own work: it clears its own cache, lowers its own overlay update rate and pauses its own preview redraws for a short time, and it shows you the phone state before and after. It does not claim FPS gains, does not use root and does not ask for risky permissions.</div>' +
+      '<div class="card">' +
+        '<div class="card-h"><h2>Phone state</h2><span class="badge">Read only</span></div>' +
+        (!isNative ? '<div class="note">Phone state is available in the Noraway Android app. Open this page in the app to read RAM, battery, refresh rate and temperatures.</div>' : '') +
+        '<div class="seq">' + statusRows + '</div>' +
+      '</div>' +
+      '<div class="card">' +
+        '<div class="card-h"><h2>Optimize</h2><span class="badge ' + (boost.active ? 'good pulse' : '') + '">' + (boost.active ? 'Boost on' : 'Idle') + '</span></div>' +
+        '<p>One tap runs a short in-app boost: it clears Noraway\'s own temporary cache, lowers the overlay update rate from 250 ms to 1000 ms and pauses the live preview redraws. The Before / After readout shows what changed. Tap again to stop.</p>' +
+        '<div class="row"><button class="btn ' + (boost.active ? '' : 'primary') + '" id="boostBtn">' + (boost.active ? 'Stop boost' : 'Optimize') + '</button>' +
+        '<button class="btn" id="boostRefresh" style="min-height:44px">Refresh state</button></div>' +
+        '<div class="check"><div class="t"><b>Optimize while gaming</b><span>Starts the boost when the overlay is on or Noraway goes to the background, and ends it when you come back.</span></div>' +
+        '<button class="switch' + (state.phone.gamingWatch ? ' on' : '') + '" id="gamingWatch" aria-label="Optimize while gaming"></button></div>' +
+        '<p class="small">Android does not let an app see which other app is in the foreground. So the gaming signal is the Noraway overlay being on, or Noraway itself being in the background. Watching one chosen game would need the Usage Access permission, which Noraway does not request.</p>' +
+      '</div>' +
+      ba +
+      '<div class="card">' +
+        '<div class="card-h"><h2>Phone settings that help games</h2><span class="badge">Shortcuts</span></div>' +
+        '<div class="shortcut-grid">' + shortcutHtml + '</div>' +
+        '<p class="small">Each button opens the matching system screen where Android allows it. When a phone does not have that screen, Noraway shows the path in words instead.</p>' +
+      '</div>' +
+      '<div class="card">' +
+        '<div class="card-h"><h2>Tips</h2><span class="badge">Read only</span></div>' +
+        '<div class="credit-list">' + tips + '</div>' +
+      '</div>';
+
+    var bb = document.getElementById('boostBtn');
+    if (bb) bb.addEventListener('click', function () {
+      if (boost.active) stopBoost(false, false); else startBoost(false);
+    });
+    var br = document.getElementById('boostRefresh');
+    if (br) br.addEventListener('click', function () { renderOptimizer(); });
+    var gw = document.getElementById('gamingWatch');
+    if (gw) gw.addEventListener('click', function () {
+      state.phone.gamingWatch = !state.phone.gamingWatch;
+      save();
+      toast(state.phone.gamingWatch ? 'Optimize while gaming is on.' : 'Optimize while gaming is off.');
+      renderOptimizer();
+      optimizerTick();
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-setting]'), function (btn) {
+      btn.addEventListener('click', function () {
+        var name = btn.getAttribute('data-setting');
+        var ok = false;
+        var n2 = nativeBridge();
+        if (n2 && n2.openSetting) { try { ok = !!n2.openSetting(name); } catch (e) { ok = false; } }
+        if (!ok) {
+          var hit = null;
+          for (var i = 0; i < shortcuts.length; i++) if (shortcuts[i][0] === name) hit = shortcuts[i];
+          toast(hit ? hit[2] : 'Open the phone settings by hand.');
+        }
+      });
+    });
+  }
+
+  return { renderCrosshair: renderCrosshair, renderOptimizer: renderOptimizer };
+};

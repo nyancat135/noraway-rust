@@ -6,7 +6,6 @@ use std::sync::{Arc, Mutex};
 
 use noraway_core::types::{FILTER_SAVED_MS, SpeedStatus};
 
-use super::input;
 use crate::runtime::Shared;
 
 const PRIO_PROCESS: i32 = 0;
@@ -34,7 +33,7 @@ impl SpeedCtl {
         if !optimize {
             self.raised = false;
         }
-        let mut note = if optimize {
+        let note = if optimize {
             if priority == "High" {
                 "Linux: Noraway raised its own process priority (nice -10). The 1 ms timer period and the 0 ms input filter are Windows only, so they were not changed.".to_string()
             } else {
@@ -43,10 +42,6 @@ impl SpeedCtl {
         } else {
             "Linux: process priority is back at Normal. The timer period and the input filter are Windows only.".to_string()
         };
-        if let Some(hint) = input::access_hint() {
-            note.push(' ');
-            note.push_str(&hint);
-        }
         let status = SpeedStatus {
             optimized: optimize,
             applied: optimize && priority == "High",

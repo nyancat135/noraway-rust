@@ -1,14 +1,18 @@
-//! Game optimizer (Fortnite and Rocket League).
+//! Game optimizer for every game in the built-in catalog and every game found
+//! in the Steam and Epic libraries (read-only scan, see `installed.rs`).
 //!
-//! Port of `native/noraway-optimizer.c` from the Electron app. It finds the
-//! game process by exe name only, raises its priority class, its Normal
-//! threads, and (optionally) its I/O and memory priority while the game runs,
-//! lowers Noraway itself, and for Rocket League can switch the Windows power
-//! plan to High performance. Everything is put back when the game closes, the
-//! switch goes off, Noraway quits, or on the next start after a crash.
+//! It finds the game process by exe name (and folder for shared exe names such
+//! as javaw.exe, or for detected games that are not in the catalog), raises
+//! its priority class, its Normal threads, and (optionally) its I/O and memory
+//! priority while the game runs, lowers Noraway itself, and can switch the
+//! Windows power plan to High performance. Everything is put back when the
+//! game closes, the switch goes off, Noraway quits, or on the next start after
+//! a crash.
 //!
-//! No game file, config, registry key or game memory is ever opened.
+//! No game file is written, no game config or registry key is changed, and the
+//! game process is never injected, hooked or opened for memory access.
 
+use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::mem::size_of;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -16,10 +20,11 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
+use noraway_core::games::{GameRule, ManualGame, build_library, match_rule_process};
 use noraway_core::optimizer::{
-    ERROR_INVALID_PARAMETER, IO_PRIORITY_HIGH, MEMORY_PRIORITY_HIGH, OptimizerStatusInput, ProcessEntry,
-    build_optimizer_status, describe_optimizer_error, match_game_process, needs_admin, normalize_plan_guid,
-    target_priority_class,
+    ERROR_INVALID_PARAMETER, IO_PRIORITY_HIGH, MEMORY_PRIORITY_HIGH, OptimizerStatusInput, PRIORITY_CLASS_REALTIME,
+    ProcessEntry, build_optimizer_status, describe_optimizer_error, needs_admin, normalize_plan_guid,
+    priority_class_name, priority_rank, target_priority_class,
 };
 use noraway_core::types::*;
 use windows::Win32::Foundation::{CloseHandle, GetLastError, HANDLE};
@@ -28,18 +33,19 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
     THREADENTRY32, Thread32First, Thread32Next,
 };
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
+use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows::Win32::System::Threading::{
     GetCurrentProcess, GetExitCodeProcess, GetPriorityClass, GetThreadPriority, OpenProcess, OpenThread,
     QueryFullProcessImageNameW, SetPriorityClass, SetThreadPriority, BELOW_NORMAL_PRIORITY_CLASS,
-    IDLE_PRIORITY_CLASS, PROCESS_ACCESS_RIGHTS, PROCESS_CREATION_FLAGS, PROCESS_QUERY_LIMITED_INFORMATION,
-    PROCESS_SET_INFORMATION, THREAD_ACCESS_RIGHTS, THREAD_PRIORITY, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_NORMAL,
-    THREAD_QUERY_LIMITED_INFORMATION, THREAD_SET_INFORMATION,
+    IDLE_PRIORITY_CLASS, PROCESS_CREATION_FLAGS, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION,
+    THREAD_PRIORITY, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_NORMAL, THREAD_QUERY_LIMITED_INFORMATION,
+    THREAD_SET_INFORMATION,
 };
 use windows::core::{PWSTR, s, w};
 
 use crate::runtime::Shared;
+use super::installed;
 
-const GAME_COUNT: usize = 5;
 const MAX_THREADS: usize = 16;
 const PROCESS_IO_PRIORITY_CLASS: u32 = 33;
 const STILL_ACTIVE: u32 = 259;
@@ -186,6 +192,11 @@ fn power_get_active() -> Option<Guid> {
     }
 }
 
+/// Hex GUID of the active Windows power plan, or None when it cannot be read.
+pub fn active_power_plan() -> Option<String> {
+    power_get_active().map(|g| guid_to_hex(&g))
+}
+
 fn power_set_active(g: &Guid) -> Result<(), u32> {
     let Some(a) = api() else { return Err(ERROR_INVALID_PARAMETER) };
     let Some(f) = a.power_set else { return Err(ERROR_INVALID_PARAMETER) };
@@ -210,7 +221,7 @@ fn list_processes() -> Vec<ProcessEntry> {
                 let n = pe.szExeFile.iter().position(|&c| c == 0).unwrap_or(pe.szExeFile.len());
                 let name = String::from_utf16_lossy(&pe.szExeFile[..n]);
                 if !name.is_empty() {
-                    list.push(ProcessEntry { pid: pe.th32ProcessID, name });
+                    list.push(ProcessEntry { pid: pe.th32ProcessID, name, path: None });
                 }
                 if Process32NextW(snap, &mut pe).is_err() {
                     break;
@@ -222,6 +233,21 @@ fn list_processes() -> Vec<ProcessEntry> {
     list
 }
 
+/// Full exe path of a process (read-only query; no game memory is opened).
+fn process_path(pid: u32) -> Option<String> {
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(h, Default::default(), PWSTR(buf.as_mut_ptr()), &mut len).is_ok();
+        let _ = CloseHandle(h);
+        if ok && len > 0 {
+            Some(String::from_utf16_lossy(&buf[..len as usize]))
+        } else {
+            None
+        }
+    }
+}
 
 fn opt_alive(pid: u32) -> bool {
     unsafe {
@@ -260,11 +286,56 @@ fn open_game(pid: u32) -> Option<HANDLE> {
     unsafe { OpenProcess(PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok() }
 }
 
+/// Common Windows processes skipped when a rule has to read paths for every
+/// process (only when a detected game has no exe name at all).
+fn is_system_exe(name: &str) -> bool {
+    const SYSTEM: [&str; 34] = [
+        "system",
+        "registry",
+        "memory compression",
+        "secure system",
+        "smss.exe",
+        "csrss.exe",
+        "wininit.exe",
+        "services.exe",
+        "lsass.exe",
+        "winlogon.exe",
+        "svchost.exe",
+        "dwm.exe",
+        "explorer.exe",
+        "sihost.exe",
+        "taskhostw.exe",
+        "fontdrvhost.exe",
+        "runtimebroker.exe",
+        "searchhost.exe",
+        "searchapp.exe",
+        "startmenuexperiencehost.exe",
+        "shellexperiencehost.exe",
+        "textinputhost.exe",
+        "applicationframehost.exe",
+        "lockapp.exe",
+        "systemsettings.exe",
+        "conhost.exe",
+        "dllhost.exe",
+        "spoolsv.exe",
+        "ctfmon.exe",
+        "audiodg.exe",
+        "widgets.exe",
+        "widgetservice.exe",
+        "backgroundtaskhost.exe",
+        "phoneexperiencehost.exe",
+    ];
+    SYSTEM.contains(&name)
+}
+
 // ---------- state ----------
 
 #[derive(Clone)]
 struct OptState {
-    game_id: OptimizerGameId,
+    key: String,
+    name: String,
+    processes: Vec<String>,
+    path_hints: Vec<String>,
     settings: GameOptimizerSettings,
     enabled: bool,
     target_class: u32,
@@ -276,7 +347,7 @@ struct OptState {
     // values of the active boost, kept so they can be put back
     active: bool,
     pid: u32,
-    name: String,
+    exe_name: String,
     now_class: u32,
     orig_class: u32,
     class_changed: bool,
@@ -303,25 +374,25 @@ struct OptState {
 }
 
 impl OptState {
-    fn new(game_id: OptimizerGameId) -> Self {
-        let settings = if game_id == OptimizerGameId::RocketLeague {
-            GameOptimizerSettings::from(&RocketLeagueOptimizerSettings::default())
-        } else {
-            GameOptimizerSettings::from(&FortniteOptimizerSettings::default())
-        };
+    fn new(rule: &GameRule) -> Self {
+        // A new game starts with the default settings: optimized while it runs.
+        let settings = GameOptimizerSettings::default();
         Self {
-            game_id,
+            key: rule.key.clone(),
+            name: rule.name.clone(),
+            processes: rule.processes.clone(),
+            path_hints: rule.path_hints.clone(),
+            enabled: settings.enabled,
+            target_class: target_priority_class(settings.priority),
+            want_io: settings.io_memory,
+            want_mem: settings.io_memory,
+            want_own: settings.lower_noraway,
+            want_power: settings.power_plan,
             settings,
-            enabled: false,
-            target_class: 0x80,
-            want_io: false,
-            want_mem: false,
-            want_own: false,
-            want_power: false,
-            app_pid: 0,
+            app_pid: std::process::id(),
             active: false,
             pid: 0,
-            name: String::new(),
+            exe_name: String::new(),
             now_class: 0,
             orig_class: 0,
             class_changed: false,
@@ -350,7 +421,7 @@ impl OptState {
     fn clear_record(&mut self) {
         self.active = false;
         self.pid = 0;
-        self.name.clear();
+        self.exe_name.clear();
         self.orig_class = 0;
         self.class_changed = false;
         self.boosted = false;
@@ -371,31 +442,40 @@ impl OptState {
         if !any {
             return None;
         }
-        let ps = self.game_id == OptimizerGameId::RocketLeague && self.plan_changed;
         Some(OptimizerPendingRestore {
-            game: Some(self.game_id),
+            game: Some(self.key.clone()),
             pid: self.pid,
-            name: self.name.clone(),
+            name: self.exe_name.clone(),
             original_class: self.orig_class,
             class_changed: self.class_changed,
             io_changed: self.io_changed,
             original_io: self.orig_io,
             memory_changed: self.mem_changed,
             original_memory: self.orig_mem,
-            power_plan_changed: ps,
-            original_power_plan: if ps { guid_to_hex(&self.orig_plan) } else { String::new() },
+            power_plan_changed: self.plan_changed,
+            original_power_plan: if self.plan_changed { guid_to_hex(&self.orig_plan) } else { String::new() },
         })
     }
 }
 
 struct OptThread {
-    states: [OptState; GAME_COUNT],
+    states: Vec<OptState>,
+    /// Games added by hand on the Optimizer screen, kept across rescans.
+    manual: Vec<ManualGame>,
     shared: Arc<Mutex<Shared>>,
+    /// Counts watcher ticks; used to scan processes slower when no optimizer is on.
+    tick_count: u64,
+    /// pid -> (exe name, full path) for rules that need the process path.
+    path_cache: HashMap<u32, (String, Option<String>)>,
+    /// Last running game keys written to `Shared`, to avoid needless locks.
+    last_running: Vec<String>,
 }
 
 enum OptCmd {
-    Set(OptimizerGameId, GameOptimizerSettings),
+    Set(String, GameOptimizerSettings),
     Restore(OptimizerPendingRestore),
+    Scan,
+    SetManual(Vec<ManualGame>),
     Shutdown,
 }
 
@@ -404,12 +484,20 @@ pub struct OptimizerHandle {
 }
 
 impl OptimizerHandle {
-    pub fn set(&self, game: OptimizerGameId, settings: GameOptimizerSettings) {
-        let _ = self.tx.send(OptCmd::Set(game, settings));
+    pub fn set(&self, game: &str, settings: GameOptimizerSettings) {
+        let _ = self.tx.send(OptCmd::Set(game.to_string(), settings));
     }
 
     pub fn restore_pending(&self, record: OptimizerPendingRestore) {
         let _ = self.tx.send(OptCmd::Restore(record));
+    }
+
+    pub fn scan(&self) {
+        let _ = self.tx.send(OptCmd::Scan);
+    }
+
+    pub fn set_manual(&self, games: Vec<ManualGame>) {
+        let _ = self.tx.send(OptCmd::SetManual(games));
     }
 
     pub fn shutdown(&self) {
@@ -427,9 +515,15 @@ pub fn spawn(shared: Arc<Mutex<Shared>>) -> OptimizerHandle {
 
 fn run(shared: Arc<Mutex<Shared>>, rx: Receiver<OptCmd>) {
     let mut th = OptThread {
-        states: OptimizerGameId::ALL.map(OptState::new),
+        states: Vec::new(),
+        manual: Vec::new(),
         shared,
+        tick_count: 0,
+        path_cache: HashMap::new(),
+        last_running: Vec::new(),
     };
+    // Read the installed games once, then watch them.
+    th.rescan(true);
     loop {
         match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(cmd) => {
@@ -456,18 +550,77 @@ impl OptThread {
     /// Returns true when the thread must stop.
     fn handle(&mut self, cmd: OptCmd) -> bool {
         match cmd {
-            OptCmd::Set(game_id, settings) => {
-                self.cmd_set(game_id, settings);
+            OptCmd::Set(game, settings) => {
+                self.cmd_set(&game, settings);
                 false
             }
             OptCmd::Restore(record) => {
                 self.restore_pending(record);
                 false
             }
+            OptCmd::Scan => {
+                self.rescan(false);
+                false
+            }
+            OptCmd::SetManual(games) => {
+                self.manual = games;
+                self.rescan(false);
+                false
+            }
             OptCmd::Shutdown => {
                 self.shutdown();
                 true
             }
+        }
+    }
+
+    /// Scan installed games again and bring the watcher list in line.
+    fn rescan(&mut self, initial: bool) {
+        let installed = installed::scan();
+        let (infos, rules) = build_library(&installed, &self.manual);
+        if let Ok(mut sh) = self.shared.lock() {
+            if sh.games != infos {
+                sh.games = infos;
+            }
+        }
+        // Keep states for keys that still exist, add new games, drop the rest.
+        let mut old = std::mem::take(&mut self.states);
+        let mut kept: Vec<OptState> = Vec::with_capacity(rules.len());
+        let mut removed: Vec<OptState> = Vec::new();
+        for rule in &rules {
+            let found = old.iter().position(|s| s.key == rule.key);
+            match found {
+                Some(pos) => {
+                    let mut state = old.remove(pos);
+                    state.name = rule.name.clone();
+                    state.processes = rule.processes.clone();
+                    state.path_hints = rule.path_hints.clone();
+                    kept.push(state);
+                }
+                None => kept.push(OptState::new(rule)),
+            }
+        }
+        removed.append(&mut old);
+        self.states = kept;
+        for gone in removed {
+            if gone.active {
+                // Put the values back for a game that is no longer in the list.
+                self.states.push(gone);
+                let idx = self.states.len() - 1;
+                self.restore_game(idx);
+                self.states.pop();
+            }
+        }
+        let live: HashSet<String> = self.states.iter().map(|s| s.key.clone()).collect();
+        if let Ok(mut sh) = self.shared.lock() {
+            sh.optimizer.retain(|k, _| live.contains(k));
+            sh.pending.retain(|k, _| live.contains(k));
+        }
+        for i in 0..self.states.len() {
+            self.publish(i);
+        }
+        if !initial {
+            self.tick();
         }
     }
 
@@ -485,10 +638,10 @@ impl OptThread {
         let game_info = if s.active {
             Some(OptimizerGame {
                 pid: s.pid,
-                name: s.name.clone(),
+                name: s.exe_name.clone(),
                 priority_class: s.now_class,
-                priority: noraway_core::optimizer::priority_class_name(s.now_class),
-                original_priority: noraway_core::optimizer::priority_class_name(s.orig_class),
+                priority: priority_class_name(s.now_class),
+                original_priority: priority_class_name(s.orig_class),
                 boosted: s.boosted,
                 thread_changed: s.thread_changed,
                 io_now: if s.io_now >= 0 { Some(s.io_now) } else { None },
@@ -526,7 +679,8 @@ impl OptThread {
             None
         };
         let status = build_optimizer_status(OptimizerStatusInput {
-            game_id: s.game_id,
+            game_key: s.key.clone(),
+            game_name: s.name.clone(),
             settings: s.settings.clone(),
             phase,
             game: game_info,
@@ -537,14 +691,24 @@ impl OptThread {
         });
         let pending = if s.active { s.pending() } else { None };
         if let Ok(mut sh) = self.shared.lock() {
-            sh.optimizer[game] = status;
-            sh.pending[game] = pending;
+            sh.optimizer.insert(s.key.clone(), status);
+            match pending {
+                Some(rec) => {
+                    sh.pending.insert(s.key.clone(), rec);
+                }
+                None => {
+                    sh.pending.remove(&s.key);
+                }
+            }
         }
     }
 
     fn other_lowered(&self, game: usize) -> bool {
-        let other = 1 - game;
-        self.states[other].active && self.states[other].lowered_own
+        // Any other game (not only one other) may still need Noraway lowered.
+        self.states
+            .iter()
+            .enumerate()
+            .any(|(i, s)| i != game && s.active && s.lowered_own)
     }
 
     fn lower_own(&mut self, game: usize) {
@@ -656,8 +820,8 @@ impl OptThread {
                 s.orig_class = prev;
                 (s.want_io, s.want_mem, s.want_own, s.want_power, s.app_pid)
             };
-            let prev_already =
-                prev == 0x100 || prev == 0x80 || (prev == 0x8000 && target == 0x8000);
+            let prev_rank = priority_rank(prev);
+            let prev_already = prev_rank > priority_rank(target) || prev_rank == priority_rank(target);
             if !prev_already {
                 if SetPriorityClass(h, PROCESS_CREATION_FLAGS(target)).is_err() {
                     let code = GetLastError().0;
@@ -743,13 +907,9 @@ impl OptThread {
             let s = &mut self.states[game];
             s.active = true;
             s.pid = pid;
-            s.name = name;
+            s.exe_name = name;
             s.now_class = now_cls;
-            s.boosted = prev_already
-                || now_cls >= target
-                || now_cls == 0x100
-                || now_cls == 0x80
-                || (now_cls == 0x8000 && target == 0x8000);
+            s.boosted = priority_rank(now_cls) >= priority_rank(target) || now_cls == PRIORITY_CLASS_REALTIME;
             s.lowered_own = false;
             s.last_state = 2;
             s.note = None;
@@ -758,8 +918,8 @@ impl OptThread {
             if want_own {
                 self.lower_own(game);
             }
-            // Rocket League only: Windows power plan (system setting, put back on restore).
-            if game == 1 && want_power {
+            // Windows power plan (system setting, put back on restore).
+            if want_power {
                 self.apply_power_plan(game);
             }
         }
@@ -771,10 +931,10 @@ impl OptThread {
         s.last_state = 3;
         s.fail_pid = pid;
         s.fail_code = code;
-        s.fail_tick = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+        s.fail_tick = unsafe { GetTickCount64() };
         s.note = None;
-        if s.name.is_empty() {
-            s.name = name;
+        if s.exe_name.is_empty() {
+            s.exe_name = name;
         }
         self.publish(game);
     }
@@ -787,7 +947,7 @@ impl OptThread {
             let s = &self.states[game];
             (
                 s.pid,
-                s.name.clone(),
+                s.exe_name.clone(),
                 s.tids.clone(),
                 s.io_changed,
                 s.orig_io,
@@ -836,7 +996,7 @@ impl OptThread {
         }
 
         // The power plan is a Windows system setting: put the old plan back even if the game is gone.
-        if game == 1 && plan_changed {
+        if plan_changed {
             if let Err(e) = self.restore_power_plan(game) {
                 restore_failed = true;
                 restore_err = e;
@@ -846,14 +1006,14 @@ impl OptThread {
         self.restore_own(game);
         self.states[game].clear_record();
         if restore_failed {
-            let label = self.states[game].game_id.label();
+            let label = self.states[game].name.clone();
             self.states[game].note = Some(format!(
                 "Windows could not put the {label} priority or power plan back (PID {pid}, error {restore_err})."
             ));
         }
     }
 
-    fn tick_game(&mut self, game: usize, list: &[ProcessEntry]) {
+    fn tick_state(&mut self, game: usize, list: &[ProcessEntry]) {
         if !self.states[game].enabled {
             return;
         }
@@ -866,11 +1026,12 @@ impl OptThread {
             self.publish(game);
             return;
         }
-        let game_id = self.states[game].game_id;
-        if let Some(hit) = match_game_process(game_id, list) {
+        let processes = self.states[game].processes.clone();
+        let hints = self.states[game].path_hints.clone();
+        if let Some(hit) = match_rule_process(&processes, &hints, list) {
             let s = &self.states[game];
             if s.last_state == 3 && s.fail_pid == hit.pid {
-                let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount64() };
+                let now = unsafe { GetTickCount64() };
                 if now.wrapping_sub(s.fail_tick) < 5000 {
                     return;
                 }
@@ -882,45 +1043,118 @@ impl OptThread {
         }
     }
 
-    fn tick(&mut self) {
-        // One process snapshot per tick for all games instead of one per game.
-        let any_enabled = self.states.iter().any(|s| s.enabled);
-        if !any_enabled {
+    /// Fill full exe paths for the processes that need them: shared exe names
+    /// (javaw.exe, hl2.exe) and folder rules. The pid -> path cache keeps this
+    /// cheap: each process is queried once.
+    fn fill_paths(&mut self, list: &mut [ProcessEntry]) {
+        let mut path_names: HashSet<String> = HashSet::new();
+        let mut match_any_path = false;
+        for s in &self.states {
+            if !s.path_hints.is_empty() {
+                for p in &s.processes {
+                    path_names.insert(p.to_lowercase());
+                }
+                if s.enabled && s.processes.is_empty() {
+                    match_any_path = true;
+                }
+            }
+        }
+        if path_names.is_empty() && !match_any_path {
             return;
         }
-        let list = list_processes();
-        for game in 0..GAME_COUNT {
-            self.tick_game(game, &list);
+        for p in list.iter_mut() {
+            let lower = p.name.to_lowercase();
+            let need = path_names.contains(&lower) || (match_any_path && !is_system_exe(&lower));
+            if !need {
+                continue;
+            }
+            let cached = match self.path_cache.get(&p.pid) {
+                Some((name, path)) if name.eq_ignore_ascii_case(&lower) => Some(path.clone()),
+                _ => None,
+            };
+            let path = match cached {
+                Some(path) => path,
+                None => {
+                    let path = process_path(p.pid);
+                    if self.path_cache.len() > 6000 {
+                        self.path_cache.clear();
+                    }
+                    self.path_cache.insert(p.pid, (lower.clone(), path.clone()));
+                    path
+                }
+            };
+            p.path = path;
         }
     }
 
-    fn cmd_set(&mut self, game_id: OptimizerGameId, settings: GameOptimizerSettings) {
-        let game = game_id.index();
-        if self.states[game].active {
-            self.restore_game(game);
+    fn tick(&mut self) {
+        // One process snapshot per tick for all games instead of one per game.
+        // The same scan keeps `running_games` fresh for auto game profiles and
+        // the session log. With no optimizer on, twice a second is enough.
+        let any_enabled = self.states.iter().any(|s| s.enabled);
+        self.tick_count = self.tick_count.wrapping_add(1);
+        if !any_enabled && self.tick_count % 5 != 0 {
+            return;
+        }
+        let mut list = list_processes();
+        self.fill_paths(&mut list);
+        if self.tick_count % 600 == 0 {
+            let live: HashSet<u32> = list.iter().map(|p| p.pid).collect();
+            self.path_cache.retain(|pid, _| live.contains(pid));
+        }
+        let mut running: Vec<String> = Vec::new();
+        for s in &self.states {
+            if match_rule_process(&s.processes, &s.path_hints, &list).is_some() {
+                running.push(s.key.clone());
+            }
+        }
+        if running != self.last_running {
+            self.last_running = running.clone();
+            if let Ok(mut sh) = self.shared.lock() {
+                sh.running_games = running;
+            }
+        }
+        for game in 0..self.states.len() {
+            if self.states[game].enabled {
+                self.tick_state(game, &list);
+            }
+        }
+    }
+
+    fn cmd_set(&mut self, game: &str, settings: GameOptimizerSettings) {
+        let Some(idx) = self.states.iter().position(|s| s.key == game) else {
+            return;
+        };
+        if self.states[idx].active {
+            self.restore_game(idx);
         }
         let enabled = settings.enabled;
-        let s = &mut self.states[game];
-        s.enabled = enabled;
-        s.target_class = target_priority_class(settings.priority);
-        s.want_io = settings.io_memory;
-        s.want_mem = settings.io_memory;
-        s.want_own = settings.lower_noraway;
-        s.want_power = game_id == OptimizerGameId::RocketLeague && settings.power_plan;
-        s.app_pid = std::process::id();
-        s.settings = settings;
-        s.fail_pid = 0;
-        s.fail_code = 0;
-        s.fail_tick = 0;
-        s.last_state = 0;
-        s.note = None;
-        let list = if enabled { list_processes() } else { Vec::new() };
-        self.tick_game(game, &list);
-        self.publish(game);
+        {
+            let s = &mut self.states[idx];
+            s.enabled = enabled;
+            s.target_class = target_priority_class(settings.priority);
+            s.want_io = settings.io_memory;
+            s.want_mem = settings.io_memory;
+            s.want_own = settings.lower_noraway;
+            s.want_power = settings.power_plan;
+            s.app_pid = std::process::id();
+            s.settings = settings;
+            s.fail_pid = 0;
+            s.fail_code = 0;
+            s.fail_tick = 0;
+            s.last_state = 0;
+            s.note = None;
+        }
+        let mut list = if enabled { list_processes() } else { Vec::new() };
+        if enabled {
+            self.fill_paths(&mut list);
+        }
+        self.tick_state(idx, &list);
+        self.publish(idx);
     }
 
     fn shutdown(&mut self) {
-        for game in 0..GAME_COUNT {
+        for game in 0..self.states.len() {
             self.states[game].enabled = false;
             if self.states[game].active {
                 self.restore_game(game);
@@ -932,12 +1166,11 @@ impl OptThread {
 
     /// Crash recovery: restore values written to the state file by a previous run.
     fn restore_pending(&mut self, rec: OptimizerPendingRestore) {
-        let game = rec.game.map(|g| g.index()).unwrap_or(0);
-        let game_id = self.states[game].game_id;
+        let key = rec.game.clone().unwrap_or_default();
         let mut failed = false;
         let mut err = 0u32;
 
-        if game_id == OptimizerGameId::RocketLeague && rec.power_plan_changed {
+        if rec.power_plan_changed {
             let hex = normalize_plan_guid(&rec.original_power_plan);
             match hex_to_guid(&hex) {
                 Some(g) => {
@@ -974,14 +1207,16 @@ impl OptThread {
                 }
             }
         }
-        if failed {
-            let label = game_id.label();
-            self.states[game].note = Some(format!(
-                "Windows could not put the {label} priority or power plan back after the last run (error {err})."
-            ));
-        } else {
-            self.states[game].note = None;
+        if let Some(i) = self.states.iter().position(|s| s.key == key) {
+            if failed {
+                let label = self.states[i].name.clone();
+                self.states[i].note = Some(format!(
+                    "Windows could not put the {label} priority or power plan back after the last run (error {err})."
+                ));
+            } else {
+                self.states[i].note = None;
+            }
+            self.publish(i);
         }
-        self.publish(game);
     }
 }

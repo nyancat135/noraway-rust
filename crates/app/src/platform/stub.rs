@@ -1,35 +1,28 @@
-//! Non-Windows stub. It runs the macro engine with a sink that only records
-//! actions, so the UI can be looked at and edited, but nothing reaches the OS.
+//! Non-Windows stub. It runs the engine thread with a bridge that changes
+//! nothing in the OS, so the UI can be looked at.
 
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use noraway_core::engine::EmittedAction;
 use noraway_core::types::*;
 
-use crate::runtime::{
-    Command, OverlayControl, PlatformBridge, Runtime, Shared, engine_loop, make_runtime,
-};
+use crate::runtime::{Command, OverlayControl, PlatformBridge, Runtime, Shared, engine_loop, make_runtime};
 
 struct StubOverlay;
 
 impl OverlayControl for StubOverlay {
-    fn set_overlay(&self, _enabled: bool, _config: &CrosshairConfig) {}
+    fn set_overlay(&self, _enabled: bool, _config: &CrosshairConfig, _monitor: u32) {}
 }
 
 struct StubBridge {
-    speed: SpeedStatus,
+    shared: Arc<Mutex<Shared>>,
 }
 
 impl PlatformBridge for StubBridge {
-    fn send_action(&mut self, action: &EmittedAction) {
-        eprintln!("[stub] would send {action:?}");
-    }
-
     fn apply_speed(&mut self, optimize: bool, _shared: &Arc<Mutex<Shared>>) -> SpeedStatus {
         // Be honest: the timer, priority and filter settings are Windows only.
-        self.speed = SpeedStatus {
+        SpeedStatus {
             optimized: optimize,
             applied: false,
             timer_period_ms: None,
@@ -37,15 +30,23 @@ impl PlatformBridge for StubBridge {
             priority: if optimize { "High".to_string() } else { "Normal".to_string() },
             filter_ms: if optimize { FILTER_OPTIMIZED_MS } else { FILTER_SAVED_MS },
             note: "Windows only. Nothing was applied on this system.".to_string(),
-        };
-        self.speed.clone()
+        }
     }
 
-    fn set_optimizer(&mut self, _game: OptimizerGameId, _settings: GameOptimizerSettings) {}
+    fn set_optimizer(&mut self, _game: &str, _settings: GameOptimizerSettings) {}
 
     fn restore_pending(&mut self, _record: OptimizerPendingRestore) {}
 
+    fn set_manual_games(&mut self, games: Vec<noraway_core::games::ManualGame>) {
+        let (infos, _) = noraway_core::games::build_library(&[], &games);
+        if let Ok(mut s) = self.shared.lock() {
+            s.games = infos;
+        }
+    }
+
     fn reset_stats(&mut self) {}
+
+    fn reset_tests(&mut self) {}
 
     fn shutdown(&mut self) {}
 }
@@ -58,8 +59,9 @@ pub fn start_runtime() -> Runtime {
     }
     let (tx, rx) = channel();
     let shared_thread = shared.clone();
+    let shared_bridge = shared.clone();
     thread::spawn(move || {
-        let bridge = Box::new(StubBridge { speed: SpeedStatus::default() });
+        let bridge = Box::new(StubBridge { shared: shared_bridge });
         engine_loop(bridge, shared_thread, rx);
     });
     let _ = Command::ResetStats;

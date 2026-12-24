@@ -4,183 +4,29 @@
 
 use serde::{Deserialize, Serialize};
 
-// ---------- layouts and tabs ----------
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum LayoutId {
-    Keyboard,
-    Playstation,
-    Xbox,
-    Switch,
-}
-
-impl LayoutId {
-    pub const ALL: [LayoutId; 4] = [
-        LayoutId::Keyboard,
-        LayoutId::Playstation,
-        LayoutId::Xbox,
-        LayoutId::Switch,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            LayoutId::Keyboard => "Keyboard",
-            LayoutId::Playstation => "PlayStation",
-            LayoutId::Xbox => "Xbox",
-            LayoutId::Switch => "Switch",
-        }
-    }
-}
+// ---------- controller tabs and buttons ----------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
-pub enum BindTab {
-    #[default]
-    Keyboard,
+pub enum PadTab {
     Playstation,
+    #[default]
     Xbox,
     Switch,
     All,
 }
 
-impl BindTab {
-    pub const ALL: [BindTab; 5] = [
-        BindTab::Keyboard,
-        BindTab::Playstation,
-        BindTab::Xbox,
-        BindTab::Switch,
-        BindTab::All,
-    ];
+impl PadTab {
+    pub const ALL: [PadTab; 4] = [PadTab::Playstation, PadTab::Xbox, PadTab::Switch, PadTab::All];
 
     pub fn label(self) -> &'static str {
         match self {
-            BindTab::Keyboard => "Keyboard",
-            BindTab::Playstation => "PlayStation",
-            BindTab::Xbox => "Xbox",
-            BindTab::Switch => "Switch",
-            BindTab::All => "All binds",
+            PadTab::Playstation => "PlayStation",
+            PadTab::Xbox => "Xbox",
+            PadTab::Switch => "Switch",
+            PadTab::All => "All",
         }
     }
-
-    pub fn layout(self) -> Option<LayoutId> {
-        match self {
-            BindTab::Keyboard => Some(LayoutId::Keyboard),
-            BindTab::Playstation => Some(LayoutId::Playstation),
-            BindTab::Xbox => Some(LayoutId::Xbox),
-            BindTab::Switch => Some(LayoutId::Switch),
-            BindTab::All => None,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum GameSlotId {
-    Edit,
-    Select,
-    Confirm,
-}
-
-impl GameSlotId {
-    pub const ALL: [GameSlotId; 3] = [GameSlotId::Edit, GameSlotId::Select, GameSlotId::Confirm];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            GameSlotId::Edit => "EDIT",
-            GameSlotId::Select => "SELECT",
-            GameSlotId::Confirm => "CONFIRM",
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct SlotButtons {
-    pub edit: String,
-    pub select: String,
-    pub confirm: String,
-}
-
-impl SlotButtons {
-    pub fn new(edit: &str, select: &str, confirm: &str) -> Self {
-        Self {
-            edit: edit.to_string(),
-            select: select.to_string(),
-            confirm: confirm.to_string(),
-        }
-    }
-
-    pub fn get(&self, slot: GameSlotId) -> &str {
-        match slot {
-            GameSlotId::Edit => &self.edit,
-            GameSlotId::Select => &self.select,
-            GameSlotId::Confirm => &self.confirm,
-        }
-    }
-
-    pub fn set(&mut self, slot: GameSlotId, value: String) {
-        match slot {
-            GameSlotId::Edit => self.edit = value,
-            GameSlotId::Select => self.select = value,
-            GameSlotId::Confirm => self.confirm = value,
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct GameButtons {
-    pub keyboard: SlotButtons,
-    pub playstation: SlotButtons,
-    pub xbox: SlotButtons,
-    pub switch: SlotButtons,
-}
-
-impl GameButtons {
-    pub fn for_layout(&self, layout: LayoutId) -> &SlotButtons {
-        match layout {
-            LayoutId::Keyboard => &self.keyboard,
-            LayoutId::Playstation => &self.playstation,
-            LayoutId::Xbox => &self.xbox,
-            LayoutId::Switch => &self.switch,
-        }
-    }
-
-    pub fn for_layout_mut(&mut self, layout: LayoutId) -> &mut SlotButtons {
-        match layout {
-            LayoutId::Keyboard => &mut self.keyboard,
-            LayoutId::Playstation => &mut self.playstation,
-            LayoutId::Xbox => &mut self.xbox,
-            LayoutId::Switch => &mut self.switch,
-        }
-    }
-}
-
-// ---------- macro actions ----------
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum MacroMouseButton {
-    #[default]
-    Left,
-    Right,
-    Middle,
-    X1,
-    X2,
-    WheelUp,
-    WheelDown,
-}
-
-impl MacroMouseButton {
-    pub const ALL: [MacroMouseButton; 7] = [
-        MacroMouseButton::Left,
-        MacroMouseButton::Right,
-        MacroMouseButton::Middle,
-        MacroMouseButton::X1,
-        MacroMouseButton::X2,
-        MacroMouseButton::WheelUp,
-        MacroMouseButton::WheelDown,
-    ];
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -249,197 +95,6 @@ impl PadButton {
     pub fn from_key(key: &str) -> Option<PadButton> {
         PadButton::ALL.into_iter().find(|b| b.key() == key)
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "lowercase")]
-pub enum MacroAction {
-    Key {
-        id: String,
-        key: String,
-        down: bool,
-    },
-    Mouse {
-        id: String,
-        button: MacroMouseButton,
-        down: bool,
-    },
-    Move {
-        id: String,
-        dx: i32,
-        dy: i32,
-    },
-    Pad {
-        id: String,
-        button: PadButton,
-        #[serde(default)]
-        key: String,
-        down: bool,
-    },
-    Delay {
-        id: String,
-        ms: u32,
-    },
-}
-
-impl MacroAction {
-    pub fn id(&self) -> &str {
-        match self {
-            MacroAction::Key { id, .. }
-            | MacroAction::Mouse { id, .. }
-            | MacroAction::Move { id, .. }
-            | MacroAction::Pad { id, .. }
-            | MacroAction::Delay { id, .. } => id,
-        }
-    }
-
-    pub fn is_delay(&self) -> bool {
-        matches!(self, MacroAction::Delay { .. })
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct Sequence {
-    pub id: String,
-    #[serde(default)]
-    pub name: String,
-    #[serde(default)]
-    pub actions: Vec<MacroAction>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum PlaybackMode {
-    #[default]
-    Tap,
-    Hold,
-    Toggle,
-}
-
-impl PlaybackMode {
-    pub const ALL: [PlaybackMode; 3] = [PlaybackMode::Tap, PlaybackMode::Hold, PlaybackMode::Toggle];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            PlaybackMode::Tap => "Tap",
-            PlaybackMode::Hold => "Hold",
-            PlaybackMode::Toggle => "Toggle",
-        }
-    }
-
-    pub fn hint(self) -> &'static str {
-        match self {
-            PlaybackMode::Tap => {
-                "Tap: runs one time per press. With Confirm on release it runs when you let go."
-            }
-            PlaybackMode::Hold => {
-                "Hold: repeats while you hold the trigger. With Hold until release, keys stay down while you hold and go up when you let go."
-            }
-            PlaybackMode::Toggle => "Toggle: press to start repeating, press again to stop.",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum TriggerKind {
-    #[default]
-    Key,
-    Mouse,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
-pub struct PresetTrigger {
-    #[serde(default)]
-    pub kind: TriggerKind,
-    #[serde(default)]
-    pub code: String,
-}
-
-impl PresetTrigger {
-    pub fn key(code: &str) -> Self {
-        Self {
-            kind: TriggerKind::Key,
-            code: code.to_string(),
-        }
-    }
-
-    pub fn mouse(code: &str) -> Self {
-        Self {
-            kind: TriggerKind::Mouse,
-            code: code.to_string(),
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Preset {
-    pub id: String,
-    pub name: String,
-    #[serde(default = "yes")]
-    pub enabled: bool,
-    #[serde(default)]
-    pub include_in_playback: bool,
-    #[serde(default)]
-    pub trigger: PresetTrigger,
-    #[serde(default)]
-    pub playback: PlaybackMode,
-    #[serde(default = "five")]
-    pub button_hold_ms: u32,
-    #[serde(default = "five")]
-    pub repeat_gap_ms: u32,
-    /// How many times a Tap preset runs for one trigger press. 0 or 1 = once.
-    #[serde(default)]
-    pub repeat_count: u32,
-    #[serde(default)]
-    pub confirm_on_release: bool,
-    /// Hold mode that keeps keys down while the trigger is held.
-    /// Press = run the sequence and keep every pressed key down.
-    /// Release = send the matching releases in reverse order and stop.
-    #[serde(default)]
-    pub hold_until_release: bool,
-    pub sequence_id: String,
-    #[serde(default)]
-    pub game_buttons: GameButtons,
-}
-
-fn yes() -> bool {
-    true
-}
-fn five() -> u32 {
-    5
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum ControllerBindingMode {
-    #[default]
-    Once,
-    Repeat,
-}
-
-impl ControllerBindingMode {
-    pub fn label(self) -> &'static str {
-        match self {
-            ControllerBindingMode::Once => "Once",
-            ControllerBindingMode::Repeat => "Repeat",
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ControllerBinding {
-    pub id: String,
-    pub button: PadButton,
-    #[serde(default)]
-    pub name: String,
-    #[serde(default)]
-    pub playback: ControllerBindingMode,
-    #[serde(default)]
-    pub repeat_gap_ms: u32,
-    pub sequence_id: String,
 }
 
 // ---------- crosshair ----------
@@ -522,35 +177,25 @@ pub struct CrosshairState {
     pub custom: CrosshairConfig,
     #[serde(default)]
     pub preview: CrosshairPreviewMode,
+    /// Which screen shows the overlay: 0 = primary screen, 1 = second screen, ...
+    #[serde(default)]
+    pub overlay_monitor: u32,
+    /// Key that hides or shows the overlay in game (empty = off).
+    #[serde(default = "default_overlay_hotkey")]
+    pub overlay_hotkey: String,
+}
+
+fn default_overlay_hotkey() -> String {
+    "F8".to_string()
 }
 
 // ---------- mouse ----------
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum MouseMode {
-    Performance,
-    #[default]
-    Macros,
-}
-
-impl MouseMode {
-    pub fn label(self) -> &'static str {
-        match self {
-            MouseMode::Performance => "Performance",
-            MouseMode::Macros => "Macros",
-        }
-    }
-}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MouseSettings {
     pub device_name: String,
     pub requested_rate_hz: u32,
-    pub raw_button_input: bool,
-    #[serde(default)]
-    pub mode: MouseMode,
 }
 
 // ---------- optimizer ----------
@@ -572,136 +217,60 @@ impl OptimizerPriority {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum OptimizerGameId {
-    Fortnite,
-    RocketLeague,
-    Valorant,
-    Cs2,
-    Apex,
-}
-
-impl OptimizerGameId {
-    pub const ALL: [OptimizerGameId; 5] = [
-        OptimizerGameId::Fortnite,
-        OptimizerGameId::RocketLeague,
-        OptimizerGameId::Valorant,
-        OptimizerGameId::Cs2,
-        OptimizerGameId::Apex,
-    ];
-
-    pub fn index(self) -> usize {
-        match self {
-            OptimizerGameId::Fortnite => 0,
-            OptimizerGameId::RocketLeague => 1,
-            OptimizerGameId::Valorant => 2,
-            OptimizerGameId::Cs2 => 3,
-            OptimizerGameId::Apex => 4,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            OptimizerGameId::Fortnite => "Fortnite",
-            OptimizerGameId::RocketLeague => "Rocket League",
-            OptimizerGameId::Valorant => "Valorant",
-            OptimizerGameId::Cs2 => "CS2",
-            OptimizerGameId::Apex => "Apex",
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FortniteOptimizerSettings {
-    #[serde(default)]
-    pub enabled: bool,
-    #[serde(default)]
-    pub priority: OptimizerPriority,
-    #[serde(default = "yes")]
-    pub io_memory: bool,
-    #[serde(default = "yes")]
-    pub lower_noraway: bool,
-}
-
-impl Default for FortniteOptimizerSettings {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            priority: OptimizerPriority::High,
-            io_memory: true,
-            lower_noraway: true,
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RocketLeagueOptimizerSettings {
-    #[serde(default)]
-    pub enabled: bool,
-    #[serde(default)]
-    pub priority: OptimizerPriority,
-    #[serde(default = "yes")]
-    pub io_memory: bool,
-    #[serde(default = "yes")]
-    pub lower_noraway: bool,
-    #[serde(default)]
-    pub power_plan: bool,
-}
-
-impl Default for RocketLeagueOptimizerSettings {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            priority: OptimizerPriority::High,
-            io_memory: true,
-            lower_noraway: true,
-            power_plan: false,
-        }
-    }
-}
-
-/// Settings of one game in a shape both games can share (`power_plan` is Rocket League only).
-#[derive(Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase", default)]
 pub struct GameOptimizerSettings {
     pub enabled: bool,
     pub priority: OptimizerPriority,
     pub io_memory: bool,
     pub lower_noraway: bool,
+    /// Also switch Windows to the High performance power plan while the game runs.
     pub power_plan: bool,
 }
 
-impl From<&FortniteOptimizerSettings> for GameOptimizerSettings {
-    fn from(s: &FortniteOptimizerSettings) -> Self {
+impl Default for GameOptimizerSettings {
+    /// A game with no saved settings is optimized while it runs.
+    fn default() -> Self {
         Self {
-            enabled: s.enabled,
-            priority: s.priority,
-            io_memory: s.io_memory,
-            lower_noraway: s.lower_noraway,
+            enabled: true,
+            priority: OptimizerPriority::High,
+            io_memory: true,
+            lower_noraway: true,
             power_plan: false,
         }
     }
 }
 
-impl From<&RocketLeagueOptimizerSettings> for GameOptimizerSettings {
-    fn from(s: &RocketLeagueOptimizerSettings) -> Self {
+impl GameOptimizerSettings {
+    /// The default values with the optimizer switched off.
+    pub fn off() -> Self {
         Self {
-            enabled: s.enabled,
-            priority: s.priority,
-            io_memory: s.io_memory,
-            lower_noraway: s.lower_noraway,
-            power_plan: s.power_plan,
+            enabled: false,
+            ..Self::default()
         }
     }
+}
+
+/// One game shown on the Optimizer screen: a catalog game or one found installed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GameInfo {
+    pub key: String,
+    pub name: String,
+    /// Common games are listed first.
+    pub common: bool,
+    /// True for a built-in catalog game.
+    pub builtin: bool,
+    /// True for a game added by hand on the Optimizer screen.
+    pub manual: bool,
+    /// Where the game was found on this PC (for example "Steam"). None = not found.
+    pub installed: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct OptimizerPendingRestore {
     #[serde(default)]
-    pub game: Option<OptimizerGameId>,
+    pub game: Option<String>,
     pub pid: u32,
     #[serde(default)]
     pub name: String,
@@ -769,7 +338,8 @@ pub struct OptimizerActionItem {
 /// What the Optimizer screen shows for one game.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OptimizerStatus {
-    pub game_id: OptimizerGameId,
+    pub game_key: String,
+    pub game_name: String,
     pub phase: OptimizerPhase,
     pub enabled: bool,
     pub active: bool,
@@ -788,19 +358,19 @@ pub struct OptimizerStatus {
 // ---------- UI state ----------
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct UiState {
-    pub selected_preset_id: String,
-    #[serde(default)]
-    pub bind_tab: BindTab,
-    #[serde(default = "xbox_tab")]
-    pub controller_tab: BindTab,
-    #[serde(default)]
+    pub controller_tab: PadTab,
     pub controller_button: PadButton,
 }
 
-fn xbox_tab() -> BindTab {
-    BindTab::Xbox
+impl Default for UiState {
+    fn default() -> Self {
+        Self {
+            controller_tab: PadTab::Xbox,
+            controller_button: PadButton::A,
+        }
+    }
 }
 
 /// Tray icon and Windows start-up settings.
@@ -866,38 +436,32 @@ pub struct PersistedState {
     pub profile_name: String,
     /// false = the start screen is showing
     pub started: bool,
-    pub macros_enabled: bool,
-    pub presets: Vec<Preset>,
-    pub sequences: Vec<Sequence>,
-    pub controller_bindings: Vec<ControllerBinding>,
     pub mouse: MouseSettings,
     pub crosshair: CrosshairState,
     /// true = the user pressed Optimize (app-side speed profile is on)
     pub optimize: bool,
-    pub optimizer: FortniteOptimizerSettings,
-    /// Set while a Fortnite boost is active; restored on the next start after a crash
-    pub optimizer_pending_restore: Option<OptimizerPendingRestore>,
-    pub rocket_league_optimizer: RocketLeagueOptimizerSettings,
-    /// Set while a Rocket League boost is active; restored on the next start after a crash
-    pub rocket_league_pending_restore: Option<OptimizerPendingRestore>,
-    /// Priority-only cards for the newer games (same shape as Fortnite: no power plan).
-    pub optimizer_valorant: FortniteOptimizerSettings,
-    pub optimizer_valorant_pending_restore: Option<OptimizerPendingRestore>,
-    pub optimizer_cs2: FortniteOptimizerSettings,
-    pub optimizer_cs2_pending_restore: Option<OptimizerPendingRestore>,
-    pub optimizer_apex: FortniteOptimizerSettings,
-    pub optimizer_apex_pending_restore: Option<OptimizerPendingRestore>,
+    /// Per-game optimizer switches, keyed by game key. A game with no entry
+    /// uses the default: optimized while it runs.
+    pub optimizer_games: std::collections::BTreeMap<String, GameOptimizerSettings>,
+    /// Crash-recovery records for active boosts, keyed by game key.
+    pub optimizer_pending: std::collections::BTreeMap<String, OptimizerPendingRestore>,
+    /// Games added by hand on the Optimizer screen (name, exe and folder).
+    pub manual_games: Vec<crate::games::ManualGame>,
     pub ui: UiState,
     /// UI colour style and the animation switch.
     pub theme: crate::theme::ThemeState,
-    /// Named game profiles: saved sets of macros, crosshair and optimizer settings.
+    /// Named game profiles: saved sets of crosshair and optimizer settings.
     pub profiles: Vec<crate::profiles::Profile>,
     /// The profile loaded or saved most recently (empty when none).
     pub active_profile_id: String,
     /// Tray icon and Windows start-up settings.
     pub tray: TraySettings,
-    /// Key that turns macros on and off (empty = no toggle key). F10 always stops all macros.
-    pub toggle_hotkey: String,
+    /// Load the profile mapped to a game when that game starts (Windows).
+    pub auto_profiles: bool,
+    /// Optimizer game key -> saved profile id. No entry = the game is not mapped.
+    pub game_profiles: std::collections::BTreeMap<String, String>,
+    /// Session log: time in each game, optimizer time, boosts and peak rate.
+    pub session_log: Vec<crate::session::GameSession>,
     /// True after the first-run tour was finished or skipped.
     pub first_run_tour_done: bool,
     /// When the app checks GitHub Releases by itself.
@@ -908,90 +472,41 @@ pub struct PersistedState {
 
 impl Default for PersistedState {
     fn default() -> Self {
-        crate::presets::create_default_state()
+        crate::defaults::create_default_state()
     }
 }
 
 impl PersistedState {
-    /// The live optimizer switches for one game, in the shape all games share.
-    pub fn optimizer_for(&self, game: OptimizerGameId) -> GameOptimizerSettings {
-        match game {
-            OptimizerGameId::Fortnite => GameOptimizerSettings::from(&self.optimizer),
-            OptimizerGameId::RocketLeague => GameOptimizerSettings::from(&self.rocket_league_optimizer),
-            OptimizerGameId::Valorant => GameOptimizerSettings::from(&self.optimizer_valorant),
-            OptimizerGameId::Cs2 => GameOptimizerSettings::from(&self.optimizer_cs2),
-            OptimizerGameId::Apex => GameOptimizerSettings::from(&self.optimizer_apex),
-        }
+    /// Live optimizer switches for one game. A game with no saved entry gets
+    /// the default: the optimizer is on for it.
+    pub fn optimizer_for(&self, game: &str) -> GameOptimizerSettings {
+        self.optimizer_games.get(game).cloned().unwrap_or_default()
     }
 
-    /// Write optimizer switches back for one game. Only Rocket League keeps the
-    /// power plan flag; the other games are priority-only.
-    pub fn set_optimizer_for(&mut self, game: OptimizerGameId, g: GameOptimizerSettings) {
-        match game {
-            OptimizerGameId::Fortnite => {
-                self.optimizer = FortniteOptimizerSettings {
-                    enabled: g.enabled,
-                    priority: g.priority,
-                    io_memory: g.io_memory,
-                    lower_noraway: g.lower_noraway,
-                };
-            }
-            OptimizerGameId::RocketLeague => {
-                self.rocket_league_optimizer = RocketLeagueOptimizerSettings {
-                    enabled: g.enabled,
-                    priority: g.priority,
-                    io_memory: g.io_memory,
-                    lower_noraway: g.lower_noraway,
-                    power_plan: g.power_plan,
-                };
-            }
-            OptimizerGameId::Valorant => {
-                self.optimizer_valorant = FortniteOptimizerSettings {
-                    enabled: g.enabled,
-                    priority: g.priority,
-                    io_memory: g.io_memory,
-                    lower_noraway: g.lower_noraway,
-                };
-            }
-            OptimizerGameId::Cs2 => {
-                self.optimizer_cs2 = FortniteOptimizerSettings {
-                    enabled: g.enabled,
-                    priority: g.priority,
-                    io_memory: g.io_memory,
-                    lower_noraway: g.lower_noraway,
-                };
-            }
-            OptimizerGameId::Apex => {
-                self.optimizer_apex = FortniteOptimizerSettings {
-                    enabled: g.enabled,
-                    priority: g.priority,
-                    io_memory: g.io_memory,
-                    lower_noraway: g.lower_noraway,
-                };
-            }
+    /// Store optimizer switches for one game.
+    pub fn set_optimizer_for(&mut self, game: &str, g: GameOptimizerSettings) {
+        if crate::games::valid_key(game) {
+            self.optimizer_games.insert(game.to_string(), g);
         }
     }
 
     /// Pending crash-recovery record for one game (only when a PID is set).
-    pub fn pending_restore_for(&self, game: OptimizerGameId) -> Option<OptimizerPendingRestore> {
-        let rec = match game {
-            OptimizerGameId::Fortnite => self.optimizer_pending_restore.clone(),
-            OptimizerGameId::RocketLeague => self.rocket_league_pending_restore.clone(),
-            OptimizerGameId::Valorant => self.optimizer_valorant_pending_restore.clone(),
-            OptimizerGameId::Cs2 => self.optimizer_cs2_pending_restore.clone(),
-            OptimizerGameId::Apex => self.optimizer_apex_pending_restore.clone(),
-        };
-        rec.filter(|r| r.pid > 0)
+    pub fn pending_restore_for(&self, game: &str) -> Option<OptimizerPendingRestore> {
+        self.optimizer_pending.get(game).filter(|r| r.pid > 0).cloned()
     }
 
     /// Store or clear the pending crash-recovery record for one game.
-    pub fn set_pending_restore_for(&mut self, game: OptimizerGameId, rec: Option<OptimizerPendingRestore>) {
-        match game {
-            OptimizerGameId::Fortnite => self.optimizer_pending_restore = rec,
-            OptimizerGameId::RocketLeague => self.rocket_league_pending_restore = rec,
-            OptimizerGameId::Valorant => self.optimizer_valorant_pending_restore = rec,
-            OptimizerGameId::Cs2 => self.optimizer_cs2_pending_restore = rec,
-            OptimizerGameId::Apex => self.optimizer_apex_pending_restore = rec,
+    pub fn set_pending_restore_for(&mut self, game: &str, rec: Option<OptimizerPendingRestore>) {
+        if !crate::games::valid_key(game) {
+            return;
+        }
+        match rec {
+            Some(r) if r.pid > 0 => {
+                self.optimizer_pending.insert(game.to_string(), r);
+            }
+            _ => {
+                self.optimizer_pending.remove(game);
+            }
         }
     }
 }

@@ -1,11 +1,13 @@
-//! Named game profiles. A profile is a saved set of macros, controller
-//! bindings, crosshair and optimizer switches. One click loads it, so each
-//! game can keep its own setup.
+//! Named game profiles. A profile is a saved set of crosshair and optimizer
+//! settings. One click loads it, so each game can keep its own setup.
+
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::presets::uid;
+use crate::defaults::uid;
+use crate::games;
 use crate::types::*;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -13,23 +15,10 @@ use crate::types::*;
 pub struct Profile {
     pub id: String,
     pub name: String,
-    #[serde(default)]
-    pub presets: Vec<Preset>,
-    #[serde(default)]
-    pub sequences: Vec<Sequence>,
-    #[serde(default)]
-    pub controller_bindings: Vec<ControllerBinding>,
     pub crosshair: CrosshairState,
+    /// Optimizer switches per game key. Games without an entry use the default (on).
     #[serde(default)]
-    pub optimizer: FortniteOptimizerSettings,
-    #[serde(default)]
-    pub rocket_league_optimizer: RocketLeagueOptimizerSettings,
-    #[serde(default)]
-    pub optimizer_valorant: FortniteOptimizerSettings,
-    #[serde(default)]
-    pub optimizer_cs2: FortniteOptimizerSettings,
-    #[serde(default)]
-    pub optimizer_apex: FortniteOptimizerSettings,
+    pub optimizers: BTreeMap<String, GameOptimizerSettings>,
 }
 
 fn clean_name(name: &str) -> String {
@@ -42,38 +31,54 @@ fn clean_name(name: &str) -> String {
     }
 }
 
+/// The part of the live state a profile holds: crosshair and optimizer
+/// switches. Used for saved profiles and for the snapshot that auto game
+/// profiles put back after a game closes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GameSetup {
+    pub crosshair: CrosshairState,
+    pub optimizers: BTreeMap<String, GameOptimizerSettings>,
+}
+
+impl GameSetup {
+    /// Snapshot the current live settings.
+    pub fn capture(state: &PersistedState) -> Self {
+        Self {
+            crosshair: state.crosshair.clone(),
+            optimizers: state.optimizer_games.clone(),
+        }
+    }
+
+    /// Put these settings into the live state. Does not change the active profile id.
+    pub fn apply(&self, state: &mut PersistedState) {
+        state.crosshair = self.crosshair.clone();
+        state.optimizer_games = self.optimizers.clone();
+    }
+}
+
 impl Profile {
     /// Take a snapshot of the current settings under the given name.
     pub fn from_state(state: &PersistedState, name: &str) -> Self {
+        let s = GameSetup::capture(state);
         Self {
             id: uid("profile"),
             name: clean_name(name),
-            presets: state.presets.clone(),
-            sequences: state.sequences.clone(),
-            controller_bindings: state.controller_bindings.clone(),
-            crosshair: state.crosshair.clone(),
-            optimizer: state.optimizer.clone(),
-            rocket_league_optimizer: state.rocket_league_optimizer.clone(),
-            optimizer_valorant: state.optimizer_valorant.clone(),
-            optimizer_cs2: state.optimizer_cs2.clone(),
-            optimizer_apex: state.optimizer_apex.clone(),
+            crosshair: s.crosshair,
+            optimizers: s.optimizers,
+        }
+    }
+
+    /// The settings this profile holds, in the shape auto game profiles use.
+    pub fn setup(&self) -> GameSetup {
+        GameSetup {
+            crosshair: self.crosshair.clone(),
+            optimizers: self.optimizers.clone(),
         }
     }
 
     /// Put this profile's settings into the live state and mark it active.
     pub fn apply(&self, state: &mut PersistedState) {
-        state.presets = self.presets.clone();
-        state.sequences = self.sequences.clone();
-        state.controller_bindings = self.controller_bindings.clone();
-        state.crosshair = self.crosshair.clone();
-        state.optimizer = self.optimizer.clone();
-        state.rocket_league_optimizer = self.rocket_league_optimizer.clone();
-        state.optimizer_valorant = self.optimizer_valorant.clone();
-        state.optimizer_cs2 = self.optimizer_cs2.clone();
-        state.optimizer_apex = self.optimizer_apex.clone();
-        if !state.presets.iter().any(|p| p.id == state.ui.selected_preset_id) {
-            state.ui.selected_preset_id = state.presets.first().map(|p| p.id.clone()).unwrap_or_default();
-        }
+        self.setup().apply(state);
         state.active_profile_id = self.id.clone();
     }
 }
@@ -118,6 +123,8 @@ pub fn delete_profile(state: &mut PersistedState, id: &str) -> bool {
     if state.active_profile_id == id {
         state.active_profile_id.clear();
     }
+    // A game mapped to this profile goes back to "not mapped".
+    state.game_profiles.retain(|_, pid| pid != id);
     true
 }
 
@@ -130,31 +137,38 @@ pub fn active_profile_name(state: &PersistedState) -> Option<&str> {
         .map(|p| p.name.as_str())
 }
 
-/// Short line for the profile list: preset count and optimizer switches.
+/// Short line for the profile list: optimizer switches and crosshair state.
 pub fn profile_summary(profile: &Profile) -> String {
-    let mut parts = vec![format!("{} presets", profile.presets.len())];
-    if profile.optimizer.enabled {
-        parts.push("Fortnite optimizer on".to_string());
+    let mut parts: Vec<String> = Vec::new();
+    let mut on: Vec<&str> = profile
+        .optimizers
+        .iter()
+        .filter(|(_, g)| g.enabled)
+        .map(|(key, _)| key.as_str())
+        .collect();
+    on.sort_by_key(|key| {
+        games::CATALOG
+            .iter()
+            .position(|g| g.key == *key)
+            .unwrap_or(usize::MAX)
+    });
+    for key in on.iter().take(2) {
+        parts.push(format!("{} optimizer on", games::name_for(key)));
     }
-    if profile.rocket_league_optimizer.enabled {
-        parts.push("Rocket League optimizer on".to_string());
-    }
-    if profile.optimizer_valorant.enabled {
-        parts.push("Valorant optimizer on".to_string());
-    }
-    if profile.optimizer_cs2.enabled {
-        parts.push("CS2 optimizer on".to_string());
-    }
-    if profile.optimizer_apex.enabled {
-        parts.push("Apex optimizer on".to_string());
+    if on.len() > 2 {
+        parts.push(format!("+{} more on", on.len() - 2));
     }
     if profile.crosshair.enabled {
         parts.push("crosshair on".to_string());
+    } else {
+        parts.push("crosshair off".to_string());
     }
     parts.join(" · ")
 }
 
 /// Read one saved profile from JSON. Bad profile entries are dropped.
+/// Macro-era fields in old profiles (presets, sequences, controller bindings)
+/// are ignored.
 pub fn migrate_profile(value: &Value) -> Option<Profile> {
     let obj = value.as_object()?;
     let id = obj.get("id")?.as_str()?.to_string();
@@ -168,32 +182,30 @@ pub fn migrate_profile(value: &Value) -> Option<Profile> {
     for key in ["id", "name", "profiles", "activeProfileId", "tray", "ui", "profileName"] {
         copy.remove(key);
     }
-    let state = crate::presets::migrate_state(Some(&Value::Object(copy)));
+    // A saved profile keeps its optimizer map as "optimizers"; the state file
+    // calls the same data "optimizerGames".
+    if let Some(v) = copy.remove("optimizers") {
+        copy.insert("optimizerGames".to_string(), v);
+    }
+    let state = crate::defaults::migrate_state(Some(&Value::Object(copy)));
     Some(Profile {
         id,
         name,
-        presets: state.presets,
-        sequences: state.sequences,
-        controller_bindings: state.controller_bindings,
         crosshair: state.crosshair,
-        optimizer: state.optimizer,
-        rocket_league_optimizer: state.rocket_league_optimizer,
-        optimizer_valorant: state.optimizer_valorant,
-        optimizer_cs2: state.optimizer_cs2,
-        optimizer_apex: state.optimizer_apex,
+        optimizers: state.optimizer_games,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::presets::{create_default_state, migrate_state};
+    use crate::defaults::{create_default_state, migrate_state};
 
     fn state_with_profiles() -> PersistedState {
         let mut s = create_default_state();
         s.crosshair.enabled = true;
         s.crosshair.selected_id = "ch-plus-green".to_string();
-        s.optimizer.enabled = true;
+        s.set_optimizer_for("fortnite", GameOptimizerSettings::default());
         s.tray.close_to_tray = true;
         s
     }
@@ -205,22 +217,19 @@ mod tests {
         assert_eq!(active_profile_name(&s), Some("Fortnite"));
         assert_eq!(s.profiles.len(), 1);
         assert_eq!(s.profiles[0].crosshair.selected_id, "ch-plus-green");
-        assert!(s.profiles[0].optimizer.enabled);
+        assert!(s.profiles[0].optimizers.get("fortnite").unwrap().enabled);
 
         // Change the live settings.
         s.crosshair.enabled = false;
         s.crosshair.selected_id = "ch-dot-white".to_string();
-        s.optimizer.enabled = false;
-        s.presets.truncate(2);
-        s.rocket_league_optimizer.enabled = true;
+        s.set_optimizer_for("fortnite", GameOptimizerSettings::off());
+        s.set_optimizer_for("minecraft", GameOptimizerSettings::off());
 
         assert!(load_profile(&mut s, &id));
         assert!(s.crosshair.enabled);
         assert_eq!(s.crosshair.selected_id, "ch-plus-green");
-        assert!(s.optimizer.enabled);
-        assert!(!s.rocket_league_optimizer.enabled);
-        assert_eq!(s.presets.len(), 9);
-        assert_eq!(s.ui.selected_preset_id, "p-double-edit");
+        assert!(s.optimizer_for("fortnite").enabled);
+        assert!(s.optimizer_for("minecraft").enabled);
         assert_eq!(active_profile_name(&s), Some("Fortnite"));
     }
 
@@ -235,12 +244,12 @@ mod tests {
         assert_eq!(s.profiles[0].name, "fortnite");
         assert!(!s.profiles[0].crosshair.enabled);
 
-        assert_eq!(profile_summary(&s.profiles[0]), "9 presets · Fortnite optimizer on");
-        s.optimizer.enabled = false;
+        assert_eq!(profile_summary(&s.profiles[0]), "Fortnite optimizer on · crosshair off");
+        s.set_optimizer_for("fortnite", GameOptimizerSettings::off());
         let _rocket = save_profile(&mut s, "Rocket League");
         assert_eq!(s.profiles.len(), 2);
         assert_eq!(active_profile_name(&s), Some("Rocket League"));
-        assert_eq!(profile_summary(&s.profiles[1]), "9 presets");
+        assert_eq!(profile_summary(&s.profiles[1]), "crosshair off");
     }
 
     #[test]
@@ -266,24 +275,6 @@ mod tests {
     }
 
     #[test]
-    fn loading_a_profile_keeps_or_fixes_the_selected_preset() {
-        let mut s = create_default_state();
-        let id = save_profile(&mut s, "Mine");
-        s.ui.selected_preset_id = "p-pick-up".to_string();
-        assert!(load_profile(&mut s, &id));
-        // That preset is part of the profile, so the selection stays.
-        assert_eq!(s.ui.selected_preset_id, "p-pick-up");
-
-        // A profile without the selected preset falls back to its first preset.
-        s.presets.truncate(2);
-        let small = save_profile(&mut s, "Small");
-        s.ui.selected_preset_id = "p-pick-up".to_string();
-        assert!(load_profile(&mut s, &small));
-        assert_eq!(s.presets.len(), 2);
-        assert_eq!(s.ui.selected_preset_id, s.presets[0].id);
-    }
-
-    #[test]
     fn profiles_round_trip_through_the_state_file() {
         let mut s = state_with_profiles();
         save_profile(&mut s, "Fortnite");
@@ -301,15 +292,39 @@ mod tests {
     #[test]
     fn profiles_keep_the_newer_game_optimizer_switches() {
         let mut s = create_default_state();
-        s.optimizer_valorant.enabled = true;
+        s.set_optimizer_for("valorant", GameOptimizerSettings::off());
+        s.set_optimizer_for("cs2", GameOptimizerSettings::off());
         let id = save_profile(&mut s, "Valorant");
-        assert!(s.profiles[0].optimizer_valorant.enabled);
-        assert_eq!(profile_summary(&s.profiles[0]), "9 presets · Valorant optimizer on");
-        s.optimizer_valorant.enabled = false;
-        s.optimizer_cs2.enabled = true;
+        assert!(!s.profiles[0].optimizers.get("valorant").unwrap().enabled);
+        assert_eq!(profile_summary(&s.profiles[0]), "crosshair off");
+        s.set_optimizer_for("valorant", GameOptimizerSettings::default());
+        s.set_optimizer_for("cs2", GameOptimizerSettings::default());
+        s.set_optimizer_for("roblox", GameOptimizerSettings::off());
         assert!(load_profile(&mut s, &id));
-        assert!(s.optimizer_valorant.enabled);
-        assert!(!s.optimizer_cs2.enabled);
+        assert!(!s.optimizer_for("valorant").enabled);
+        assert!(!s.optimizer_for("cs2").enabled);
+        // A game that was not in the profile goes back to the default (on).
+        assert!(s.optimizer_for("roblox").enabled);
+
+        // Profiles saved before the map: old per-game fields migrate into it.
+        let old = serde_json::json!({
+            "profiles": [{
+                "id": "profile-old", "name": "Old",
+                "optimizer": { "enabled": true },
+                "rocketLeagueOptimizer": { "enabled": false, "powerPlan": true },
+                "optimizerValorant": { "enabled": true, "priority": "above-normal" }
+            }]
+        });
+        let migrated = migrate_state(Some(&old));
+        assert_eq!(migrated.profiles.len(), 1);
+        let p = &migrated.profiles[0];
+        assert!(p.optimizers.get("fortnite").unwrap().enabled);
+        assert!(!p.optimizers.get("rocket-league").unwrap().enabled);
+        assert!(p.optimizers.get("rocket-league").unwrap().power_plan);
+        assert_eq!(
+            p.optimizers.get("valorant").unwrap().priority,
+            OptimizerPriority::AboveNormal
+        );
     }
 
     #[test]
@@ -327,18 +342,47 @@ mod tests {
             "activeProfileId": "profile-gone",
             "profiles": [
                 { "name": "No id" },
-                { "id": "profile-1", "name": "Good", "presets": [{
-                    "id": "p-custom", "name": "My edit", "sequenceId": "seq-1", "trigger": { "kind": "key", "code": "S" }
-                }], "sequences": [{ "id": "seq-1", "name": "My edit", "actions": [
-                    { "id": "a1", "type": "key", "key": "G", "down": true }
-                ] }] }
+                {
+                    "id": "profile-1", "name": "Good",
+                    "presets": [{ "id": "p-custom", "name": "My edit", "sequenceId": "seq-1" }],
+                    "sequences": [{ "id": "seq-1", "actions": [{ "id": "a1", "type": "key", "key": "G", "down": true }] }],
+                    "crosshair": { "enabled": true }
+                }
             ]
         });
         let s = migrate_state(Some(&raw));
         assert_eq!(s.profiles.len(), 1);
         assert_eq!(s.profiles[0].id, "profile-1");
-        assert_eq!(s.profiles[0].presets.len(), 1);
-        assert_eq!(s.profiles[0].sequences.len(), 1);
+        assert!(s.profiles[0].crosshair.enabled);
         assert!(s.active_profile_id.is_empty());
+        let json = serde_json::to_value(&s.profiles[0]).unwrap();
+        assert!(json.get("presets").is_none());
+        assert!(json.get("sequences").is_none());
+        assert!(json.get("controllerBindings").is_none());
+    }
+
+    #[test]
+    fn deleting_a_profile_unmaps_games_that_used_it() {
+        let mut s = create_default_state();
+        let id = save_profile(&mut s, "Fortnite");
+        s.game_profiles.insert("fortnite".into(), id.clone());
+        s.game_profiles.insert("my-indie-game".into(), id.clone());
+        assert!(delete_profile(&mut s, &id));
+        assert!(s.game_profiles.is_empty());
+    }
+
+    #[test]
+    fn game_setup_snapshot_keeps_the_active_profile_id_alone() {
+        let mut s = state_with_profiles();
+        let id = save_profile(&mut s, "Fortnite");
+        let setup = GameSetup::capture(&s);
+        s.crosshair.enabled = false;
+        s.set_optimizer_for("fortnite", GameOptimizerSettings::off());
+        setup.apply(&mut s);
+        assert!(s.crosshair.enabled);
+        assert!(s.optimizer_for("fortnite").enabled);
+        assert_eq!(s.active_profile_id, id);
+        let from_profile = s.profiles[0].setup();
+        assert_eq!(from_profile.crosshair.selected_id, "ch-plus-green");
     }
 }

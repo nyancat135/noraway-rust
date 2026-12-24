@@ -13,7 +13,6 @@ use std::mem::size_of;
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
@@ -21,9 +20,11 @@ use noraway_core::crosshair::default_custom_crosshair;
 use noraway_core::crosshair_raster::render_crosshair;
 use noraway_core::types::CrosshairConfig;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::core::BOOL;
 use windows::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, CreateCompatibleDC,
-    CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, HGDIOBJ, ReleaseDC, SelectObject,
+    CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, EnumDisplayMonitors, GetDC, GetMonitorInfoW, HDC,
+    HGDIOBJ, HMONITOR, MONITORINFO, ReleaseDC, SelectObject,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -53,7 +54,7 @@ pub static CAPTURE_AFFINITY: AtomicU32 = AtomicU32::new(0);
 static DISPLAY_DIRTY: AtomicBool = AtomicBool::new(false);
 
 enum OverlayMsg {
-    Update(bool, CrosshairConfig),
+    Update(bool, CrosshairConfig, u32),
     Quit,
 }
 
@@ -68,9 +69,34 @@ impl Clone for OverlayHandle {
 }
 
 impl OverlayControl for OverlayHandle {
-    fn set_overlay(&self, enabled: bool, config: &CrosshairConfig) {
-        let _ = self.tx.send(OverlayMsg::Update(enabled, config.clone()));
+    fn set_overlay(&self, enabled: bool, config: &CrosshairConfig, monitor: u32) {
+        let _ = self.tx.send(OverlayMsg::Update(enabled, config.clone(), monitor));
     }
+}
+
+/// Bounds of all active monitors, in the order Windows lists them (0 = primary).
+fn monitor_rects() -> Vec<RECT> {
+    unsafe extern "system" fn collect(hmon: HMONITOR, _hdc: HDC, _rc: *mut RECT, data: LPARAM) -> BOOL {
+        let rects = unsafe { &mut *(data.0 as *mut Vec<RECT>) };
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if unsafe { GetMonitorInfoW(hmon, &mut info) }.0 != 0 {
+            rects.push(info.rcMonitor);
+        }
+        BOOL(1)
+    }
+    let mut rects: Vec<RECT> = Vec::new();
+    unsafe {
+        let _ = EnumDisplayMonitors(None, None, Some(collect), LPARAM(&mut rects as *mut Vec<RECT> as isize));
+    }
+    rects
+}
+
+/// How many screens the overlay can be placed on (at least 1).
+pub fn monitor_count() -> usize {
+    monitor_rects().len().max(1)
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -142,6 +168,7 @@ fn run(rx: Receiver<OverlayMsg>) {
 
         let mut enabled = false;
         let mut config = default_custom_crosshair();
+        let mut monitor: u32 = 0;
         let mut dirty = false;
         let mut quit = false;
         while !quit {
@@ -152,9 +179,10 @@ fn run(rx: Receiver<OverlayMsg>) {
             }
             while let Ok(m) = rx.try_recv() {
                 match m {
-                    OverlayMsg::Update(en, cfg) => {
+                    OverlayMsg::Update(en, cfg, mon) => {
                         enabled = en;
                         config = cfg;
+                        monitor = mon;
                         dirty = true;
                     }
                     OverlayMsg::Quit => quit = true,
@@ -165,7 +193,7 @@ fn run(rx: Receiver<OverlayMsg>) {
             }
             if dirty {
                 dirty = false;
-                apply(hwnd, enabled, &config);
+                apply(hwnd, enabled, &config, monitor);
             }
             thread::sleep(Duration::from_millis(25));
         }
@@ -173,17 +201,28 @@ fn run(rx: Receiver<OverlayMsg>) {
     }
 }
 
-fn apply(hwnd: HWND, enabled: bool, config: &CrosshairConfig) {
+fn apply(hwnd: HWND, enabled: bool, config: &CrosshairConfig, monitor: u32) {
     unsafe {
         if !enabled {
             let _ = ShowWindow(hwnd, SW_HIDE);
             return;
         }
-        let sw = GetSystemMetrics(SM_CXSCREEN);
-        let sh = GetSystemMetrics(SM_CYSCREEN);
         let box_px = OVERLAY_PX as i32;
-        let x = (sw - box_px) / 2;
-        let y = (sh - box_px) / 2;
+        // Centre on the chosen screen; fall back to the primary screen when
+        // that screen is gone (unplugged) or the saved index is too high.
+        let rects = monitor_rects();
+        let chosen = rects.get(monitor as usize).or_else(|| rects.first()).copied();
+        let (x, y) = match chosen {
+            Some(r) => (
+                r.left + (r.right - r.left - box_px) / 2,
+                r.top + (r.bottom - r.top - box_px) / 2,
+            ),
+            None => {
+                let sw = GetSystemMetrics(SM_CXSCREEN);
+                let sh = GetSystemMetrics(SM_CYSCREEN);
+                ((sw - box_px) / 2, (sh - box_px) / 2)
+            }
+        };
 
         let raster = render_crosshair(config, OVERLAY_PX);
         if raster.bgra.len() != (OVERLAY_PX * OVERLAY_PX * 4) as usize {

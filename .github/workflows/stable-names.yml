@@ -19,7 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
-      TAG: v0.2.${{ github.event.workflow_run.run_number }}
+      TAG: v0.3.${{ github.event.workflow_run.run_number }}
       RUN: ${{ github.event.workflow_run.run_number }}
     steps:
       - uses: actions/checkout@v4
@@ -31,5 +31,5 @@ jobs:
           cp "out/Noraway-$RUN-win-x64.exe" Noraway-win-x64.exe
           cp "out/Noraway-$RUN-win-x64.zip" Noraway-win-x64.zip
           cp "out/Noraway-$RUN-linux-x64.tar.gz" Noraway-linux-x64.tar.gz
-          cp "out/noraway_0.2.${RUN}_amd64.deb" noraway_amd64.deb
+          cp "out/noraway_0.3.${RUN}_amd64.deb" noraway_amd64.deb
           gh release upload "$TAG" Noraway-win-x64.exe Noraway-win-x64.zip Noraway-linux-x64.tar.gz noraway_amd64.deb --clobber

@@ -1,6 +1,6 @@
 <h1 align="center">Noraway</h1>
 
-<p align="center">Macros, crosshairs, input tests and game priority in one dark desktop app for PC players.</p>
+<p align="center">Crosshairs, input speed, mouse tests and game priority in one dark desktop app for PC players.</p>
 
 <p align="center">
   <a href="https://github.com/nyancat135/noraway-rust/releases/latest"><img src="https://img.shields.io/github/v/release/nyancat135/noraway-rust?style=for-the-badge&amp;labelColor=18191d&amp;color=f1f2f4&amp;label=release" alt="Latest release"></a>
@@ -8,26 +8,14 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/nyancat135/noraway-rust?style=for-the-badge&amp;labelColor=18191d&amp;color=f1f2f4&amp;label=licence" alt="Licence: MIT"></a>
 </p>
 
-Set a trigger, pick a preset, and your keys and mouse clicks play back with millisecond timing. Flip a switch and the crosshair you built sits in the middle of the screen while you play. Noraway is free, runs offline and needs no account, and macros stay off until you press **Enable macros**. It is written in Rust with [GPUI](https://gpui.rs), the UI framework from Zed, and ships as one executable with no helper process.
-
-## Macros that do the same thing every time
-
-Nine presets are ready from the first start: Double edit, Reset edit, Pick up, Build pullout, Drag edit, Piece pullout, Normal edit, Elevator 90s and Pain mantle. Each one is a sequence of steps: key press, key release, mouse button (left, right, middle, Mouse 4, Mouse 5, wheel up, wheel down), mouse move, pad button and delay in milliseconds. Every step is timed from one start time, so the delays do not drift.
-
-- **Triggers** are global: a keyboard key or a mouse button starts a preset while any window has focus.
-- **Playback** is Tap (one run per press), Hold (runs while you hold the trigger) or Toggle (press to start, press again to stop). A Tap preset can run 1 to 50 times per press with a Repeat gap between runs.
-- **Record macro** writes down your keys, mouse buttons and wheel turns with the real gaps between them, up to 6 seconds and 80 steps. Stop with the Record macro button, F10 or the limit; Escape drops the recording. The result becomes a Recorded macro preset that you can edit step by step.
-- **Enable macros** sits on Bindings, Input settings and Mouse, and the state (Macros disabled or Macros enabled) stays on screen. Macros start off.
-- **F10** stops every running macro and releases any key or mouse button that is still held. It works even while you choose a trigger.
-- **Toggle macros key**: pick F1 to F9, F11 or F12, or Off. The default is F9. The chosen key does not run a trigger, and F10 stays the stop key.
-- **Output**: on Windows, playback uses the normal `SendInput` API. On Linux it uses a uinput virtual keyboard and mouse.
+Flip a switch and the crosshair you built sits in the middle of the screen while you play. Noraway also shows the real input rates your mouse and keyboard send, tests your mouse for double-click faults, lists controllers, and raises game priority while a game runs. Noraway is free, runs offline and needs no account. It does not send keyboard or mouse clicks to other apps. It is written in Rust with [GPUI](https://gpui.rs), the UI framework from Zed, and ships as one executable with no helper process.
 
 ## A crosshair for every game
 
 The Crosshair screen has 70 ready-made presets: 10 shapes (Dot, Plus, Cross, T-shape, Circle, Circle + dot, Chevron, Brackets, Triangle, X) in 7 colours (white, black, green, red, cyan, yellow, pink), in small, medium and large. The gallery has search and shape and colour filters.
 
 - **Custom editor**: shape, colour, centre dot, outline, dot size, four arm lengths, thickness, gap, opacity, rotation and scale, with a live preview on a game scene, a dark background and a bright background. The outline flips to the opposite tone, so the crosshair stays visible on dark and bright areas.
-- **Overlay**: the crosshair sits over other windows in the centre of the screen. On Windows it is a transparent, click-through, topmost window with no taskbar button, kept out of screen capture where Windows allows it. Pick the monitor and a Hide / show key in game (F1 to F9, F11, F12 or Off; F8 by default). On Linux the screen shows the preview only.
+- **Overlay**: the crosshair sits over other windows in the centre of the screen. On Windows it is a transparent, click-through, topmost window with no taskbar button, kept out of screen capture where Windows allows it. Pick the monitor and a hide / show key in game (F1 to F9, F11, F12 or Off; F8 by default). On Linux the screen shows the preview only.
 - **Share code**: Copy code turns the current crosshair into a short `NAW1-...` text. Paste it on the phone or on another PC and press Apply code; with the box empty, Apply code reads the clipboard. No server is used.
 
 ## Game priority that leaves your games alone
@@ -47,33 +35,33 @@ The Optimizer keeps a built-in list of 64 games, the 21 most common first: Fortn
 
 Noraway listens to real devices and shows the numbers it measures.
 
-- **Raw Input monitor**: live mouse and keyboard rate, average gap, peak and per-device activity, plus a 60-second activity graph with the current, peak and average rate in that window. Device names come from Windows. Noraway's own injected events are ignored. Reset stats clears the graph.
-- **Noraway speed**: Optimize turns on the speed profile: timer resolution to 0.5 ms ticks (1 ms period), Noraway's input priority to High and the trigger input filter from 12 ms to 0 ms. Revert puts them back. The page marks which rows are applied and which are guides for your mouse software.
-- **Controller**: Xbox, PlayStation and Switch pictures with clickable buttons. Map each pad button to a keyboard fallback key, and an Xbox-compatible pad press runs its binding. Controller health shows live left and right stick dots, LT and RT bars, the buttons held now and XInput battery text (Windows XInput pads).
+- **Raw Input monitor**: live mouse and keyboard rate, average gap, peak and per-device activity, plus a 60-second activity graph with the current, peak and average rate in that window. Device names come from Windows. Only real hardware events are counted. Reset stats clears the graph.
+- **Noraway speed**: Optimize turns on the speed profile: timer resolution to 0.5 ms ticks (1 ms period), Noraway's input priority to High and the input filter window from 12 ms to 0 ms. Revert puts them back. The page marks which rows are applied and which are guides for your mouse software.
+- **Controller**: Xbox, PlayStation and Switch pictures with clickable buttons and the name of each button in every layout. Controller health shows live left and right stick dots, LT and RT bars, the buttons held now and XInput battery text (Windows XInput pads).
 - **Mouse tests**: Polling rate check measures the middle gap between raw mouse reports and shows the rate next to the saved rate goal. Double-click test counts left presses, double hits, the shortest gap and the shortest press. Reset tests clears both. No device setting is changed.
-- **Mouse screen**: the mouse picture with assignable buttons, live activity and the detected mouse name.
+- **Mouse screen**: the mouse picture, the detected mouse name, the Devices card, the saved report rate goal, and live activity.
 
 ## Themes, profiles and backups
 
 - **15 built-in colour styles plus Custom**: Noraway dark (the default), Midnight blue, Neon purple, Cyber teal, Crimson, Emerald, Amber, Pink magenta, Ice white, Light mode, Ocean, Sunset, Purple gold, Carbon black and Miku teal pink. Custom takes six colours (background, card, accent, accent 2, text, border) and works out the rest. The style is saved and comes back after a restart.
 - **Animations**: a switch turns the page slide and fade, logo entrance, switch slide and toast pill off. GPUI also respects reduced motion.
-- **Profiles**: Save current as profile stores the current macros, controller bindings, crosshair and optimizer settings under a name. Load switches that whole setup with one click; saving with an existing name replaces that profile, and Delete removes one.
-- **Backup file**: Export backup writes macros, sequences, controller bindings, crosshair, colour style, optimizer settings and games added by hand to one `.json` file. Import backup reads it back, and imported hand-added games get their cards and switches at once. An older backup without hand-added games keeps the ones on this PC. Your player name, profiles and tray settings stay as they are. A failed import says why and leaves your settings alone.
+- **Profiles**: Save current as profile stores the current crosshair and optimizer settings under a name. Load switches that whole setup with one click; saving with an existing name replaces that profile, and Delete removes one.
+- **Backup file**: Export backup writes your crosshair, colour style, optimizer settings and games added by hand to one `.json` file. Import backup reads it back, and imported hand-added games get their cards and switches at once. An older backup without hand-added games keeps the ones on this PC; older backups that still hold macro data import safely, and the macro part is ignored. Your player name, profiles and tray settings stay as they are. A failed import says why and leaves your settings alone.
 - **Tray and start-up (Windows)**: Open Noraway, Exit Noraway, Close to tray, Start minimized and Start with Windows. Start with Windows adds or removes one `Noraway` value in the current user's Run key.
-- **Diagnostics**: a plain-text report with the version, system, admin state, macro state, toggle key, input source, devices, last update check and state file path. Copy report puts it on the clipboard. It holds no player name and no game data.
+- **Diagnostics**: a plain-text report with the version, system, admin state, overlay state and key, input source, devices, last update check and state file path. Copy report puts it on the clipboard. It holds no player name and no game data.
 - **In-app updates**: Automatic update checks can run On launch (default), Weekly or Off, and Check for updates works at any time. A newer release shows an update banner and an update panel. Update now downloads the right file for the system, checks it, replaces the installed program and starts the new version. On Windows a small PowerShell helper does the swap; on Linux the tar.gz is unpacked and the program is replaced or installed to `~/.local/bin/noraway`; on the phone the APK opens Android's install screen. A failed check says why, never "up to date".
 - **First-run tour**: four steps on the first start after Unlock & start; Skip tour hides it.
-- **State**: `%APPDATA%\Noraway\noraway-state.json` on Windows and `~/.config/Noraway/noraway-state.json` on Linux (or under `$XDG_CONFIG_HOME`). If the new file does not exist, the first edition's file `%APPDATA%\NEAR\near-state.json` is read once.
+- **State**: `%APPDATA%\Noraway\noraway-state.json` on Windows and `~/.config/Noraway/noraway-state.json` on Linux (or under `$XDG_CONFIG_HOME`). If the new file does not exist, the first edition's file `%APPDATA%\NEAR\near-state.json` is read once. State files from older versions that still hold macro settings load safely: those sections are ignored and all other settings are kept.
 
 ## Runs on Windows, Linux and Android
 
 | Platform | What you get |
 | --- | --- |
-| Windows 10 and 11 (x64) | The full build: macros, crosshair overlay, input monitor, controller and mouse tests, optimizer with priority and power plan, tray and start-up. |
-| Linux (x64, Wayland or X11) | The full desktop build. Macros use a uinput virtual keyboard and mouse. The crosshair overlay is preview only, and the optimizer changes only Noraway's own priority. |
-| Android 8.0 or newer | The phone app: crosshair presets, custom editor and overlay over other apps, Quick Settings tile, phone optimizer, tester and colour styles. Macros run on PC only. |
+| Windows 10 and 11 (x64) | The full build: crosshair overlay, input monitor, controller and mouse tests, optimizer with priority and power plan, tray and start-up. |
+| Linux (x64, Wayland or X11) | The full desktop build. The crosshair overlay is preview only, the input monitor reads `/dev/input`, and the optimizer changes only Noraway's own priority. |
+| Android 8.0 or newer | The phone app: crosshair presets, custom editor and overlay over other apps, Quick Settings tile, phone optimizer, tester and colour styles. |
 
-The phone app uses the same presets, sequences and 70 crosshair presets from the same Rust core. A normal Android app cannot send keys or mouse clicks to other apps, so the Macros tab is read-only. The overlay needs the "Display over other apps" permission, and on Android 13 or newer a Quick Settings tile turns it on and off. The phone checks GitHub Releases for a new APK, and Update now opens Android's own install screen.
+The phone app uses the same 70 crosshair presets and 15 UI colour styles from the same Rust core. The overlay needs the "Display over other apps" permission, and on Android 13 or newer a Quick Settings tile turns it on and off. The phone checks GitHub Releases for a new APK, and Update now opens Android's own install screen.
 
 <table align="center">
   <tr>
@@ -86,9 +74,8 @@ The phone app uses the same presets, sequences and 70 crosshair presets from the
 
 ## Play fair
 
-- Macros in online games can break the game rules and can count as cheating or automation. Use Noraway at your own risk.
 - A crosshair overlay can break the rules of competitive games and lead to a ban. Noraway draws a picture in its own window above the screen and does not promise that any overlay is undetectable.
-- Noraway has no cheat features: it does not read game memory, inject code or DLLs, automate aiming or hide anything from anti-cheat. It sends keyboard and mouse input through the normal OS input APIs and reads input through Raw Input or `/dev/input`.
+- Noraway has no cheat features: it does not read game memory, inject code or DLLs, automate aiming, hide anything from anti-cheat or send keyboard or mouse input to other apps. It reads input through Raw Input or `/dev/input`.
 
 ## Install
 
@@ -115,14 +102,13 @@ tar -xzf Noraway-linux-x64.tar.gz
 ./Noraway-*-linux-x64/noraway
 ```
 
-It needs a Wayland or X11 desktop with xkbcommon, OpenGL and fontconfig. For macro playback, allow uinput once:
+It needs a Wayland or X11 desktop with xkbcommon, OpenGL and fontconfig. For the input monitor and mouse tests, add your user to the `input` group once:
 
 ```bash
-sudo modprobe uinput
 sudo usermod -aG input $USER
 ```
 
-Then log out and back in. The same `input` group lets the input tester read your mouse, keyboard and gamepads. The app shows a hint when `/dev/uinput` is not writable.
+Then log out and back in. The app shows a hint when `/dev/input` is not readable.
 
 ### Debian and Ubuntu
 
@@ -134,7 +120,7 @@ sudo apt install ./noraway_amd64.deb
 noraway
 ```
 
-The package installs to `/usr/bin/noraway` with a desktop entry and lists its runtime packages. The uinput steps above apply here too.
+The package installs to `/usr/bin/noraway` with a desktop entry and lists its runtime packages. The `input` group steps above apply here too.
 
 ### Android
 
@@ -149,7 +135,7 @@ Allow "Install unknown apps" for the browser or file manager when Android asks, 
 <details>
 <summary>Other files in each release</summary>
 
-Each release also keeps the same builds with the run number in the name: `Noraway-<run>-win-x64.exe`, `Noraway-<run>-win-x64.zip` (exe, README and LICENSE), `Noraway-<run>-linux-x64.tar.gz` and `noraway_0.2.<run>_amd64.deb`. See [all releases](https://github.com/nyancat135/noraway-rust/releases).
+Each release also keeps the same builds with the run number in the name: `Noraway-<run>-win-x64.exe`, `Noraway-<run>-win-x64.zip` (exe, README and LICENSE), `Noraway-<run>-linux-x64.tar.gz` and `noraway_0.3.<run>_amd64.deb`. See [all releases](https://github.com/nyancat135/noraway-rust/releases).
 
 </details>
 

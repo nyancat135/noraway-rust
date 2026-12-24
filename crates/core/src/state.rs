@@ -6,7 +6,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::presets::{create_default_state, migrate_state};
+use crate::defaults::{create_default_state, migrate_state};
 use crate::types::PersistedState;
 
 /// Folder that holds the state file. On Windows this is `%APPDATA%\Noraway`.
@@ -81,7 +81,7 @@ mod tests {
     use super::*;
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("noraway-test-{name}-{}", crate::presets::uid("t")));
+        let dir = std::env::temp_dir().join(format!("noraway-test-{name}-{}", crate::defaults::uid("t")));
         fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -93,12 +93,13 @@ mod tests {
         let mut state = create_default_state();
         state.profile_name = "Nyan".to_string();
         state.started = true;
-        state.macros_enabled = true;
         state.mouse.requested_rate_hz = 500;
         state.crosshair.enabled = true;
         state.crosshair.selected_id = "ch-plus-green".to_string();
-        state.optimizer.enabled = true;
-        state.rocket_league_optimizer.power_plan = true;
+        let mut rocket = crate::types::GameOptimizerSettings::default();
+        rocket.power_plan = true;
+        state.set_optimizer_for("rocket-league", rocket);
+        state.set_optimizer_for("roblox", crate::types::GameOptimizerSettings::off());
         save_state_to(&path, &state).unwrap();
         assert!(path.exists());
         let loaded = load_state_from(&[path.clone()]);
@@ -113,6 +114,30 @@ mod tests {
         fs::write(&broken, "{ not json").unwrap();
         let state = load_state_from(&[broken.clone(), dir.join("missing.json")]);
         assert_eq!(state, create_default_state());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn old_file_with_macro_fields_loads_without_errors() {
+        let dir = temp_dir("legacy-macros");
+        let old = dir.join("near-state.json");
+        let legacy = serde_json::json!({
+            "profileName": "Old",
+            "macrosEnabled": true,
+            "toggleHotkey": "F9",
+            "presets": [{ "id": "p-double-edit", "name": "Double edit", "sequenceId": "seq-double-edit" }],
+            "sequences": [{ "id": "seq-double-edit", "actions": [{ "id": "a", "type": "key", "key": "G", "down": true }] }],
+            "controllerBindings": [{ "id": "cb", "button": "y", "sequenceId": "seq-double-edit" }],
+            "crosshair": { "enabled": true },
+            "optimize": true,
+            "optimizerGames": { "fortnite": { "enabled": false } }
+        });
+        fs::write(&old, legacy.to_string()).unwrap();
+        let state = load_state_from(&[dir.join("noraway-state.json"), old]);
+        assert_eq!(state.profile_name, "Old");
+        assert!(state.crosshair.enabled);
+        assert!(state.optimize);
+        assert!(!state.optimizer_for("fortnite").enabled);
         let _ = fs::remove_dir_all(&dir);
     }
 
