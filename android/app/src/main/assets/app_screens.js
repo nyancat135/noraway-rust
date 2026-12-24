@@ -410,9 +410,9 @@ window.NORAWAY_SCREENS_SRC = function () {
     });
   }
 
-  function renderOptimizer() {
-    var s = perfSnapshot();
-    var isNative = !!nativeBridge();
+  // Read-only phone state as plain text. Used for the first draw and for the live refresh.
+  function phoneStateText(s) {
+    if (!s) s = perfSnapshot();
     var n = nativeBridge();
     var readable = false;
     try { readable = !!(n && n.gameForegroundReadable && n.gameForegroundReadable()); } catch (e) { readable = false; }
@@ -421,22 +421,69 @@ window.NORAWAY_SCREENS_SRC = function () {
     var therm = s.thermalStatus ? ('Android thermal status: ' + s.thermalStatus) : '';
     var cpuT = (s.cpuTempC != null) ? (s.cpuTempC + ' °C') : 'not readable';
     var battT = (s.batteryTempC != null) ? (s.batteryTempC + ' °C') : '';
+    return {
+      ram: s.ramFreeMb != null ? fmtMb(s.ramFreeMb) + ' of ' + fmtMb(s.ramTotalMb) + (ramPct != null ? ' · ' + ramPct + '%' : '') : 'not readable',
+      lowmem: s.lowMemory == null ? '—' : (s.lowMemory ? 'YES (system reports low memory)' : 'No'),
+      battery: s.batteryPct != null ? s.batteryPct + '% · ' + (s.charging ? 'charging' : 'on battery') : 'not readable',
+      saver: s.saver == null ? '—' : (s.saver ? 'On' : 'Off'),
+      refresh: s.refreshHz != null ? (s.refreshHz + ' Hz now · max ' + (s.maxRefreshHz != null ? s.maxRefreshHz + ' Hz' : '—')) : 'not readable',
+      cores: s.cores ? (s.cores + ' cores' + (s.cpuMaxMhz ? ' · up to ' + Math.round(s.cpuMaxMhz) + ' MHz' : '')) : 'not readable',
+      temp: cpuT + (battT ? ' · battery ' + battT : '') + (therm ? ' · ' + therm : ''),
+      foreground: readable ? 'Readable' : 'Not readable (Android hides which app is in front)',
+      signal: sig ? sig : 'Not gaming',
+      device: (s.device || 'Unknown') + (s.android ? ' · Android ' + s.android : '')
+    };
+  }
 
-    function line(k, v, cls) {
-      return '<div><span>' + esc(k) + '</span><span' + (cls ? ' class="' + cls + '"' : '') + '>' + v + '</span></div>';
+  // [span id, label, key in phoneStateText(). The ids let the live refresh update the text in place.]
+  var STATE_ROWS = [
+    ['ps-ram', 'RAM free', 'ram'],
+    ['ps-lowmem', 'Low memory flag', 'lowmem'],
+    ['ps-battery', 'Battery', 'battery'],
+    ['ps-saver', 'Battery saver', 'saver'],
+    ['ps-refresh', 'Refresh rate', 'refresh'],
+    ['ps-cores', 'CPU cores', 'cores'],
+    ['ps-temp', 'Temperature', 'temp'],
+    ['ps-foreground', 'Game in foreground', 'foreground'],
+    ['gameSignal', 'Gaming signal now', 'signal'],
+    ['ps-device', 'Device', 'device']
+  ];
+
+  // Called while the Optimizer tab is open: new values go into the same spans, so the page does not rebuild.
+  function updateOptimizerState() {
+    if (typeof tab === 'undefined' || tab !== 'optimizer') return;
+    var st = phoneStateText();
+    for (var i = 0; i < STATE_ROWS.length; i++) {
+      var el = document.getElementById(STATE_ROWS[i][0]);
+      if (!el) continue;
+      var v = st[STATE_ROWS[i][2]];
+      if (el.textContent !== v) el.textContent = v;
     }
+  }
 
-    var statusRows =
-      line('RAM free', (s.ramFreeMb != null ? fmtMb(s.ramFreeMb) + ' of ' + fmtMb(s.ramTotalMb) + (ramPct != null ? ' · ' + ramPct + '%' : '') : 'not readable')) +
-      line('Low memory flag', s.lowMemory == null ? '—' : (s.lowMemory ? 'YES (system reports low memory)' : 'No')) +
-      line('Battery', (s.batteryPct != null ? s.batteryPct + '% · ' + (s.charging ? 'charging' : 'on battery') : 'not readable')) +
-      line('Battery saver', s.saver == null ? '—' : (s.saver ? 'On' : 'Off')) +
-      line('Refresh rate', (s.refreshHz != null ? (s.refreshHz + ' Hz now · max ' + (s.maxRefreshHz != null ? s.maxRefreshHz + ' Hz' : '—')) : 'not readable')) +
-      line('CPU cores', (s.cores ? (s.cores + ' cores' + (s.cpuMaxMhz ? ' · up to ' + Math.round(s.cpuMaxMhz) + ' MHz' : '')) : 'not readable')) +
-      line('Temperature', (cpuT + (battT ? ' · battery ' + battT : '') + (therm ? ' · ' + therm : ''))) +
-      line('Game in foreground', (readable ? 'Readable' : 'Not readable (Android hides which app is in front)')) +
-      line('Gaming signal now', '<span id="gameSignal">' + (sig ? esc(sig) : 'Not gaming') + '</span>') +
-      line('Device', esc((s.device || 'Unknown') + (s.android ? ' · Android ' + s.android : '')));
+  // Scroll the Before / After card up under the top bar after a manual Optimize tap.
+  function showBeforeAfter() {
+    if (tab !== 'optimizer') return;
+    var card = document.querySelector('#view .card.inset');
+    if (!card) return;
+    var top = document.getElementById('topbar');
+    var head = top ? top.getBoundingClientRect().bottom : 0;
+    // 28 px leaves the normal gap after the entry animation (it starts 12 px lower).
+    var y = Math.max(0, card.getBoundingClientRect().top + window.scrollY - head - 28);
+    try {
+      window.scrollTo({ top: y, behavior: animationsOn() ? 'smooth' : 'auto' });
+    } catch (e) {
+      window.scrollTo(0, y);
+    }
+  }
+
+  function renderOptimizer() {
+    var s = perfSnapshot();
+    var isNative = !!nativeBridge();
+    var st = phoneStateText(s);
+    var statusRows = STATE_ROWS.map(function (r) {
+      return '<div><span>' + esc(r[1]) + '</span><span id="' + r[0] + '">' + esc(st[r[2]]) + '</span></div>';
+    }).join('');
 
     var ba = '';
     if (boost.active || boost.after) {
@@ -482,12 +529,6 @@ window.NORAWAY_SCREENS_SRC = function () {
     ].map(function (t) { return '<div class="note"><b>·</b> ' + esc(t) + '</div>'; }).join('');
 
     view.innerHTML =
-      '<div class="note warn"><b>What the phone optimizer can and cannot do.</b> Android does not let an app raise the priority of another game or change its settings. Noraway changes only its own work: it clears its own cache, lowers its own overlay update rate and pauses its own preview redraws for a short time, and it shows you the phone state before and after. It does not claim FPS gains, does not use root and does not ask for risky permissions.</div>' +
-      '<div class="card">' +
-        '<div class="card-h"><h2>Phone state</h2><span class="badge">Read only</span></div>' +
-        (!isNative ? '<div class="note">Phone state is available in the Noraway Android app. Open this page in the app to read RAM, battery, refresh rate and temperatures.</div>' : '') +
-        '<div class="seq">' + statusRows + '</div>' +
-      '</div>' +
       '<div class="card">' +
         '<div class="card-h"><h2>Optimize</h2><span class="badge ' + (boost.active ? 'good pulse' : '') + '">' + (boost.active ? 'Boost on' : 'Idle') + '</span></div>' +
         '<p>One tap runs a short in-app boost: it clears Noraway\'s own temporary cache, lowers the overlay update rate from 250 ms to 1000 ms and pauses the live preview redraws. The Before / After readout shows what changed. Tap again to stop.</p>' +
@@ -498,6 +539,12 @@ window.NORAWAY_SCREENS_SRC = function () {
         '<p class="small">Android does not let an app see which other app is in the foreground. So the gaming signal is the Noraway overlay being on, or Noraway itself being in the background. Watching one chosen game would need the Usage Access permission, which Noraway does not request.</p>' +
       '</div>' +
       ba +
+      '<div class="note warn"><b>What the phone optimizer can and cannot do.</b> Android does not let an app raise the priority of another game or change its settings. Noraway changes only its own work: it clears its own cache, lowers its own overlay update rate and pauses its own preview redraws for a short time, and it shows you the phone state before and after. It does not claim FPS gains, does not use root and does not ask for risky permissions.</div>' +
+      '<div class="card">' +
+        '<div class="card-h"><h2>Phone state</h2><span class="badge">Read only</span></div>' +
+        (!isNative ? '<div class="note">Phone state is available in the Noraway Android app. Open this page in the app to read RAM, battery, refresh rate and temperatures.</div>' : '') +
+        '<div class="seq">' + statusRows + '</div>' +
+      '</div>' +
       '<div class="card">' +
         '<div class="card-h"><h2>Phone settings that help games</h2><span class="badge">Shortcuts</span></div>' +
         '<div class="shortcut-grid">' + shortcutHtml + '</div>' +
@@ -535,7 +582,12 @@ window.NORAWAY_SCREENS_SRC = function () {
         }
       });
     });
+    // A manual boost has boost.after === null only between the tap and the 500 ms snapshot.
+    if (boost.active && !boost.auto && boost.after === null) showBeforeAfter();
   }
 
-  return { renderCrosshair: renderCrosshair, renderOptimizer: renderOptimizer };
+  // Phone state refresh while the Optimizer tab is open (the same 1.5 s as optimizerTick).
+  setInterval(updateOptimizerState, 1500);
+
+  return { renderCrosshair: renderCrosshair, renderOptimizer: renderOptimizer, updateOptimizerState: updateOptimizerState };
 };
