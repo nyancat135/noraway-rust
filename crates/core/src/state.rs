@@ -7,7 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::defaults::{create_default_state, migrate_state};
-use crate::types::PersistedState;
+use crate::types::{OptimizerSystemBackup, PersistedState};
 
 /// Folder that holds the state file. On Windows this is `%APPDATA%\Noraway`.
 pub fn state_dir() -> PathBuf {
@@ -74,6 +74,39 @@ pub fn load_state() -> PersistedState {
 
 pub fn save_state(state: &PersistedState) -> io::Result<()> {
     save_state_to(&state_file_path(), state)
+}
+
+/// Small crash-recovery file for the changes that are not tied to one game
+/// process: suspended helper apps, the old power plan and network values.
+pub fn system_backup_file_path() -> PathBuf {
+    state_dir().join("optimizer-system-backup.json")
+}
+
+/// Read the system crash-recovery file. Missing or broken gives an empty backup.
+pub fn load_system_backup() -> OptimizerSystemBackup {
+    let Ok(text) = fs::read_to_string(system_backup_file_path()) else {
+        return OptimizerSystemBackup::default();
+    };
+    serde_json::from_str::<OptimizerSystemBackup>(&text).unwrap_or_default()
+}
+
+/// Save the system crash-recovery file atomically. An empty backup removes the file.
+pub fn save_system_backup(backup: &OptimizerSystemBackup) -> io::Result<()> {
+    let path = system_backup_file_path();
+    if backup.is_empty() {
+        return match fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e),
+        };
+    }
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    let text = serde_json::to_string_pretty(backup).unwrap_or_else(|_| "{}".to_string());
+    fs::write(&tmp, text)?;
+    fs::rename(&tmp, &path)
 }
 
 #[cfg(test)]
@@ -164,5 +197,42 @@ mod tests {
         let file = state_file_path();
         assert_eq!(file.file_name().unwrap(), "noraway-state.json");
         assert_eq!(file.parent().unwrap().file_name().unwrap(), "Noraway");
+        let backup = system_backup_file_path();
+        assert_eq!(backup.file_name().unwrap(), "optimizer-system-backup.json");
+        assert_eq!(backup.parent(), file.parent());
+    }
+
+    #[test]
+    fn system_backup_round_trips_and_is_empty_when_clean() {
+        use crate::types::{OptimizerSystemBackup, RegBackupValue, SuspendedHelper};
+        let empty = OptimizerSystemBackup::default();
+        assert!(empty.is_empty());
+        let backup = OptimizerSystemBackup {
+            power_plan_changed: true,
+            original_power_plan: crate::optimizer::POWER_PLAN_BALANCED.to_string(),
+            suspended_helpers: vec![SuspendedHelper { pid: 42, name: "chrome.exe".to_string() }],
+            tcp_changed: true,
+            tcp_backup: vec![RegBackupValue {
+                path: "SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces\\{x}".to_string(),
+                name: "TcpNoDelay".to_string(),
+                existed: false,
+                value: 0,
+            }],
+            netbios_changed: false,
+            netbios_backup: Vec::new(),
+            llmnr_backup: Some(RegBackupValue {
+                path: "SOFTWARE\\Policies\\Microsoft\\Windows NT\\DNSClient".to_string(),
+                name: "EnableMulticast".to_string(),
+                existed: true,
+                value: 1,
+            }),
+        };
+        assert!(!backup.is_empty());
+        let text = serde_json::to_string(&backup).unwrap();
+        let back: OptimizerSystemBackup = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, backup);
+        // Unknown or missing fields fall back to defaults.
+        let partial: OptimizerSystemBackup = serde_json::from_str("{}").unwrap();
+        assert!(partial.is_empty());
     }
 }

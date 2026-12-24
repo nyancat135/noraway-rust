@@ -5,7 +5,7 @@
 //! watcher and the input and overlay threads of the platform.
 
 use std::collections::BTreeMap;
-use std::sync::mpsc::{Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -105,6 +105,8 @@ pub struct Shared {
     pub optimizer: BTreeMap<String, OptimizerStatus>,
     /// Crash-recovery records of active boosts, keyed by game key.
     pub pending: BTreeMap<String, OptimizerPendingRestore>,
+    /// Live values of the system-level optimizer actions (helpers, trim, power, network).
+    pub system: OptimizerSystemStatus,
     /// Games known to the optimizer: the catalog plus games found installed on this PC.
     pub games: Vec<GameInfo>,
     pub gamepads: GamepadsState,
@@ -129,6 +131,7 @@ impl Default for Shared {
                 })
                 .collect(),
             pending: BTreeMap::new(),
+            system: OptimizerSystemStatus::default(),
             games: noraway_core::games::catalog_game_infos(),
             gamepads: GamepadsState::default(),
             running_games: Vec::new(),
@@ -162,6 +165,8 @@ pub enum Command {
     ScanGames,
     /// Replace the list of games added by hand (name, exe and folder).
     SetManualGames(Vec<noraway_core::games::ManualGame>),
+    /// Put every optimizer change back now and pause until the game closes or a switch changes.
+    RestoreEverything,
     Shutdown,
 }
 
@@ -179,6 +184,8 @@ pub trait PlatformBridge: Send {
     fn scan_games(&mut self) {}
     /// Take the games added by hand on the Optimizer screen.
     fn set_manual_games(&mut self, _games: Vec<noraway_core::games::ManualGame>) {}
+    /// Put every optimizer change back now and pause the optimizer.
+    fn restore_everything(&mut self) {}
     /// Reset the live counters.
     fn reset_stats(&mut self);
     /// Reset the mouse device tests (the polling rate probe).
@@ -217,6 +224,7 @@ impl Runtime {
                 speed: s.speed.clone(),
                 optimizer: s.optimizer.clone(),
                 pending: s.pending.clone(),
+                system: s.system.clone(),
                 games: s.games.clone(),
                 gamepads: s.gamepads.clone(),
                 running_games: s.running_games.clone(),
@@ -329,6 +337,9 @@ impl EngineState {
             }
             Command::SetManualGames(games) => {
                 self.bridge.set_manual_games(games);
+            }
+            Command::RestoreEverything => {
+                self.bridge.restore_everything();
             }
             Command::Shutdown => {
                 self.bridge.shutdown();
