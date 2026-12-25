@@ -43,7 +43,7 @@ pub const MIN_WINDOW_H: f32 = 760.0;
 pub const CONTENT_MAX_W: f32 = 1316.0;
 
 /// Longest name the welcome screen and the name card accept.
-pub const NAME_MAX: usize = 32;
+pub const NAME_MAX: usize = 15;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {

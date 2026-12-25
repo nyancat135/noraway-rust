@@ -13,7 +13,7 @@
     ['brackets', 'Brackets'], ['triangle', 'Triangle'], ['x', 'X']
   ];
   var PREVIEW_MODES = [['game', 'Game scene'], ['dark', 'Dark'], ['bright', 'Bright']];
-  var NAME_MAX = 32;
+  var NAME_MAX = 15;
 
   // UI colour styles: the same 15 built-in styles as the PC build, plus Custom.
   // The list comes from the Rust core (data.js); the fallback keeps the page usable alone.
