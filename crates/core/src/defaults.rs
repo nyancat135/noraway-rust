@@ -77,8 +77,8 @@ pub fn migrate_state(raw: Option<&Value>) -> PersistedState {
     let mut s = base.clone();
 
     if let Some(name) = obj.get("profileName").and_then(Value::as_str) {
-        // The welcome-screen name: trimmed and kept to 32 characters. Empty = not set yet.
-        let cleaned: String = name.trim().chars().take(32).collect();
+        // The welcome-screen name: trimmed and kept to 15 characters. Empty = not set yet.
+        let cleaned: String = name.trim().chars().take(15).collect();
         s.profile_name = cleaned.trim_end().to_string();
     }
     if let Some(v) = field::<bool>(obj, "started") {
@@ -412,7 +412,8 @@ mod tests {
         let blank = serde_json::json!({ "profileName": "   " });
         assert!(migrate_state(Some(&blank)).profile_name.is_empty());
         let long = serde_json::json!({ "profileName": "abcdefghijklmnopqrstuvwxyz0123456789" });
-        assert_eq!(migrate_state(Some(&long)).profile_name.chars().count(), 32);
+        assert_eq!(migrate_state(Some(&long)).profile_name, "abcdefghijklmno");
+        assert_eq!(migrate_state(Some(&long)).profile_name.chars().count(), 15);
     }
 
     #[test]
