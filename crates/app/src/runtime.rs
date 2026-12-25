@@ -70,31 +70,12 @@ pub struct PadFamilyStat {
     pub last_event_at: Option<f64>,
 }
 
-/// Live values of the first connected controller (XInput on Windows).
-#[derive(Clone, Debug, PartialEq)]
-pub struct PadLive {
-    pub name: String,
-    /// Buttons held right now.
-    pub buttons: Vec<PadButton>,
-    /// Sticks in -1.0..1.0 (Y: up is negative, like XInput).
-    pub left_x: f32,
-    pub left_y: f32,
-    pub right_x: f32,
-    pub right_y: f32,
-    /// Triggers in 0.0..1.0.
-    pub left_trigger: f32,
-    pub right_trigger: f32,
-    /// Battery text, empty when it could not be read.
-    pub battery: String,
-}
-
+/// Button press rates of the controller families, shown in the Device
+/// activity table on the Noraway speed screen.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GamepadsState {
-    pub supported: bool,
-    pub pads: Vec<String>,
     pub xbox: PadFamilyStat,
     pub playstation: PadFamilyStat,
-    pub pad: Option<PadLive>,
 }
 
 /// Everything the UI shows that comes from a background thread.

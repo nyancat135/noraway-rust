@@ -1,11 +1,11 @@
-//! XInput gamepad polling.
+//! XInput gamepad button-rate polling for the Device activity table on the
+//! Noraway speed screen.
 //!
-//! The Electron app reads controllers through the browser Gamepad API. In this
-//! Rust build the controller input comes from XInput (xinput1_4.dll, with
+//! Rust build the controller buttons come from XInput (xinput1_4.dll, with
 //! xinput1_3.dll and xinput9_1_0.dll as fallbacks), so Xbox-compatible pads
-//! work natively and show live numbers in the "Xbox" row. XInput cannot report
-//! DualShock / DualSense or Switch pads as their own family, so those rows
-//! stay Offline and say so.
+//! work natively and show a live button rate in the "Xbox" row. XInput cannot
+//! report DualShock / DualSense or Switch pads as their own family, so the
+//! PlayStation row stays Offline and says so.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -13,12 +13,10 @@ use std::thread;
 use std::time::Duration;
 
 use noraway_core::clock::{Clock, RealClock};
-use noraway_core::pad_health::{battery_label, stick_axis, trigger_fraction};
-use noraway_core::types::PadButton;
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::core::w;
 
-use crate::runtime::{GamepadsState, PadFamilyStat, PadLive, Shared};
+use crate::runtime::{GamepadsState, PadFamilyStat, Shared};
 
 static RESET: AtomicBool = AtomicBool::new(false);
 
@@ -29,6 +27,7 @@ pub fn reset_stats() {
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
+#[allow(dead_code)]
 struct XInputGamepad {
     buttons: u16,
     left_trigger: u8,
@@ -46,17 +45,9 @@ struct XInputState {
     gamepad: XInputGamepad,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct XInputBattery {
-    battery_type: u8,
-    battery_level: u8,
-}
-
 type FnXInputGetState = unsafe extern "system" fn(u32, *mut XInputState) -> u32;
-type FnXInputGetBattery = unsafe extern "system" fn(u32, u8, *mut XInputBattery) -> u32;
 
-fn load_xinput() -> Option<(FnXInputGetState, Option<FnXInputGetBattery>)> {
+fn load_xinput() -> Option<FnXInputGetState> {
     for dll in [w!("xinput1_4.dll"), w!("xinput1_3.dll"), w!("xinput9_1_0.dll")] {
         unsafe {
             let module = match LoadLibraryW(dll) {
@@ -65,70 +56,48 @@ fn load_xinput() -> Option<(FnXInputGetState, Option<FnXInputGetBattery>)> {
             };
             if let Some(proc) = GetProcAddress(module, windows::core::s!("XInputGetState")) {
                 let f: FnXInputGetState = std::mem::transmute(proc);
-                let battery = GetProcAddress(module, windows::core::s!("XInputGetBatteryInformation"))
-                    .map(|p| std::mem::transmute::<unsafe extern "system" fn() -> isize, FnXInputGetBattery>(p));
-                return Some((f, battery));
+                return Some(f);
             }
         }
     }
     None
 }
 
-/// XInput button bit -> pad button. Triggers are handled separately.
-const BUTTONS: [(u16, PadButton); 14] = [
-    (0x0001, PadButton::Up),
-    (0x0002, PadButton::Down),
-    (0x0004, PadButton::Left),
-    (0x0008, PadButton::Right),
-    (0x0010, PadButton::Start),
-    (0x0020, PadButton::Back),
-    (0x0040, PadButton::Ls),
-    (0x0080, PadButton::Rs),
-    (0x0100, PadButton::Lb),
-    (0x0200, PadButton::Rb),
-    (0x1000, PadButton::A),
-    (0x2000, PadButton::B),
-    (0x4000, PadButton::X),
-    (0x8000, PadButton::Y),
+/// XInput button bit for each counted button; entries 6 and 7 are the
+/// triggers (LT, RT) and are read from the trigger values instead.
+const BUTTON_BITS: [u16; 16] = [
+    0x1000, // A
+    0x2000, // B
+    0x4000, // X
+    0x8000, // Y
+    0x0100, // LB
+    0x0200, // RB
+    0,      // LT
+    0,      // RT
+    0x0020, // Back
+    0x0010, // Start
+    0x0040, // LS
+    0x0080, // RS
+    0x0001, // D-pad up
+    0x0002, // D-pad down
+    0x0004, // D-pad left
+    0x0008, // D-pad right
 ];
 
-fn idx(button: PadButton) -> usize {
-    PadButton::ALL.iter().position(|b| *b == button).unwrap_or(0)
-}
-
-/// One XInput slot: 16 button bits plus raw sticks and triggers.
-#[derive(Clone, Copy, Default)]
-struct RawPad {
-    pressed: [bool; 16],
-    left_trigger: u8,
-    right_trigger: u8,
-    lx: i16,
-    ly: i16,
-    rx: i16,
-    ry: i16,
-}
-
-/// Read one slot into a full 16-button state and the raw stick values.
-unsafe fn read_pad(get_state: FnXInputGetState, slot: u32) -> Option<RawPad> {
+/// Read one XInput slot: the 16 button and trigger states.
+unsafe fn read_buttons(get_state: FnXInputGetState, slot: u32) -> Option<[bool; 16]> {
     let mut state = XInputState::default();
     if unsafe { get_state(slot, &mut state) } != 0 {
         return None;
     }
+    let g = state.gamepad;
     let mut pressed = [false; 16];
-    for (bit, button) in BUTTONS {
-        pressed[idx(button)] = state.gamepad.buttons & bit != 0;
+    for (i, bits) in BUTTON_BITS.iter().enumerate() {
+        pressed[i] = g.buttons & *bits != 0;
     }
-    pressed[idx(PadButton::Lt)] = state.gamepad.left_trigger > 128;
-    pressed[idx(PadButton::Rt)] = state.gamepad.right_trigger > 128;
-    Some(RawPad {
-        pressed,
-        left_trigger: state.gamepad.left_trigger,
-        right_trigger: state.gamepad.right_trigger,
-        lx: state.gamepad.thumb_lx,
-        ly: state.gamepad.thumb_ly,
-        rx: state.gamepad.thumb_rx,
-        ry: state.gamepad.thumb_ry,
-    })
+    pressed[6] = g.left_trigger > 128;
+    pressed[7] = g.right_trigger > 128;
+    Some(pressed)
 }
 
 struct Tracker {
@@ -182,63 +151,38 @@ pub fn spawn(shared: Arc<Mutex<Shared>>) {
         .spawn(move || run(shared));
 }
 
-fn report(shared: &Arc<Mutex<Shared>>, pads: Vec<String>, xbox: PadFamilyStat, playstation: PadFamilyStat) {
+fn report(shared: &Arc<Mutex<Shared>>, xbox: PadFamilyStat, playstation: PadFamilyStat) {
     if let Ok(mut s) = shared.lock() {
-        s.gamepads = GamepadsState {
-            supported: true,
-            pads,
-            xbox,
-            playstation,
-            pad: None,
-        };
+        s.gamepads = GamepadsState { xbox, playstation };
     }
 }
 
 fn run(shared: Arc<Mutex<Shared>>) {
-    let Some((get_state, get_battery)) = load_xinput() else {
-        report(&shared, Vec::new(), PadFamilyStat::default(), PadFamilyStat::default());
+    let Some(get_state) = load_xinput() else {
+        report(&shared, PadFamilyStat::default(), PadFamilyStat::default());
         return;
     };
     let clock = RealClock::new();
     let mut xbox = Tracker::new();
     let mut ps = Tracker::new();
-    let mut battery_text = String::new();
-    let mut battery_tick: u32 = 0;
 
     loop {
         if RESET.swap(false, Ordering::SeqCst) {
             xbox = Tracker::new();
             ps = Tracker::new();
         }
-        // Poll all four slots; the first connected pad drives buttons and stats.
-        let mut pads: Vec<String> = Vec::new();
-        let mut first: Option<(u32, RawPad)> = None;
+        // Poll all four slots; the first connected pad drives the rate.
+        let mut first: Option<[bool; 16]> = None;
         for slot in 0..4u32 {
-            if let Some(raw) = unsafe { read_pad(get_state, slot) } {
-                pads.push(format!("Xbox controller (XInput slot {})", slot + 1));
+            if let Some(pressed) = unsafe { read_buttons(get_state, slot) } {
                 if first.is_none() {
-                    first = Some((slot, raw));
+                    first = Some(pressed);
                 }
             }
         }
-        // Battery: ask every ~2 seconds (125 polls of 16 ms) or when the pad connects.
-        if battery_tick == 0 {
-            battery_text = match (first.as_ref(), get_battery) {
-                (Some((slot, _)), Some(f)) => {
-                    let mut b = XInputBattery::default();
-                    if unsafe { f(*slot, 0, &mut b) } == 0 {
-                        battery_label(b.battery_type, b.battery_level)
-                    } else {
-                        String::new()
-                    }
-                }
-                _ => String::new(),
-            };
-        }
-        battery_tick = (battery_tick + 1) % 125;
         let now = clock.now_ms();
-        let current = first.as_ref().map(|(_, r)| r.pressed).unwrap_or([false; 16]);
-        for i in 0..PadButton::ALL.len() {
+        let current = first.unwrap_or([false; 16]);
+        for i in 0..current.len() {
             if current[i] != xbox.pressed[i] {
                 if current[i] {
                     xbox.note(now);
@@ -248,32 +192,7 @@ fn run(shared: Arc<Mutex<Shared>>) {
         }
         let xbox_stat = xbox.stat(now, first.is_some());
         let ps_stat = ps.stat(now, false);
-        let live = first.as_ref().map(|(slot, r)| PadLive {
-            name: format!("Xbox controller (XInput slot {})", slot + 1),
-            buttons: PadButton::ALL
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| r.pressed[*i])
-                .map(|(_, b)| *b)
-                .collect(),
-            left_x: stick_axis(r.lx),
-            left_y: stick_axis(r.ly),
-            right_x: stick_axis(r.rx),
-            right_y: stick_axis(r.ry),
-            left_trigger: trigger_fraction(r.left_trigger),
-            right_trigger: trigger_fraction(r.right_trigger),
-            battery: battery_text.clone(),
-        });
-
-        if let Ok(mut s) = shared.lock() {
-            s.gamepads = GamepadsState {
-                supported: true,
-                pads,
-                xbox: xbox_stat,
-                playstation: ps_stat,
-                pad: live,
-            };
-        }
+        report(&shared, xbox_stat, ps_stat);
         thread::sleep(Duration::from_millis(16));
     }
 }

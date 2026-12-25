@@ -9,7 +9,7 @@
 
 use std::collections::HashSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -319,6 +319,7 @@ pub fn catalog_game_infos() -> Vec<GameInfo> {
             builtin: true,
             manual: false,
             installed: None,
+            launch: None,
         })
         .collect()
 }
@@ -346,7 +347,8 @@ pub fn build_library(installed: &[InstalledGame], manual: &[ManualGame]) -> (Vec
     for m in manual {
         let name: String = m.name.trim().chars().take(48).collect();
         let exe = m.exe.trim().to_lowercase();
-        let folder = m.folder.trim().trim_end_matches(['\\', '/']).to_lowercase();
+        let folder_raw = m.folder.trim().trim_end_matches(['\\', '/']).to_string();
+        let folder = folder_raw.to_lowercase();
         if name.is_empty() || (exe.is_empty() && folder.is_empty()) {
             continue;
         }
@@ -370,6 +372,7 @@ pub fn build_library(installed: &[InstalledGame], manual: &[ManualGame]) -> (Vec
             builtin: false,
             manual: true,
             installed: None,
+            launch: manual_launch(&exe, &folder_raw),
         });
         rules.push(GameRule {
             key,
@@ -389,6 +392,11 @@ pub fn build_library(installed: &[InstalledGame], manual: &[ManualGame]) -> (Vec
             if let Some(info) = infos.iter_mut().find(|i| i.key == spec.key) {
                 if info.installed.is_none() {
                     info.installed = Some(ig.source.clone());
+                }
+                // Find the game exe inside this install folder (read-only) so
+                // the Tools tab can start the game with one click.
+                if info.launch.is_none() {
+                    info.launch = catalog_launch(spec, &ig.folder);
                 }
             }
             continue;
@@ -420,6 +428,7 @@ pub fn build_library(installed: &[InstalledGame], manual: &[ManualGame]) -> (Vec
                 builtin: false,
                 manual: false,
                 installed: Some(ig.source.clone()),
+                launch: discover_launch(folder),
             },
             GameRule {
                 key,
@@ -437,21 +446,42 @@ pub fn build_library(installed: &[InstalledGame], manual: &[ManualGame]) -> (Vec
     (infos, rules)
 }
 
+/// Folders that never hold the game exe itself.
+const SKIP_DIRS: [&str; 11] = [
+    "_commonredist",
+    "redist",
+    "redistributable",
+    "easyanticheat",
+    "battleye",
+    "support",
+    "directx",
+    "dotnet",
+    "vcredist",
+    "engine",
+    "crashreportclient",
+];
+
+/// All game exe files inside an install folder (read-only: file names, paths
+/// and sizes only), largest first. Helper exes and files below 200 KB are skipped.
+fn find_exes(folder: &str) -> Vec<(u64, String, PathBuf)> {
+    let root = Path::new(folder);
+    if !root.is_dir() {
+        return Vec::new();
+    }
+    let mut found: Vec<(u64, String, PathBuf)> = Vec::new();
+    let mut budget = 4000usize;
+    walk_exes(root, 0, &mut found, &mut budget);
+    found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    found
+}
+
 /// Look for the game exe inside an install folder (read-only, file names and
 /// sizes only). Returns up to three lowercase exe names, largest first.
 /// Helper exes (launchers, crash handlers, anti-cheat) and files below 200 KB
 /// are skipped.
 pub fn discover_exes(folder: &str) -> Vec<String> {
-    let root = Path::new(folder);
-    if !root.is_dir() {
-        return Vec::new();
-    }
-    let mut found: Vec<(u64, String)> = Vec::new();
-    let mut budget = 4000usize;
-    walk_exes(root, 0, &mut found, &mut budget);
-    found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
     let mut out: Vec<String> = Vec::new();
-    for (_, name) in found {
+    for (_, name, _) in find_exes(folder) {
         let lower = name.to_lowercase();
         if out.contains(&lower) {
             continue;
@@ -464,7 +494,13 @@ pub fn discover_exes(folder: &str) -> Vec<String> {
     out
 }
 
-fn walk_exes(dir: &Path, depth: u8, found: &mut Vec<(u64, String)>, budget: &mut usize) {
+/// Full path of the most likely game exe in an install folder (the largest
+/// non-helper exe). None when the folder has no such exe.
+pub fn discover_launch(folder: &str) -> Option<String> {
+    find_exes(folder).into_iter().next().map(|(_, _, path)| path.display().to_string())
+}
+
+fn walk_exes(dir: &Path, depth: u8, found: &mut Vec<(u64, String, PathBuf)>, budget: &mut usize) {
     if depth > 4 || *budget == 0 {
         return;
     }
@@ -478,20 +514,7 @@ fn walk_exes(dir: &Path, depth: u8, found: &mut Vec<(u64, String)>, budget: &mut
         let name = entry.file_name().to_string_lossy().to_string();
         if ft.is_dir() {
             let lower = name.to_lowercase();
-            if matches!(
-                lower.as_str(),
-                "_commonredist"
-                    | "redist"
-                    | "redistributable"
-                    | "easyanticheat"
-                    | "battleye"
-                    | "support"
-                    | "directx"
-                    | "dotnet"
-                    | "vcredist"
-                    | "engine"
-                    | "crashreportclient"
-            ) {
+            if SKIP_DIRS.contains(&lower.as_str()) {
                 continue;
             }
             walk_exes(&entry.path(), depth + 1, found, budget);
@@ -504,9 +527,102 @@ fn walk_exes(dir: &Path, depth: u8, found: &mut Vec<(u64, String)>, budget: &mut
             if size < 200_000 {
                 continue;
             }
-            found.push((size, name));
+            found.push((size, name, entry.path()));
         }
     }
+}
+
+/// Find the game exe of a catalog game inside its install folder. Only the
+/// process exe names of that game are matched; nothing is run or changed.
+fn catalog_launch(spec: &GameSpec, folder: &str) -> Option<String> {
+    let root = Path::new(folder);
+    if !root.is_dir() {
+        return None;
+    }
+    // Minecraft runs on javaw.exe from the Java runtime, not from the game
+    // folder, so only the Minecraft exe itself counts here.
+    let wanted: Vec<String> = spec
+        .processes
+        .iter()
+        .map(|p| p.trim().to_lowercase())
+        .filter(|p| !p.is_empty() && p != "javaw.exe")
+        .collect();
+    if wanted.is_empty() {
+        return None;
+    }
+    let mut best: Option<(usize, PathBuf)> = None;
+    let mut budget = 4000usize;
+    walk_named_exe(root, &wanted, 0, 5, &mut best, &mut budget);
+    best.map(|(_, path)| path.display().to_string())
+}
+
+fn walk_named_exe(
+    dir: &Path,
+    wanted: &[String],
+    depth: u8,
+    max_depth: u8,
+    best: &mut Option<(usize, PathBuf)>,
+    budget: &mut usize,
+) {
+    if depth > max_depth || *budget == 0 || matches!(best, Some((0, _))) {
+        return;
+    }
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    for entry in rd.flatten() {
+        if *budget == 0 {
+            return;
+        }
+        *budget -= 1;
+        let Ok(ft) = entry.file_type() else { continue };
+        let name = entry.file_name().to_string_lossy().to_string();
+        if ft.is_dir() {
+            let lower = name.to_lowercase();
+            if SKIP_DIRS.contains(&lower.as_str()) {
+                continue;
+            }
+            walk_named_exe(&entry.path(), wanted, depth + 1, max_depth, best, budget);
+        } else if ft.is_file() {
+            let lower = name.to_lowercase();
+            if !lower.ends_with(".exe") || is_helper_exe(&lower) {
+                continue;
+            }
+            if let Some(rank) = wanted.iter().position(|w| *w == lower) {
+                let better = match best {
+                    Some((r, _)) => rank < *r,
+                    None => true,
+                };
+                if better {
+                    *best = Some((rank, entry.path()));
+                }
+            }
+        }
+    }
+}
+
+/// Exe path of a hand-added game: the typed exe inside the typed folder, or
+/// the most likely exe in the folder when only the folder was typed.
+fn manual_launch(exe: &str, folder: &str) -> Option<String> {
+    if folder.is_empty() || !Path::new(folder).is_dir() {
+        return None;
+    }
+    if !exe.is_empty() {
+        // Windows file names are not case sensitive: look for the file by name
+        // ignoring case so a typed "MyGame.exe" and saved "mygame.exe" match.
+        let direct = Path::new(folder).join(exe);
+        if direct.is_file() {
+            return Some(direct.display().to_string());
+        }
+        if let Ok(rd) = fs::read_dir(folder) {
+            for entry in rd.flatten() {
+                let name = entry.file_name().to_string_lossy().to_lowercase();
+                if name == exe && entry.path().is_file() {
+                    return Some(entry.path().display().to_string());
+                }
+            }
+        }
+        return None;
+    }
+    discover_launch(folder)
 }
 
 /// Exe names that are never the game itself when a rule matches a whole folder.
@@ -793,6 +909,12 @@ mod tests {
         assert_eq!(extra.name, "My Indie Game");
         assert_eq!(extra.installed.as_deref(), Some("Steam"));
         assert!(!extra.builtin);
+        // Its launch path is the largest non-helper exe found in the folder.
+        let launch = extra.launch.clone().expect("launch path for the indie game");
+        assert!(launch.ends_with("MyIndieGame.exe"), "launch={launch}");
+        assert!(!launch.contains("Launcher") && !launch.contains("Crash"));
+        // Catalog games with no real folder on this PC have no launch path.
+        assert!(infos.iter().find(|i| i.key == "fortnite").unwrap().launch.is_none());
         let rule = rules.iter().find(|r| r.key == "my-indie-game").unwrap();
         assert_eq!(rule.processes[0], "myindiegame.exe");
         assert!(!rule.processes.iter().any(|p| p.contains("launcher") || p.contains("crash")));
@@ -802,6 +924,52 @@ mod tests {
         // The extra rule finds a running process inside the folder.
         let list = vec![entry_at(5, "MyIndieGame.exe", &format!(r"{}\\bin\\MyIndieGame.exe", game_dir.display()))];
         assert_eq!(match_rule_process(&rule.processes, &rule.path_hints, &list).unwrap().pid, 5);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn launch_paths_are_found_for_catalog_and_manual_games() {
+        let dir = std::env::temp_dir().join(format!("noraway-launch-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let cs = dir.join("Counter-Strike 2");
+        fs::create_dir_all(cs.join("game").join("bin").join("win64")).unwrap();
+        fs::write(cs.join("game").join("bin").join("win64").join("cs2.exe"), vec![0u8; 400_000]).unwrap();
+        fs::write(cs.join("cs2.exe"), vec![0u8; 300_000]).unwrap();
+        let manual_dir = dir.join("My Game");
+        fs::create_dir_all(&manual_dir).unwrap();
+        fs::write(manual_dir.join("MyGame.exe"), vec![0u8; 300_000]).unwrap();
+        let folder_only = dir.join("Folder Game");
+        fs::create_dir_all(&folder_only).unwrap();
+        fs::write(folder_only.join("IndieGame.exe"), vec![0u8; 300_000]).unwrap();
+        fs::write(folder_only.join("IndieGameLauncher.exe"), vec![0u8; 500_000]).unwrap();
+        let installed = vec![InstalledGame {
+            name: "Counter-Strike 2".into(),
+            folder: cs.display().to_string(),
+            source: "Steam".into(),
+            library: true,
+        }];
+        let manual = vec![
+            ManualGame { key: "my-game".into(), name: "My Game".into(), exe: "mygame.exe".into(), folder: manual_dir.display().to_string() },
+            ManualGame { key: "folder-game".into(), name: "Folder Game".into(), exe: "".into(), folder: folder_only.display().to_string() },
+            ManualGame { key: "gone-game".into(), name: "Gone Game".into(), exe: "gone.exe".into(), folder: dir.join("missing").display().to_string() },
+        ];
+        let (infos, _) = build_library(&installed, &manual);
+        let cs_info = infos.iter().find(|i| i.key == "cs2").unwrap();
+        assert_eq!(cs_info.installed.as_deref(), Some("Steam"));
+        let cs_launch = cs_info.launch.clone().expect("cs2 launch path");
+        assert!(cs_launch.ends_with("cs2.exe"), "cs_launch={cs_launch}");
+        assert!(Path::new(&cs_launch).is_file());
+        let my = infos.iter().find(|i| i.key == "my-game").unwrap();
+        let my_launch = my.launch.clone().expect("manual launch path");
+        assert!(my_launch.ends_with("MyGame.exe"), "my_launch={my_launch}");
+        let folder = infos.iter().find(|i| i.key == "folder-game").unwrap();
+        let folder_launch = folder.launch.clone().expect("folder-only launch path");
+        assert!(folder_launch.ends_with("IndieGame.exe"), "folder_launch={folder_launch}");
+        let gone = infos.iter().find(|i| i.key == "gone-game").unwrap();
+        assert!(gone.launch.is_none());
+        // Catalog games with no installed folder have no launch path either.
+        assert!(infos.iter().find(|i| i.key == "fortnite").unwrap().launch.is_none());
+        assert!(infos.iter().filter(|i| i.key != "cs2").all(|i| i.launch.is_none() || i.manual));
         let _ = fs::remove_dir_all(&dir);
     }
 

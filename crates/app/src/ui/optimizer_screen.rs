@@ -746,6 +746,7 @@ impl NorawayApp {
                 builtin: false,
                 manual: false,
                 installed: None,
+                launch: None,
             });
         let settings = self.state.optimizer_for(&selected.key);
         let status = self.status_for(&selected.key, &selected.name, &settings);

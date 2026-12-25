@@ -1,7 +1,7 @@
 //! Noraway (Rust + GPUI edition).
 //!
 //! Raw input monitor, crosshair overlay and game priority optimizer for
-//! Windows, with mouse tools and input speed settings. The window and all screens are drawn with
+//! Windows, with mouse tools, input speed settings and a local Tools tab. The window and all screens are drawn with
 //! GPUI. Windows input uses raw Win32 calls from the `platform::win` module.
 //!
 //! Command line:
@@ -16,10 +16,6 @@ mod platform;
 mod runtime;
 mod ui;
 mod updater;
-
-/// The pad helpers are also reachable as `super::pads` from inside the UI module.
-#[allow(unused_imports)]
-pub use ui::pads;
 
 use gpui::prelude::*;
 use gpui::*;

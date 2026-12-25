@@ -1,27 +1,6 @@
 //! Text helpers shared by the UI: labels and number formats.
 
-use crate::types::{PadButton, RateStat};
-
-pub fn pad_label(button: PadButton) -> &'static str {
-    match button {
-        PadButton::A => "A",
-        PadButton::B => "B",
-        PadButton::X => "X",
-        PadButton::Y => "Y",
-        PadButton::Lb => "LB",
-        PadButton::Rb => "RB",
-        PadButton::Lt => "LT",
-        PadButton::Rt => "RT",
-        PadButton::Back => "Back",
-        PadButton::Start => "Start",
-        PadButton::Ls => "LS",
-        PadButton::Rs => "RS",
-        PadButton::Up => "D-pad up",
-        PadButton::Down => "D-pad down",
-        PadButton::Left => "D-pad left",
-        PadButton::Right => "D-pad right",
-    }
-}
+use crate::types::RateStat;
 
 pub fn format_int<T: Into<f64>>(n: T) -> String {
     let v = n.into().round() as i64;
@@ -81,11 +60,5 @@ mod tests {
         assert_eq!(format_gap(Some(1.234)), "1.23 ms");
         assert_eq!(format_gap(Some(12.34)), "12.3 ms");
         assert_eq!(format_gap(None), "—");
-    }
-
-    #[test]
-    fn pad_labels_are_readable() {
-        assert_eq!(pad_label(PadButton::A), "A");
-        assert_eq!(pad_label(PadButton::Up), "D-pad up");
     }
 }

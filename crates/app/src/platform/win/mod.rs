@@ -12,6 +12,7 @@ pub mod overlay;
 pub mod rawin;
 pub mod readiness;
 pub mod speed;
+pub mod sysload;
 pub mod system_boost;
 pub mod tray;
 

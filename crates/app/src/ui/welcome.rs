@@ -410,7 +410,7 @@ impl NorawayApp {
                                     .text_size(px(14.0))
                                     .text_color(c(MUTED))
                                     .line_height(px(21.0))
-                                    .child("Crosshair overlay, input speed, mouse tools, controller health and a game optimizer — in one small native Windows app."),
+                                    .child("Crosshair overlay, input speed, mouse tools, a game optimizer and handy game tools — in one small native Windows app."),
                             )
                             .child(welcome)
                             .child(div().flex().items_center().gap(px(10.0)).child(unlock).child(another))
