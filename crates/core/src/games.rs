@@ -606,12 +606,9 @@ fn manual_launch(exe: &str, folder: &str) -> Option<String> {
         return None;
     }
     if !exe.is_empty() {
-        // Windows file names are not case sensitive: look for the file by name
-        // ignoring case so a typed "MyGame.exe" and saved "mygame.exe" match.
-        let direct = Path::new(folder).join(exe);
-        if direct.is_file() {
-            return Some(direct.display().to_string());
-        }
+        // Windows file names are not case sensitive: look for the file in the
+        // folder ignoring case, and use the real file name on disk (a typed
+        // "mygame.exe" and a saved "MyGame.exe" are the same file).
         if let Ok(rd) = fs::read_dir(folder) {
             for entry in rd.flatten() {
                 let name = entry.file_name().to_string_lossy().to_lowercase();
@@ -619,6 +616,10 @@ fn manual_launch(exe: &str, folder: &str) -> Option<String> {
                     return Some(entry.path().display().to_string());
                 }
             }
+        }
+        let direct = Path::new(folder).join(exe);
+        if direct.is_file() {
+            return Some(direct.display().to_string());
         }
         return None;
     }
