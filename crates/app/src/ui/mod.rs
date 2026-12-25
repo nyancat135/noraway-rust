@@ -4,15 +4,14 @@
 pub mod account;
 pub mod appearance;
 pub mod controls;
-pub mod controller;
 pub mod crosshair_screen;
 pub mod extras;
 pub mod mouse;
 pub mod optimizer_screen;
-pub mod pads;
 pub mod render;
 pub mod speed;
 pub mod theme;
+pub mod tools;
 pub mod updates;
 pub mod welcome;
 pub mod widgets;
@@ -51,7 +50,7 @@ pub enum Screen {
     Speed,
     Optimizer,
     Mouse,
-    Controller,
+    Tools,
     Appearance,
 }
 
@@ -61,7 +60,7 @@ impl Screen {
         Screen::Speed,
         Screen::Optimizer,
         Screen::Mouse,
-        Screen::Controller,
+        Screen::Tools,
         Screen::Appearance,
     ];
 
@@ -71,7 +70,7 @@ impl Screen {
             Screen::Speed => "Noraway speed",
             Screen::Optimizer => "Optimizer",
             Screen::Mouse => "Mouse",
-            Screen::Controller => "Input settings",
+            Screen::Tools => "Tools",
             Screen::Appearance => "Theme",
         }
     }
@@ -162,6 +161,20 @@ pub struct NorawayApp {
     pub readiness_loaded: bool,
     pub readiness_supported: bool,
     session_tick: u32,
+    /// Live system numbers for the Tools tab (read about once a second).
+    pub sys_snapshot: noraway_core::tools::SystemSnapshot,
+    sys_tick: u32,
+    /// Local day key ("YYYY-MM-DD") for today's play time.
+    day_key: String,
+    /// Seconds in the current play session (0 = no tracked game runs now).
+    pub play_session_seconds: f64,
+    /// Length of the last finished play session and its game names.
+    pub last_session_seconds: f64,
+    pub session_games_now: Vec<String>,
+    pub last_session_games: Vec<String>,
+    /// Play seconds since the last break reminder.
+    pub play_since_break: f64,
+    tools_save_tick: u32,
     overlay_toggle_seen: u64,
     last_tick: Option<Instant>,
     /// Step of the first-run tour (0-3). Shown until the tour is done or skipped.
@@ -177,6 +190,10 @@ impl NorawayApp {
         // remembered in the state file; `started` counts for this run only.
         state.started = false;
         state.profile_name = clean_name(&state.profile_name);
+        let day_key = crate::platform::local_day();
+        state.tools = state.tools.normalize();
+        state.tools.playtime.roll(&day_key);
+        let sys_snapshot = crate::platform::system_snapshot();
         let name_draft = state.profile_name.clone();
         let runtime = Runtime::start();
         let input_focus = cx.focus_handle();
@@ -219,6 +236,15 @@ impl NorawayApp {
             readiness_loaded: false,
             readiness_supported: false,
             session_tick: 0,
+            sys_snapshot,
+            sys_tick: 0,
+            day_key,
+            play_session_seconds: 0.0,
+            last_session_seconds: 0.0,
+            session_games_now: Vec::new(),
+            last_session_games: Vec::new(),
+            play_since_break: 0.0,
+            tools_save_tick: 0,
             overlay_toggle_seen: 0,
             last_tick: None,
             tour_step: 0,
@@ -543,6 +569,59 @@ impl NorawayApp {
             }
         }
 
+        // Tools tab: play-time counters, the live session timer and break reminders.
+        // Only tracked game time counts (Windows game detection feeds `running_games`).
+        let dt_secs = if dt_ms.is_finite() && dt_ms > 0.0 { dt_ms.min(1000.0) / 1000.0 } else { 0.0 };
+        let running = self.shared.running_games.clone();
+        if !running.is_empty() && self.state.started {
+            let day = self.day_key.clone();
+            self.state.tools.playtime.add(&day, dt_secs);
+            self.play_session_seconds += dt_secs;
+            self.play_since_break += dt_secs;
+            self.session_games_now = running.iter().map(|k| self.game_name(k)).collect();
+            self.tools_save_tick = self.tools_save_tick.wrapping_add(1);
+            if self.tools_save_tick >= 125 {
+                // Save the play-time numbers about every 5 seconds.
+                self.tools_save_tick = 0;
+                self.dirty = true;
+                self.save_due = Some(Instant::now());
+            }
+            let minutes = self.state.tools.playtime.break_minutes;
+            if minutes > 0 && self.play_since_break >= minutes as f64 * 60.0 {
+                self.play_since_break = 0.0;
+                self.toast(cx, format!("You have played for {minutes} minutes. Take a short break and stretch."));
+            }
+        } else if self.play_session_seconds > 0.0 {
+            self.last_session_seconds = self.play_session_seconds;
+            self.last_session_games = self.session_games_now.clone();
+            self.play_session_seconds = 0.0;
+            self.session_games_now.clear();
+            self.tools_save_tick = 0;
+            self.dirty = true;
+            self.save_due = Some(Instant::now());
+            if matches!(self.screen, Screen::Tools) {
+                cx.notify();
+            }
+        }
+
+        // About once a second: read the system numbers and roll the play-time day.
+        self.sys_tick = self.sys_tick.wrapping_add(1);
+        if self.sys_tick >= 25 {
+            self.sys_tick = 0;
+            let snap = crate::platform::system_snapshot();
+            let tools_open = matches!(self.screen, Screen::Tools) && self.state.started;
+            if snap != self.sys_snapshot {
+                self.sys_snapshot = snap;
+                if tools_open {
+                    cx.notify();
+                }
+            }
+            self.refresh_day_key();
+            if tools_open {
+                cx.notify();
+            }
+        }
+
         // Toast lifetime.
         if let Some(until) = self.toast_until {
             if Instant::now() >= until {
@@ -559,6 +638,19 @@ impl NorawayApp {
                     self.save_now();
                 }
             }
+        }
+    }
+
+    /// Move today's play time to a new day when the local date changes.
+    fn refresh_day_key(&mut self) {
+        let today = crate::platform::local_day();
+        if today.is_empty() || today == self.day_key {
+            return;
+        }
+        self.day_key = today.clone();
+        if self.state.tools.playtime.roll(&today) {
+            self.dirty = true;
+            self.save_due = Some(Instant::now());
         }
     }
 

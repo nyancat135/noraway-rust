@@ -224,7 +224,7 @@ impl Render for NorawayApp {
             self.start_screen(cx)
         } else {
             let screen_body: AnyElement = match self.screen {
-                Screen::Controller => self.controller_screen(cx),
+                Screen::Tools => self.tools_screen(cx),
                 Screen::Speed => self.speed_screen(cx),
                 Screen::Optimizer => {
                     let screen = self.optimizer_screen(cx);

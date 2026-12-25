@@ -495,9 +495,6 @@ input[type="range"] { width: 100%; accent-color: var(--accent); height: 32px; }
 .stat .k { font-size: 9.5px; font-weight: 700; letter-spacing: 0.5px; color: var(--dim); text-transform: uppercase; }
 .stat .v { font-size: 17px; font-weight: 800; margin-top: 2px; }
 
-.pad-list { display: flex; flex-direction: column; gap: 6px; }
-.pad-item { background: var(--inset); border: 1px solid var(--border-soft); border-radius: 11px; padding: 9px 10px; font-size: 12px; }
-
 .credit-list { display: flex; flex-direction: column; gap: 8px; }
 .credit-list .note b { color: var(--text); }
 

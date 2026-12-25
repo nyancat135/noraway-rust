@@ -175,7 +175,7 @@
     var notes = view.querySelectorAll('.note');
     for (var j = 0; j < notes.length; j++) {
       if (notes[j].textContent.indexOf('Noraway asks only for the "Display over other apps" permission') >= 0) {
-        notes[j].textContent = 'Honest limits on the phone: the crosshair overlay, custom editor, touch tester, controller check, UI scaling, colour styles, in-app updates and the phone optimizer are real. The game priority optimizer needs the PC build. Noraway asks for "Display over other apps" for the crosshair overlay, the internet for update checks and downloads, and "Install unknown apps" only when you install an update.';
+        notes[j].textContent = 'Honest limits on the phone: the crosshair overlay, custom editor, touch tester, UI scaling, colour styles, in-app updates and the phone optimizer are real. The game priority optimizer needs the PC build. Noraway asks for "Display over other apps" for the crosshair overlay, the internet for update checks and downloads, and "Install unknown apps" only when you install an update.';
       }
     }
     var active = document.querySelector('#tabs button.active');

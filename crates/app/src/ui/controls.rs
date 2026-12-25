@@ -27,6 +27,9 @@ pub enum Field {
     ManualName,
     ManualExe,
     ManualFolder,
+    /// Aim converter on the Tools tab: mouse DPI and in-game sensitivity.
+    AimDpi,
+    AimSens,
 }
 
 /// Sliders that can be dragged.
@@ -59,6 +62,8 @@ impl NorawayApp {
             Field::ManualName => Some(self.manual_name.clone()),
             Field::ManualExe => Some(self.manual_exe.clone()),
             Field::ManualFolder => Some(self.manual_folder.clone()),
+            Field::AimDpi => Some(self.state.tools.aim_dpi.to_string()),
+            Field::AimSens => Some(noraway_core::tools::format_sens(self.state.tools.aim_sens, false)),
         }
     }
 
@@ -129,6 +134,13 @@ impl NorawayApp {
                 if field == Field::ShareCode {
                     self.edit_text.retain(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '+' | '/' | '='));
                 }
+                // The aim converter takes a whole DPI number and a decimal sensitivity.
+                if field == Field::AimDpi {
+                    self.edit_text.retain(|c| c.is_ascii_digit());
+                }
+                if field == Field::AimSens {
+                    self.edit_text.retain(|c| c.is_ascii_digit() || c == '.');
+                }
                 let limit = match field {
                     Field::PlayerName => NAME_MAX,
                     Field::MouseName => 40,
@@ -137,6 +149,8 @@ impl NorawayApp {
                     Field::ManualName => 48,
                     Field::ManualExe => 80,
                     Field::ManualFolder => 260,
+                    Field::AimDpi => 5,
+                    Field::AimSens => 7,
                     _ => 24,
                 };
                 let text: String = self.edit_text.chars().take(limit).collect();
@@ -194,6 +208,25 @@ impl NorawayApp {
             }
             Field::ManualFolder => {
                 self.manual_folder = text.to_string();
+                cx.notify();
+            }
+            Field::AimDpi => {
+                if let Ok(v) = text.parse::<u32>() {
+                    if (noraway_core::tools::AIM_DPI_MIN..=noraway_core::tools::AIM_DPI_MAX).contains(&v) {
+                        self.edit(cx, |s| s.tools.aim_dpi = v);
+                    }
+                }
+                cx.notify();
+            }
+            Field::AimSens => {
+                if let Ok(v) = text.parse::<f32>() {
+                    if v.is_finite()
+                        && v >= noraway_core::tools::AIM_SENS_MIN
+                        && v <= noraway_core::tools::AIM_SENS_MAX
+                    {
+                        self.edit(cx, |s| s.tools.aim_sens = v);
+                    }
+                }
                 cx.notify();
             }
         }

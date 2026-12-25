@@ -20,12 +20,6 @@ window.NORAWAY_MISC_SRC = function () {
           '<div class="small" id="stLast">Last point: —</div>' +
         '</div>' +
         '<div class="card">' +
-          '<div class="card-h"><h2>Controller</h2><span class="badge">Basic</span></div>' +
-          '<p>Android can connect an Xbox, PlayStation or other controller by Bluetooth or USB. Tap the button to read the connected controllers. Some Android builds and WebViews do not report gamepads to apps; then the list stays empty.</p>' +
-          '<button class="btn primary" id="scanPad">Read controllers</button>' +
-          '<div class="pad-list" id="padList"></div>' +
-        '</div>' +
-        '<div class="card">' +
           '<div class="card-h"><h2>Mouse and keyboards</h2><span class="badge">Basic</span></div>' +
           '<p>A normal Android app cannot read raw mouse or keyboard reports like the PC build does. A USB or Bluetooth mouse shows up here as a pointing pointer on the touch pad (pointer type: mouse). The full raw input monitor with live rates and device names is on the PC build.</p>' +
           '<div class="small" id="pointerType">Pointer type: —</div>' +
@@ -59,8 +53,6 @@ window.NORAWAY_MISC_SRC = function () {
         pad.addEventListener('pointerup', function () { tester.active = Math.max(0, tester.active - 1); updateTesterStats(); });
         pad.addEventListener('pointercancel', function () { tester.active = Math.max(0, tester.active - 1); updateTesterStats(); });
       }
-      var scan = document.getElementById('scanPad');
-      if (scan) scan.addEventListener('click', scanGamepads);
       updateTesterStats();
     }
 
@@ -73,33 +65,6 @@ window.NORAWAY_MISC_SRC = function () {
       document.getElementById('stRate').textContent = String(tester.marks.length);
       document.getElementById('stFingers').textContent = String(tester.active);
       document.getElementById('stLast').textContent = tester.events ? ('Last point: x ' + tester.x + ' · y ' + tester.y) : 'Last point: —';
-    }
-
-    function scanGamepads() {
-      var list = document.getElementById('padList');
-      if (!list) return;
-      if (!navigator.getGamepads) {
-        list.innerHTML = '<div class="pad-item">This WebView does not give apps access to controllers.</div>';
-        return;
-      }
-      var pads = [];
-      try {
-        var raw = navigator.getGamepads();
-        for (var i = 0; i < raw.length; i++) if (raw[i]) pads.push(raw[i]);
-      } catch (e) { pads = []; }
-      if (!pads.length) {
-        list.innerHTML = '<div class="pad-item">No controller found. Connect one, press a button, then tap again.</div>';
-        return;
-      }
-      list.innerHTML = pads.map(function (p) {
-        var pressed = [];
-        for (var b = 0; b < (p.buttons || []).length; b++) {
-          if (p.buttons[b] && p.buttons[b].pressed) pressed.push('button ' + b);
-        }
-        return '<div class="pad-item"><b>' + esc(p.id || 'Controller') + '</b><br>Connected: ' + (p.connected ? 'yes' : 'no') +
-          ' · Buttons: ' + (p.buttons ? p.buttons.length : 0) + ' · Axes: ' + (p.axes ? p.axes.length : 0) +
-          (pressed.length ? '<br>Pressed now: ' + esc(pressed.join(', ')) : '') + '</div>';
-      }).join('');
     }
 
   // ---------- Credits tab ----------

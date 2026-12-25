@@ -8,7 +8,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/nyancat135/noraway-rust?style=for-the-badge&amp;labelColor=18191d&amp;color=f1f2f4&amp;label=licence" alt="Licence: MIT"></a>
 </p>
 
-Flip a switch and the crosshair you built sits in the middle of the screen while you play. Noraway also shows the real input rates your mouse and keyboard send, tests your mouse for double-click faults, lists controllers, and raises game priority while a game runs. Noraway is free, runs offline and needs no account. It does not send keyboard or mouse clicks to other apps. It is written in Rust with [GPUI](https://gpui.rs), the UI framework from Zed, and ships as one executable with no helper process.
+Flip a switch and the crosshair you built sits in the middle of the screen while you play. Noraway also shows the real input rates your mouse and keyboard send, tests your mouse for double-click faults, raises game priority while a game runs, and puts a small Tools tab next to them: one-click game launch, a live system snapshot, play time with a break reminder, a hotkey cheat sheet and an aim converter. Noraway is free, runs offline and needs no account. It does not send keyboard or mouse clicks to other apps. It is written in Rust with [GPUI](https://gpui.rs), the UI framework from Zed, and ships as one executable with no helper process.
 
 ## A crosshair for every game
 
@@ -46,9 +46,18 @@ Noraway listens to real devices and shows the numbers it measures.
 
 - **Raw Input monitor**: live mouse and keyboard rate, average gap, peak and per-device activity, plus a 60-second activity graph with the current, peak and average rate in that window. Device names come from Windows. Only real hardware events are counted. Reset stats clears the graph.
 - **Noraway speed**: Optimize turns on the speed profile: timer resolution to 0.5 ms ticks (1 ms period), Noraway's input priority to High and the input filter window from 12 ms to 0 ms. Revert puts them back. The page marks which rows are applied and which are guides for your mouse software.
-- **Controller**: Xbox, PlayStation and Switch pictures with clickable buttons and the name of each button in every layout. Controller health shows live left and right stick dots, LT and RT bars, the buttons held now and XInput battery text (Windows XInput pads).
 - **Mouse tests**: Polling rate check measures the middle gap between raw mouse reports and shows the rate next to the saved rate goal. Double-click test counts left presses, double hits, the shortest gap and the shortest press. Reset tests clears both. No device setting is changed.
 - **Mouse screen**: the mouse picture, the detected mouse name, the Devices card, the saved report rate goal, and live activity.
+
+## Game tools
+
+The Tools tab holds five small tools for real play. All of them are local: no account, no network, no telemetry, and none of them reads or writes game files or touches anti-cheat.
+
+- **Quick launch**: lists every optimizer game with a known exe file (found by the read-only installed-game scan on Windows, or from your folder and exe for a game added by hand) and starts it with one click, like a double click. On Windows the optimizer watcher then sees the game start and turns the optimizer on for it by itself. Games that need their store launcher (Steam, Epic Games, Riot Client) start from that launcher instead.
+- **System snapshot**: live CPU load, memory used and total, Noraway's own memory and PC uptime, read about once a second from the system counters. Read-only.
+- **Play time and break reminder**: a live in-game timer, today's play time (saved in the state file and reset at midnight), a logged total and top game from the session log, and an optional break reminder (Off by default; 30, 45, 60 or 90 minutes of play) that shows a quiet message in Noraway. Game detection is in the Windows build, so the counters stay at zero on Linux.
+- **Hotkey cheat sheet**: the Noraway overlay key you picked on the Crosshair screen, and the Windows Game Bar keys (Win+G, Win+Alt+PrtScn, Win+Alt+R, Win+Alt+G) plus Alt+Enter and Alt+Tab. Reference only; Noraway sends no keys to other apps.
+- **Aim converter**: type your mouse DPI and in-game sensitivity for Counter-Strike 2, Apex Legends, Valorant, Overwatch 2, Call of Duty or Fortnite (X-axis percent) to see eDPI, cm/360, in/360 and the same-feel sensitivity in the other games. It uses the known yaw values (CS2 and Apex 0.022, Valorant 0.07, Overwatch 2 and Call of Duty 0.0066, Fortnite 0.005555) and does not include aim-down-sights multipliers or acceleration.
 
 ## Themes, profiles and backups
 
@@ -60,13 +69,13 @@ Noraway listens to real devices and shows the numbers it measures.
 - **Diagnostics**: a plain-text report with the version, system, admin state, overlay state and key, input source, devices, last update check and state file path. Copy report puts it on the clipboard. It holds no player name and no game data.
 - **In-app updates**: Automatic update checks can run On launch (default), Weekly or Off, and Check for updates works at any time. A newer release shows an update banner and an update panel. Update now downloads the right file for the system, checks it, replaces the installed program and starts the new version. On Windows a small PowerShell helper does the swap; on Linux the tar.gz is unpacked and the program is replaced or installed to `~/.local/bin/noraway`; on the phone the APK opens Android's install screen. A failed check says why, never "up to date".
 - **First-run tour**: four steps on the first start after Unlock & start; Skip tour hides it.
-- **State**: `%APPDATA%\Noraway\noraway-state.json` on Windows and `~/.config/Noraway/noraway-state.json` on Linux (or under `$XDG_CONFIG_HOME`). If the new file does not exist, the first edition's file `%APPDATA%\NEAR\near-state.json` is read once. State files from older versions that still hold macro settings load safely: those sections are ignored and all other settings are kept.
+- **State**: `%APPDATA%\Noraway\noraway-state.json` on Windows and `~/.config/Noraway/noraway-state.json` on Linux (or under `$XDG_CONFIG_HOME`). If the new file does not exist, the first edition's file `%APPDATA%\NEAR\near-state.json` is read once. State files from older versions that still hold macro settings or the removed Input settings section load safely: those sections are ignored and all other settings are kept.
 
 ## Runs on Windows, Linux and Android
 
 | Platform | What you get |
 | --- | --- |
-| Windows 10 and 11 (x64) | The full build: crosshair overlay, input monitor, controller and mouse tests, optimizer with priority, helper app suspend, memory trim, power plan and network tweaks, tray and start-up. |
+| Windows 10 and 11 (x64) | The full build: crosshair overlay, input monitor, mouse tests, Tools tab (quick launch, system snapshot, play time, hotkey cheat sheet, aim converter), optimizer with priority, helper app suspend, memory trim, power plan and network tweaks, tray and start-up. |
 | Linux (x64, Wayland or X11) | The full desktop build. The crosshair overlay is preview only, the input monitor reads `/dev/input`, and the optimizer changes only Noraway's own priority. |
 | Android 8.0 or newer | The phone app: crosshair presets, custom editor and overlay over other apps, Quick Settings tile, phone optimizer, tester and colour styles. |
 
@@ -176,4 +185,4 @@ The GitHub Actions workflow [`.github/workflows/build-all.yml`](.github/workflow
 
 MIT. See [LICENSE](LICENSE).
 
-Noraway is made by nyancat135. It is the second edition of Noraway; the first edition was written in Electron and TypeScript. The controller pictures in `crates/app/assets/pads/` are original Noraway illustrations. The UI uses the system fonts and no bundled font files. Libraries: GPUI and gpui_platform 0.3.0, the `windows` crate 0.62, serde and serde_json, each under its own open-source licence; see `Cargo.toml` and `Cargo.lock`.
+Noraway is made by nyancat135. It is the second edition of Noraway; the first edition was written in Electron and TypeScript. The UI uses the system fonts and no bundled font files. Libraries: GPUI and gpui_platform 0.3.0, the `windows` crate 0.62, serde and serde_json, each under its own open-source licence; see `Cargo.toml` and `Cargo.lock`.

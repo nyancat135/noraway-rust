@@ -13,6 +13,7 @@
 pub mod evdev;
 pub mod overlay;
 pub mod speed;
+pub mod sysload;
 
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};

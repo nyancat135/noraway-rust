@@ -217,7 +217,7 @@ window.NORAWAY_WELCOME_SRC = function () {
           '<p>Remove the saved crosshair and settings on this phone and go back to the defaults from the PC core.</p>' +
           '<button class="btn" id="resetState">Reset saved settings</button>' +
         '</div>' +
-        '<div class="note">Honest limits on the phone: the crosshair overlay, custom editor, touch tester, controller check, UI scaling, colour styles and the phone optimizer are real. The game priority optimizer needs the PC build. Noraway asks only for the "Display over other apps" permission, which the crosshair overlay needs.</div>';
+        '<div class="note">Honest limits on the phone: the crosshair overlay, custom editor, touch tester, UI scaling, colour styles and the phone optimizer are real. The game priority optimizer needs the PC build. Noraway asks only for the "Display over other apps" permission, which the crosshair overlay needs.</div>';
 
       var pn = document.getElementById('profileName');
       var ph = document.getElementById('profileHint');

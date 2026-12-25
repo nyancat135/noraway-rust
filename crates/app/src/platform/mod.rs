@@ -50,6 +50,32 @@ pub fn readiness() -> noraway_core::readiness::ReadinessInput {
     noraway_core::readiness::ReadinessInput::default()
 }
 
+/// Today's local day text ("YYYY-MM-DD") for the play-time counter.
+#[cfg(windows)]
+pub fn local_day() -> String {
+    win::sysload::local_day()
+}
+#[cfg(not(windows))]
+pub fn local_day() -> String {
+    // Non-Windows builds use the UTC day: game detection (which feeds the
+    // counter) is in the Windows build only.
+    noraway_core::tools::utc_today()
+}
+
+/// Read-only system numbers (CPU load, memory, uptime) for the Tools tab.
+#[cfg(windows)]
+pub fn system_snapshot() -> noraway_core::tools::SystemSnapshot {
+    win::sysload::snapshot()
+}
+#[cfg(target_os = "linux")]
+pub fn system_snapshot() -> noraway_core::tools::SystemSnapshot {
+    linux::sysload::snapshot()
+}
+#[cfg(not(any(windows, target_os = "linux")))]
+pub fn system_snapshot() -> noraway_core::tools::SystemSnapshot {
+    noraway_core::tools::SystemSnapshot::default()
+}
+
 /// True when this build can see which of the optimizer games run (Windows).
 #[cfg(windows)]
 pub fn game_detection_supported() -> bool {

@@ -49,7 +49,7 @@ pub fn create_default_state() -> PersistedState {
         optimizer_games: std::collections::BTreeMap::new(),
         optimizer_pending: std::collections::BTreeMap::new(),
         manual_games: Vec::new(),
-        ui: UiState::default(),
+        tools: crate::tools::ToolsState::default(),
         theme: crate::theme::ThemeState::default(),
         profiles: Vec::new(),
         active_profile_id: String::new(),
@@ -237,21 +237,10 @@ pub fn migrate_state(raw: Option<&Value>) -> PersistedState {
     }
     s.manual_games = manual;
 
-    // UI state. Old bind/preset tab values are ignored.
-    if let Some(u) = obj.get("ui").and_then(Value::as_object) {
-        let controller_tab = u
-            .get("controllerTab")
-            .and_then(|v| serde_json::from_value::<PadTab>(v.clone()).ok())
-            .unwrap_or(PadTab::Xbox);
-        let controller_button = u
-            .get("controllerButton")
-            .and_then(|v| serde_json::from_value::<PadButton>(v.clone()).ok())
-            .unwrap_or(PadButton::A);
-        s.ui = UiState {
-            controller_tab,
-            controller_button,
-        };
-    }
+    // Old files may still hold a "ui" section from the removed Input settings
+    // tab (controllerTab, controllerButton) or macro-era fields. Those are
+    // ignored; every other setting is kept.
+    s.tools = crate::tools::normalize_tools(obj.get("tools"));
     s
 }
 
@@ -273,7 +262,7 @@ mod tests {
         assert!(!s.started);
         assert!(!s.optimize);
         assert!(s.profiles.is_empty());
-        assert_eq!(s.ui, UiState::default());
+        assert_eq!(s.tools, crate::tools::ToolsState::default());
     }
 
     #[test]
@@ -300,8 +289,12 @@ mod tests {
             g
         });
         s.set_optimizer_for("roblox", GameOptimizerSettings::off());
-        s.ui.controller_tab = PadTab::Playstation;
-        s.ui.controller_button = PadButton::B;
+        s.tools.playtime.day = "2026-12-25".to_string();
+        s.tools.playtime.today_seconds = 1234.5;
+        s.tools.playtime.break_minutes = 45;
+        s.tools.aim_game = "valorant".to_string();
+        s.tools.aim_dpi = 1600;
+        s.tools.aim_sens = 0.35;
         s.tray.close_to_tray = true;
         let raw = serde_json::to_value(&s).unwrap();
         let back = migrate_state(Some(&raw));
@@ -340,25 +333,68 @@ mod tests {
         assert!(s.mouse.device_name == "My Mouse");
         assert_eq!(s.mouse.requested_rate_hz, 500);
         assert_eq!(s.crosshair.overlay_hotkey, "F9");
-        assert_eq!(s.ui.controller_tab, PadTab::Playstation);
-        assert_eq!(s.ui.controller_button, PadButton::Y);
         let json = serde_json::to_value(&s).unwrap();
         for key in ["macrosEnabled", "presets", "sequences", "controllerBindings", "toggleHotkey"] {
             assert!(json.get(key).is_none(), "migrated state still has {key}");
         }
+        // The old Input settings (controller) section is gone, not kept.
+        assert!(json.get("ui").is_none(), "migrated state still has ui");
         assert!(json["mouse"].get("mode").is_none());
-        assert!(json["ui"].get("bindTab").is_none());
-        assert!(json["ui"].get("selectedPresetId").is_none());
         // The next load gives the same state: migration is stable.
         assert_eq!(migrate_state(Some(&json)), s);
     }
 
     #[test]
-    fn old_keyboard_bind_tab_falls_back_to_xbox_pad_tab() {
-        let old = serde_json::json!({ "ui": { "controllerTab": "keyboard", "controllerButton": "nope" } });
+    fn old_input_settings_load_without_crashing_and_other_settings_stay() {
+        let old = serde_json::json!({
+            "profileName": "Nyan",
+            "theme": { "style": "ocean", "animations": false },
+            "tray": { "closeToTray": true, "startMinimized": false },
+            "crosshair": { "enabled": true, "selectedId": "ch-dot-green", "overlayHotkey": "F7" },
+            "optimizerGames": { "cs2": { "enabled": false, "powerPlan": true } },
+            "ui": {
+                "controllerTab": "playstation",
+                "controllerButton": "y",
+                "selectedPresetId": "p-old",
+                "bindTab": "switch"
+            }
+        });
         let s = migrate_state(Some(&old));
-        assert_eq!(s.ui.controller_tab, PadTab::Xbox);
-        assert_eq!(s.ui.controller_button, PadButton::A);
+        assert_eq!(s.profile_name, "Nyan");
+        assert!(s.crosshair.enabled);
+        assert_eq!(s.crosshair.overlay_hotkey, "F7");
+        assert_eq!(s.theme.style, crate::theme::ThemeStyle::Ocean);
+        assert!(!s.theme.animations);
+        assert!(s.tray.close_to_tray);
+        assert!(!s.optimizer_for("cs2").enabled);
+        assert!(s.optimizer_for("cs2").power_plan);
+        let json = serde_json::to_value(&s).unwrap();
+        assert!(json.get("ui").is_none(), "old Input settings section must be dropped");
+        // A saved state with the new tools section round-trips cleanly.
+        assert_eq!(migrate_state(Some(&json)), s);
+        // A file full of bad Input settings style values still loads.
+        let broken = serde_json::json!({
+            "ui": { "controllerTab": 5, "controllerButton": ["y"] },
+            "profileName": "Ok",
+            "optimize": true
+        });
+        let s = migrate_state(Some(&broken));
+        assert_eq!(s.profile_name, "Ok");
+        assert!(s.optimize);
+        assert!(serde_json::to_value(&s).unwrap().get("ui").is_none());
+    }
+
+    #[test]
+    fn old_tools_values_are_cleaned_on_load() {
+        let old = serde_json::json!({
+            "profileName": "Nyan",
+            "tools": { "playtime": { "breakMinutes": 7 }, "aimDpi": 99999, "aimGame": "unknown" }
+        });
+        let s = migrate_state(Some(&old));
+        assert_eq!(s.tools.aim_dpi, 800);
+        assert_eq!(s.tools.aim_game, "cs2");
+        assert_eq!(s.tools.playtime.break_minutes, 0);
+        assert_eq!(s.profile_name, "Nyan");
     }
 
     #[test]

@@ -4,99 +4,6 @@
 
 use serde::{Deserialize, Serialize};
 
-// ---------- controller tabs and buttons ----------
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum PadTab {
-    Playstation,
-    #[default]
-    Xbox,
-    Switch,
-    All,
-}
-
-impl PadTab {
-    pub const ALL: [PadTab; 4] = [PadTab::Playstation, PadTab::Xbox, PadTab::Switch, PadTab::All];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            PadTab::Playstation => "PlayStation",
-            PadTab::Xbox => "Xbox",
-            PadTab::Switch => "Switch",
-            PadTab::All => "All",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum PadButton {
-    #[default]
-    A,
-    B,
-    X,
-    Y,
-    Lb,
-    Rb,
-    Lt,
-    Rt,
-    Back,
-    Start,
-    Ls,
-    Rs,
-    Up,
-    Down,
-    Left,
-    Right,
-}
-
-impl PadButton {
-    pub const ALL: [PadButton; 16] = [
-        PadButton::A,
-        PadButton::B,
-        PadButton::X,
-        PadButton::Y,
-        PadButton::Lb,
-        PadButton::Rb,
-        PadButton::Lt,
-        PadButton::Rt,
-        PadButton::Back,
-        PadButton::Start,
-        PadButton::Ls,
-        PadButton::Rs,
-        PadButton::Up,
-        PadButton::Down,
-        PadButton::Left,
-        PadButton::Right,
-    ];
-
-    pub fn key(self) -> &'static str {
-        match self {
-            PadButton::A => "a",
-            PadButton::B => "b",
-            PadButton::X => "x",
-            PadButton::Y => "y",
-            PadButton::Lb => "lb",
-            PadButton::Rb => "rb",
-            PadButton::Lt => "lt",
-            PadButton::Rt => "rt",
-            PadButton::Back => "back",
-            PadButton::Start => "start",
-            PadButton::Ls => "ls",
-            PadButton::Rs => "rs",
-            PadButton::Up => "up",
-            PadButton::Down => "down",
-            PadButton::Left => "left",
-            PadButton::Right => "right",
-        }
-    }
-
-    pub fn from_key(key: &str) -> Option<PadButton> {
-        PadButton::ALL.into_iter().find(|b| b.key() == key)
-    }
-}
-
 // ---------- crosshair ----------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
@@ -283,6 +190,9 @@ pub struct GameInfo {
     pub manual: bool,
     /// Where the game was found on this PC (for example "Steam"). None = not found.
     pub installed: Option<String>,
+    /// Full path of the game exe found on this PC (read-only lookup).
+    /// None = no exe path is known, so the game cannot be started from Tools.
+    pub launch: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
@@ -483,25 +393,7 @@ pub struct OptimizerSystemStatus {
     pub admin_required: bool,
 }
 
-// ---------- UI state ----------
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct UiState {
-    pub controller_tab: PadTab,
-    pub controller_button: PadButton,
-}
-
-impl Default for UiState {
-    fn default() -> Self {
-        Self {
-            controller_tab: PadTab::Xbox,
-            controller_button: PadButton::A,
-        }
-    }
-}
-
-/// Tray icon and Windows start-up settings.
+// ---------- tray icon and start-up settings ----------
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TraySettings {
@@ -575,7 +467,8 @@ pub struct PersistedState {
     pub optimizer_pending: std::collections::BTreeMap<String, OptimizerPendingRestore>,
     /// Games added by hand on the Optimizer screen (name, exe and folder).
     pub manual_games: Vec<crate::games::ManualGame>,
-    pub ui: UiState,
+    /// Tools tab: play time, break reminder and aim converter settings.
+    pub tools: crate::tools::ToolsState,
     /// UI colour style and the animation switch.
     pub theme: crate::theme::ThemeState,
     /// Named game profiles: saved sets of crosshair and optimizer settings.
