@@ -1,6 +1,8 @@
-/* Noraway for Android - UI colour styles: the 15 built-in themes, custom
- * colours and the CSS variables used by every screen. Loaded before app.js;
- * app.js runs the function in its own scope so these helpers share its state.
+/* Noraway for Android - UI colour styles: the 15 built-in themes, the two
+ * optional character looks, custom colours and the CSS variables used by
+ * every screen. Loaded before app.js; app.js runs the function in its own
+ * scope so these helpers share its state. The style list and colours come from
+ * the Rust core (data.js), the same values as the PC build.
  */
 window.NORAWAY_THEME_SRC = function () {
     function normHex(v) {

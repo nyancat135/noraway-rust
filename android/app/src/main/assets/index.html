@@ -15,13 +15,17 @@
   <section id="welcome" aria-label="Welcome">
     <div class="welcome-card">
       <div class="welcome-brand"><span class="logo"><img src="icon.png" alt=""></span><span class="welcome-title">Noraway</span></div>
+      <div id="welcomeArt" class="welcome-art" hidden>
+        <img id="welcomeArtImg" alt="">
+        <span class="welcome-art-tag" id="welcomeArtTag"></span>
+      </div>
       <div id="welcomeAsk">
         <h1 id="welcomeHeading">Welcome</h1>
         <p id="welcomeLead">Enter your name to open Noraway. No password and no account.</p>
         <form id="welcomeForm" novalidate>
           <div class="field">
             <label for="welcomeName">Your name</label>
-            <input id="welcomeName" type="text" maxlength="32" placeholder="Your name" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="go">
+            <input id="welcomeName" type="text" maxlength="15" placeholder="Your name" autocomplete="off" autocapitalize="words" spellcheck="false" enterkeyhint="go">
           </div>
           <div class="welcome-hint" id="welcomeHint" role="alert" hidden>Enter your name to continue.</div>
           <button class="btn primary" id="welcomeGo" type="submit">Unlock Noraway</button>

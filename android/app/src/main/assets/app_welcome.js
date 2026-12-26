@@ -17,8 +17,37 @@ window.NORAWAY_WELCOME_SRC = function () {
         input: document.getElementById('welcomeName'),
         hint: document.getElementById('welcomeHint'),
         heading: document.getElementById('welcomeHeading'),
-        lead: document.getElementById('welcomeLead')
+        lead: document.getElementById('welcomeLead'),
+        art: document.getElementById('welcomeArt'),
+        artImg: document.getElementById('welcomeArtImg'),
+        artTag: document.getElementById('welcomeArtTag')
       };
+    }
+
+    // The theme list entry (from the same Rust core data as the PC build).
+    function themeEntry() {
+      var id = state.theme.style || 'dark';
+      for (var i = 0; i < THEMES.length; i++) {
+        if (THEMES[i].id === id) return THEMES[i];
+      }
+      return null;
+    }
+
+    // The two optional character looks add their character art to the welcome
+    // and Hello screen. Every other style leaves the welcome screen as it is.
+    function syncWelcomeArt() {
+      var el = welcomeEls();
+      if (!el.art || !el.artImg) return;
+      var t = themeEntry();
+      if (t && t.character && t.art) {
+        el.artImg.src = 'char-' + t.art;
+        el.artImg.alt = t.name + ' character art';
+        if (el.artTag) el.artTag.textContent = t.name;
+        el.art.hidden = false;
+      } else {
+        el.art.hidden = true;
+        el.artImg.removeAttribute('src');
+      }
     }
 
     function clearWelcomeTimers() {
@@ -54,6 +83,7 @@ window.NORAWAY_WELCOME_SRC = function () {
           : 'Enter your name to open Noraway. No password and no account.';
       }
       welcomeHint(false);
+      syncWelcomeArt();
       document.body.classList.add('locked');
     }
 
@@ -142,6 +172,7 @@ window.NORAWAY_WELCOME_SRC = function () {
         if (el.hint) el.hint.hidden = true;
         el.input.classList.remove('invalid');
       });
+      syncWelcomeArt();
     }
 
   // ---------- Settings tab ----------
@@ -158,7 +189,7 @@ window.NORAWAY_WELCOME_SRC = function () {
           '<span class="theme-swatch" style="background:' + esc(c.bg) + ';border-color:' + esc(c.border) + '">' +
             '<i class="b" style="background:' + esc(c.accent2 || c.accent) + '"></i>' +
             '<i style="background:' + esc(c.accent) + '"></i>' +
-          '</span><span>' + esc(t.name) + '</span></button>';
+          '</span><span>' + esc(t.name) + (t.character ? '<em class="theme-look-tag">Character look</em>' : '') + '</span></button>';
       }).join('');
     }
 
@@ -196,7 +227,7 @@ window.NORAWAY_WELCOME_SRC = function () {
         '</div>' +
         '<div class="card">' +
           '<div class="card-h"><h2>UI colour style</h2><span class="badge" id="styleBadge">' + esc(themeStyleName()) + '</span></div>' +
-          '<p>Pick a style. All 15 styles and the custom one change every tab, card, button and badge at once. The style is saved and comes back after a restart.</p>' +
+          '<p>Pick a style. All 15 colour styles, the two optional character looks and the custom one change every tab, card, button and badge at once. The two character looks also add their art to the welcome and Hello screen. The style is saved and comes back after a restart.</p>' +
           '<div class="theme-grid" id="themeGrid">' + themeGridHtml() + '</div>' +
           customPickerHtml() +
         '</div>' +

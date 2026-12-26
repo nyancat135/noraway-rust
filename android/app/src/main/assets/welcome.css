@@ -35,6 +35,42 @@ body.locked #welcome { display: flex; align-items: center; justify-content: cent
 .welcome-brand { display: flex; align-items: center; gap: 9px; }
 .welcome-brand .logo img { animation: logoIn 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
 .welcome-title { font-size: 15px; font-weight: 800; letter-spacing: 0.2px; }
+/* Character looks (optional): character art on the welcome / Hello screen. */
+.welcome-art {
+  position: relative;
+  height: 200px;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--border-soft);
+  background: var(--inset);
+}
+.welcome-art[hidden] { display: none !important; }
+.welcome-art img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 18%; }
+.welcome-art-tag {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--text);
+  background: var(--card);
+  border: 1px solid var(--border-soft);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+.theme-tile .theme-look-tag {
+  display: block;
+  margin-top: 2px;
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--accent);
+}
 #welcomeAsk { display: flex; flex-direction: column; gap: 12px; }
 #welcomeAsk[hidden], #welcomeHello[hidden] { display: none !important; }
 #welcomeAsk h1 { margin: 0; font-size: 26px; line-height: 1.15; font-weight: 800; letter-spacing: 0.1px; }

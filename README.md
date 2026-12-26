@@ -63,6 +63,7 @@ The Tools tab holds five small tools for real play. All of them are local: no ac
 ## Themes, profiles and backups
 
 - **15 built-in colour styles plus Custom**: Noraway dark (the default), Midnight blue, Neon purple, Cyber teal, Crimson, Emerald, Amber, Pink magenta, Ice white, Light mode, Ocean, Sunset, Purple gold, Carbon black and Miku teal pink. Custom takes six colours (background, card, accent, accent 2, text, border) and works out the rest. The style is saved and comes back after a restart.
+- **Two optional character looks**: Midnight blade (black, deep grey and small gold and red accents; a white bob, black blindfold, black dress and katana) and Moonlight blade (white, soft silver and a faint pink accent; white hair, white dress, lace boots and a white katana). Each one sets the colours and accents and adds its character art to the welcome and Hello screen. They sit in the Theme screen next to the normal styles, on the PC and in the Android app. The default stays Noraway dark and every screen works the same without them.
 - **Animations**: a switch turns the page slide and fade, logo entrance, switch slide and toast pill off. GPUI also respects reduced motion.
 - **Profiles**: Save current as profile stores the current crosshair and optimizer settings under a name. Load switches that whole setup with one click; saving with an existing name replaces that profile, and Delete removes one.
 - **Backup file**: Export backup writes your crosshair, colour style, optimizer settings and games added by hand to one `.json` file. Import backup reads it back, and imported hand-added games get their cards and switches at once. An older backup without hand-added games keeps the ones on this PC; older backups that still hold macro data import safely, and the macro part is ignored. Your player name, profiles and tray settings stay as they are. A failed import says why and leaves your settings alone.
@@ -80,14 +81,14 @@ The Tools tab holds five small tools for real play. All of them are local: no ac
 | Linux (x64, Wayland or X11) | The full desktop build. The crosshair overlay is preview only, the input monitor reads `/dev/input`, and the optimizer changes only Noraway's own priority. |
 | Android 8.0 or newer | The phone app: crosshair presets, custom editor and overlay over other apps, Quick Settings tile, phone optimizer, tester and colour styles. |
 
-The phone app uses the same 70 crosshair presets and 15 UI colour styles from the same Rust core. The overlay needs the "Display over other apps" permission, and on Android 13 or newer a Quick Settings tile turns it on and off. The phone checks GitHub Releases for a new APK, and Update now opens Android's own install screen.
+The phone app uses the same 70 crosshair presets, 15 UI colour styles and two optional character looks from the same Rust core. The overlay needs the "Display over other apps" permission, and on Android 13 or newer a Quick Settings tile turns it on and off. The phone checks GitHub Releases for a new APK, and Update now opens Android's own install screen.
 
 <table align="center">
   <tr>
     <td align="center"><img src="docs/android-crosshair.webp" width="170" alt="Crosshair tab in the Noraway Android app with a green plus crosshair in a live preview"><br><sub>Live crosshair preview</sub></td>
     <td align="center"><img src="docs/android-gallery.webp" width="170" alt="Presets gallery in the Noraway Android app, filtered to plus shapes, showing 7 of 70 presets"><br><sub>70 presets, search and filters</sub></td>
     <td align="center"><img src="docs/android-editor.webp" width="170" alt="Custom crosshair editor in the Noraway Android app with shape, colour swatches and sliders"><br><sub>Custom editor</sub></td>
-    <td align="center"><img src="docs/android-themes.webp" width="170" alt="UI colour style list in the Noraway Android app with 15 styles and Custom"><br><sub>15 colour styles plus Custom</sub></td>
+    <td align="center"><img src="docs/android-themes.webp" width="170" alt="UI colour style list in the Noraway Android app with 15 colour styles, two character looks and Custom"><br><sub>15 colour styles, two character looks plus Custom</sub></td>
   </tr>
 </table>
 
