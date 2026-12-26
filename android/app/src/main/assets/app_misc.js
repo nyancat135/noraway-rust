@@ -5,7 +5,7 @@
 window.NORAWAY_MISC_SRC = function () {
   // ---------- Tester tab ----------
 
-    var tester = { events: 0, marks: [], x: 0, y: 0, active: 0 };
+    var tester = { events: 0, marks: [], x: 0, y: 0, active: 0, lastAt: 0 };
 
     function renderTester() {
       view.innerHTML =
@@ -17,7 +17,7 @@ window.NORAWAY_MISC_SRC = function () {
             '<div class="stat"><div class="k">Rate / s</div><div class="v" id="stRate">0</div></div>' +
             '<div class="stat"><div class="k">Fingers</div><div class="v" id="stFingers">0</div></div>' +
           '</div>' +
-          '<div class="small" id="stLast">Last point: —</div>' +
+          '<div class="small" id="stLast">Touch and drag on the pad to measure the touch rate.</div>' +
         '</div>' +
         '<div class="card">' +
           '<div class="card-h"><h2>Mouse and keyboards</h2><span class="badge">Basic</span></div>' +
@@ -38,6 +38,7 @@ window.NORAWAY_MISC_SRC = function () {
           var x = ev.clientX - r.left, y = ev.clientY - r.top;
           tester.marks.push(Date.now());
           tester.events += 1;
+          tester.lastAt = Date.now();
           tester.x = Math.round(x); tester.y = Math.round(y);
           dot.style.display = 'block';
           dot.style.left = x + 'px';
@@ -48,8 +49,16 @@ window.NORAWAY_MISC_SRC = function () {
           updateTesterStats();
           ev.preventDefault();
         };
-        pad.addEventListener('pointerdown', function (ev) { tester.active += 1; onMove(ev); });
-        pad.addEventListener('pointermove', function (ev) { if (ev.buttons || ev.pointerType === 'mouse' || ev.pressure > 0) onMove(ev); });
+        pad.addEventListener('pointerdown', function (ev) {
+          tester.active += 1;
+          try { pad.setPointerCapture(ev.pointerId); } catch (e) {}
+          onMove(ev);
+        });
+        // Count moves while a finger is down (or a mouse / pen points), even when
+        // the phone reports zero pressure for the touch.
+        pad.addEventListener('pointermove', function (ev) {
+          if (tester.active > 0 || ev.buttons || ev.pointerType === 'mouse' || ev.pointerType === 'pen') onMove(ev);
+        });
         pad.addEventListener('pointerup', function () { tester.active = Math.max(0, tester.active - 1); updateTesterStats(); });
         pad.addEventListener('pointercancel', function () { tester.active = Math.max(0, tester.active - 1); updateTesterStats(); });
       }
@@ -62,10 +71,24 @@ window.NORAWAY_MISC_SRC = function () {
       var e = document.getElementById('stEvents');
       if (!e) return;
       e.textContent = String(tester.events);
+      // Real touch points per second over the last second; drops back to 0
+      // about a second after the last finger lifts.
       document.getElementById('stRate').textContent = String(tester.marks.length);
       document.getElementById('stFingers').textContent = String(tester.active);
-      document.getElementById('stLast').textContent = tester.events ? ('Last point: x ' + tester.x + ' · y ' + tester.y) : 'Last point: —';
+      var last = document.getElementById('stLast');
+      if (!tester.events) {
+        last.textContent = 'Touch and drag on the pad to measure the touch rate (touch points per second). Raw mouse and keyboard report rates are on the PC build.';
+      } else if (!tester.marks.length && tester.active === 0 && now - tester.lastAt > 2500) {
+        last.textContent = 'No touch for a few seconds. Touch and drag on the pad to measure again.';
+      } else {
+        last.textContent = 'Last point: x ' + tester.x + ' · y ' + tester.y;
+      }
     }
+
+    // Refresh the touch rate four times a second while the Tester tab is open,
+    // so the rate drops back to 0 after a finger lifts (it does nothing on
+    // other tabs).
+    setInterval(updateTesterStats, 250);
 
   // ---------- Credits tab ----------
 
