@@ -6,6 +6,7 @@
 
 pub mod auto_profile;
 pub mod clock;
+pub mod covers;
 pub mod crosshair;
 pub mod crosshair_raster;
 pub mod defaults;
