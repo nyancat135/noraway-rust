@@ -1,7 +1,9 @@
 //! UI colour styles and animation setting, shared by the PC build and the
 //! Android app. Every style has a full colour set (background, card, accent,
-//! accent 2, text, muted text, border, glow). The 16th style is Custom: the
-//! user picks six colours and the rest is derived from them.
+//! accent 2, text, muted text, border, glow). The 15 normal styles come first,
+//! then two optional character looks (Midnight blade and Moonlight blade),
+//! and Custom is last: the user picks six colours and the rest is derived
+//! from them. The default style stays Dark.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -25,12 +27,14 @@ pub enum ThemeStyle {
     PurpleGold,
     Carbon,
     Miku,
+    MidnightBlade,
+    MoonlightBlade,
     Custom,
 }
 
 impl ThemeStyle {
-    /// The 15 built-in styles, then Custom.
-    pub const ALL: [ThemeStyle; 16] = [
+    /// The 15 normal styles, the two optional character looks, then Custom.
+    pub const ALL: [ThemeStyle; 18] = [
         ThemeStyle::Dark,
         ThemeStyle::Midnight,
         ThemeStyle::NeonPurple,
@@ -46,10 +50,12 @@ impl ThemeStyle {
         ThemeStyle::PurpleGold,
         ThemeStyle::Carbon,
         ThemeStyle::Miku,
+        ThemeStyle::MidnightBlade,
+        ThemeStyle::MoonlightBlade,
         ThemeStyle::Custom,
     ];
 
-    pub const BUILT_IN: [ThemeStyle; 15] = [
+    pub const BUILT_IN: [ThemeStyle; 17] = [
         ThemeStyle::Dark,
         ThemeStyle::Midnight,
         ThemeStyle::NeonPurple,
@@ -65,6 +71,8 @@ impl ThemeStyle {
         ThemeStyle::PurpleGold,
         ThemeStyle::Carbon,
         ThemeStyle::Miku,
+        ThemeStyle::MidnightBlade,
+        ThemeStyle::MoonlightBlade,
     ];
 
     /// Stable id, also used in the state file and on the phone.
@@ -85,6 +93,8 @@ impl ThemeStyle {
             ThemeStyle::PurpleGold => "purple-gold",
             ThemeStyle::Carbon => "carbon",
             ThemeStyle::Miku => "miku",
+            ThemeStyle::MidnightBlade => "midnight-blade",
+            ThemeStyle::MoonlightBlade => "moonlight-blade",
             ThemeStyle::Custom => "custom",
         }
     }
@@ -106,12 +116,41 @@ impl ThemeStyle {
             ThemeStyle::PurpleGold => "Purple gold",
             ThemeStyle::Carbon => "Carbon black",
             ThemeStyle::Miku => "Miku teal pink",
+            ThemeStyle::MidnightBlade => "Midnight blade",
+            ThemeStyle::MoonlightBlade => "Moonlight blade",
             ThemeStyle::Custom => "Custom",
         }
     }
 
     pub fn from_id(id: &str) -> Option<ThemeStyle> {
         ThemeStyle::ALL.into_iter().find(|s| s.id() == id)
+    }
+
+    /// True for the two optional character looks: Midnight blade (dark) and
+    /// Moonlight blade (light). They work like every other style; on top of
+    /// the colours they add character art to the welcome screen.
+    pub fn is_character_look(self) -> bool {
+        matches!(self, ThemeStyle::MidnightBlade | ThemeStyle::MoonlightBlade)
+    }
+
+    /// Art file name of a character look (without folder). The PC build uses
+    /// `characters/<file>` and the Android app uses `char-<file>`.
+    pub fn character_art(self) -> Option<&'static str> {
+        match self {
+            ThemeStyle::MidnightBlade => Some("midnight-blade.webp"),
+            ThemeStyle::MoonlightBlade => Some("moonlight-blade.webp"),
+            _ => None,
+        }
+    }
+
+    /// One-line look caption for the picker tile and the welcome art panel.
+    pub fn look_caption(self) -> &'static str {
+        match self {
+            ThemeStyle::MidnightBlade => "White bob, black blindfold, black dress, katana",
+            ThemeStyle::MoonlightBlade => "White hair, white dress, lace boots, white katana",
+            ThemeStyle::Dark => "The default Noraway look",
+            _ => "",
+        }
     }
 
     /// Full colours of a built-in style. Custom is handled by `resolve`.
@@ -132,6 +171,10 @@ impl ThemeStyle {
             ThemeStyle::PurpleGold => ThemeColors { bg: "#120c1c".into(), card: "#1d1430".into(), accent: "#c9a227".into(), accent2: "#9b5cff".into(), text: "#f8f2ff".into(), muted: "#b3a6c7".into(), border: "#382a52".into(), glow: "#c9a227".into() },
             ThemeStyle::Carbon => ThemeColors { bg: "#080808".into(), card: "#131313".into(), accent: "#e8e8e8".into(), accent2: "#7d7d7d".into(), text: "#f2f2f2".into(), muted: "#9a9a9a".into(), border: "#2b2b2b".into(), glow: "#e8e8e8".into() },
             ThemeStyle::Miku => ThemeColors { bg: "#08171c".into(), card: "#0e252c".into(), accent: "#39c5bb".into(), accent2: "#ff5fa2".into(), text: "#e8fffb".into(), muted: "#8db8b5".into(), border: "#1c464f".into(), glow: "#39c5bb".into() },
+            // Optional character look: black and deep grey with small gold and red accents.
+            ThemeStyle::MidnightBlade => ThemeColors { bg: "#0b0b0e".into(), card: "#16161b".into(), accent: "#d8b25a".into(), accent2: "#c8323c".into(), text: "#f4f2ee".into(), muted: "#9c9aa4".into(), border: "#2d2d36".into(), glow: "#d8b25a".into() },
+            // Optional character look: white and soft silver with a faint pink accent.
+            ThemeStyle::MoonlightBlade => ThemeColors { bg: "#f5f3f6".into(), card: "#ffffff".into(), accent: "#8a93a6".into(), accent2: "#eaa2ba".into(), text: "#22222a".into(), muted: "#6b6c78".into(), border: "#dcd9e2".into(), glow: "#eaa2ba".into() },
             ThemeStyle::Custom => CustomColors::default().colors(),
         }
     }
@@ -327,6 +370,8 @@ pub fn styles_json() -> Value {
             json!({
                 "id": s.id(),
                 "name": s.name(),
+                "character": s.is_character_look(),
+                "art": s.character_art(),
                 "colors": c,
             })
         })
@@ -342,17 +387,49 @@ mod tests {
     use super::*;
 
     #[test]
-    fn there_are_fifteen_built_in_styles_and_custom() {
-        assert_eq!(ThemeStyle::BUILT_IN.len(), 15);
-        assert_eq!(ThemeStyle::ALL.len(), 16);
-        assert_eq!(ThemeStyle::ALL[15], ThemeStyle::Custom);
+    fn there_are_fifteen_styles_two_character_looks_and_custom() {
+        assert_eq!(ThemeStyle::BUILT_IN.len(), 17);
+        assert_eq!(ThemeStyle::ALL.len(), 18);
+        assert_eq!(ThemeStyle::ALL[15], ThemeStyle::MidnightBlade);
+        assert_eq!(ThemeStyle::ALL[16], ThemeStyle::MoonlightBlade);
+        assert_eq!(ThemeStyle::ALL[17], ThemeStyle::Custom);
         let mut ids: Vec<&str> = ThemeStyle::ALL.iter().map(|s| s.id()).collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), 16);
+        assert_eq!(ids.len(), 18);
         for s in ThemeStyle::ALL {
             assert!(!s.name().is_empty());
         }
+    }
+
+    #[test]
+    fn character_looks_are_optional_and_have_art() {
+        // The normal default stays the default and is not a character look.
+        assert_eq!(ThemeState::default().style, ThemeStyle::Dark);
+        assert!(!ThemeStyle::Dark.is_character_look());
+        let looks: Vec<ThemeStyle> = ThemeStyle::ALL.into_iter().filter(|s| s.is_character_look()).collect();
+        assert_eq!(looks, vec![ThemeStyle::MidnightBlade, ThemeStyle::MoonlightBlade]);
+        for s in ThemeStyle::ALL {
+            if s.is_character_look() {
+                let art = s.character_art().expect("character look needs art");
+                assert!(art.ends_with(".webp"), "{} art", s.id());
+                assert!(!s.look_caption().is_empty(), "{} caption", s.id());
+            } else {
+                assert!(s.character_art().is_none(), "{} has no art", s.id());
+            }
+            // Every style round-trips through its saved id.
+            assert_eq!(ThemeStyle::from_id(s.id()), Some(s));
+        }
+        // Dark look: black and deep grey with gold and red accents.
+        let dark = ThemeStyle::MidnightBlade.built_in_colors();
+        assert_eq!(dark.bg, "#0b0b0e");
+        assert_eq!(dark.accent, "#d8b25a");
+        assert_eq!(dark.accent2, "#c8323c");
+        // Light look: white and soft silver with a faint pink accent.
+        let light = ThemeStyle::MoonlightBlade.built_in_colors();
+        assert_eq!(light.card, "#ffffff");
+        assert_eq!(light.accent, "#8a93a6");
+        assert_eq!(light.accent2, "#eaa2ba");
     }
 
     #[test]
@@ -441,8 +518,16 @@ mod tests {
     #[test]
     fn styles_json_lists_all_styles() {
         let v = styles_json();
-        assert_eq!(v["all"].as_array().unwrap().len(), 16);
+        assert_eq!(v["all"].as_array().unwrap().len(), 18);
         assert_eq!(v["all"][0]["id"], "dark");
-        assert_eq!(v["all"][15]["id"], "custom");
+        assert_eq!(v["all"][0]["character"], false);
+        assert_eq!(v["all"][15]["id"], "midnight-blade");
+        assert_eq!(v["all"][15]["character"], true);
+        assert_eq!(v["all"][15]["art"], "midnight-blade.webp");
+        assert_eq!(v["all"][16]["id"], "moonlight-blade");
+        assert_eq!(v["all"][16]["character"], true);
+        assert_eq!(v["all"][16]["art"], "moonlight-blade.webp");
+        assert_eq!(v["all"][17]["id"], "custom");
+        assert_eq!(v["all"][17]["character"], false);
     }
 }

@@ -153,8 +153,47 @@ impl NorawayApp {
         }
     }
 
-    /// The left art panel of the welcome screen.
-    fn welcome_art() -> Div {
+    /// The left art panel of the welcome screen. The two optional character
+    /// looks show their character art and caption; every other style keeps the
+    /// usual "N" panel.
+    fn welcome_art(&self) -> Div {
+        let style = self.state.theme.style;
+        if let Some(art) = style.character_art() {
+            let path = SharedString::from(format!("characters/{art}"));
+            return div()
+                .flex()
+                .flex_col()
+                .w(px(300.0))
+                .flex_shrink_0()
+                .bg(c(0x111216))
+                .border_r_1()
+                .border_color(c(BORDER_SOFT))
+                .overflow_hidden()
+                .child(
+                    img(path)
+                        .w_full()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .object_fit(ObjectFit::Cover)
+                        .with_fallback(|| {
+                            div()
+                                .w_full()
+                                .flex_1()
+                                .min_h(px(0.0))
+                                .bg(c(0x22242b))
+                                .into_any_element()
+                        }),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .p(px(20.0))
+                        .child(label(style.name().to_uppercase()))
+                        .child(div().text_size(px(11.0)).text_color(c(DIM)).child(style.look_caption())),
+                );
+        }
         div()
             .flex()
             .flex_col()
@@ -264,7 +303,7 @@ impl NorawayApp {
                         .border_1()
                         .border_color(c(BORDER))
                         .overflow_hidden()
-                        .child(Self::welcome_art())
+                        .child(self.welcome_art())
                         .child(self.hello_panel(&name, animate)),
                 );
             return if leaving && animate {
@@ -279,7 +318,7 @@ impl NorawayApp {
             };
         }
 
-        let art = Self::welcome_art();
+        let art = self.welcome_art();
         let has_name = !self.name_draft.trim().is_empty();
         let welcome = div()
             .flex()

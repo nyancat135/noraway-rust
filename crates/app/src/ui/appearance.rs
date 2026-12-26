@@ -1,6 +1,7 @@
-//! Theme screen: 15 built-in UI colour styles, a Custom style with six colour
-//! fields, and the UI animation switch. The chosen style applies to every
-//! screen at once and is saved in the state file.
+//! Theme screen: 15 built-in UI colour styles, the two optional character
+//! looks, a Custom style with six colour fields, and the UI animation switch.
+//! The chosen style applies to every screen at once and is saved in the state
+//! file. The default style stays Noraway dark.
 
 use gpui::prelude::*;
 use gpui::*;
@@ -40,7 +41,7 @@ impl NorawayApp {
         let animations = self.state.theme.animations;
 
         let mut grid = div().flex().flex_wrap().gap(px(10.));
-        for style in ThemeStyle::ALL {
+        for style in ThemeStyle::ALL.into_iter().filter(|s| !s.is_character_look()) {
             let colors = style_colors(style, &custom);
             let active = current == style;
             grid = grid.child(
@@ -91,6 +92,116 @@ impl NorawayApp {
                     ),
             );
         }
+
+        // Optional character looks: two extra tiles next to the normal styles.
+        // They are never the default and every screen works the same without them.
+        let mut looks_row = div().flex().flex_row().gap(px(12.));
+        for style in ThemeStyle::ALL.into_iter().filter(|s| s.is_character_look()) {
+            let colors = style.built_in_colors();
+            let active = current == style;
+            let art = style.character_art().unwrap_or("");
+            let fallback_bg = hex_hsla(&colors.bg);
+            let fallback_border = hex_hsla(&colors.border);
+            looks_row = looks_row.child(
+                div()
+                    .id(SharedString::from(format!("look-{}", style.id())))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(12.))
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .p(px(10.))
+                    .rounded(px(14.))
+                    .bg(if active { c(0x23242b) } else { c(INSET) })
+                    .border_1()
+                    .border_color(if active { c(ACCENT) } else { c(BORDER_SOFT) })
+                    .cursor_pointer()
+                    .hover(|s| s.border_color(c(ACCENT)))
+                    .on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                        this.edit(cx, |s| s.theme.style = style);
+                        this.toast(cx, format!("Look: {}.", style.name()));
+                    }))
+                    .child(
+                        img(SharedString::from(format!("characters/{art}")))
+                            .w(px(84.0))
+                            .h(px(112.0))
+                            .flex_shrink_0()
+                            .rounded(px(10.0))
+                            .object_fit(ObjectFit::Cover)
+                            .with_fallback(move || {
+                                div()
+                                    .w(px(84.0))
+                                    .h(px(112.0))
+                                    .flex_shrink_0()
+                                    .rounded(px(10.0))
+                                    .bg(fallback_bg)
+                                    .border_1()
+                                    .border_color(fallback_border)
+                                    .into_any_element()
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(5.0))
+                            .min_w(px(0.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(14.0))
+                                            .font_weight(FontWeight::BOLD)
+                                            .child(style.name()),
+                                    )
+                                    .child(badge(if active { "IN USE" } else { "CHARACTER LOOK" }, ACCENT)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .text_color(c(MUTED))
+                                    .child(style.look_caption()),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.0))
+                                    .child(swatch(&colors.bg, 14.0))
+                                    .child(swatch(&colors.card, 14.0))
+                                    .child(swatch(&colors.accent, 14.0))
+                                    .child(swatch(&colors.accent2, 14.0))
+                                    .child(
+                                        div()
+                                            .ml(px(4.0))
+                                            .text_size(px(10.5))
+                                            .text_color(c(DIM))
+                                            .child(if active { "Active" } else { "Click to use" }),
+                                    ),
+                            ),
+                    ),
+            );
+        }
+
+        let looks_card = card()
+            .gap(px(10.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(h2("Character looks"))
+                    .child(badge(
+                        if current.is_character_look() { "IN USE" } else { "OPTIONAL" },
+                        if current.is_character_look() { ACCENT } else { DIM },
+                    )),
+            )
+            .child(muted("Two optional fun looks built from two characters. Each one sets the colours and accents and adds its character art to the welcome and Hello screen. The default Noraway dark style stays the default, and every screen works the same without them."))
+            .child(looks_row);
 
         // Custom colour fields: six hex values, cleaned on every change.
         let mut custom_rows = div().flex().flex_col().gap(px(9.));
@@ -260,7 +371,7 @@ impl NorawayApp {
             .child(page_head(
                 "APPEARANCE",
                 "Theme",
-                "Pick one of 15 colour styles or make your own. The style applies to every screen at once and is saved in the state file, so it comes back after a restart.",
+                "Pick one of 15 colour styles, one of the two optional character looks, or make your own. The style applies to every screen at once and is saved in the state file, so it comes back after a restart.",
             ))
             .child(
                 card()
@@ -276,6 +387,7 @@ impl NorawayApp {
                     .child(muted("Each style sets the background, cards, accent, accent 2, text, muted text, borders and glow."))
                     .child(grid),
             )
+            .child(looks_card)
             .child(custom_card)
             .child(anim_card)
             .into_any_element()
