@@ -4,7 +4,7 @@
 //! average gaps and peaks.
 
 use std::mem::size_of;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
@@ -14,13 +14,14 @@ use noraway_core::clock::{Clock, RealClock};
 use noraway_core::types::{DeviceKind, InputDevice, RateStat};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::{
     GetRawInputData, GetRawInputDeviceInfoW, GetRawInputDeviceList, RAWINPUTDEVICE, RAW_INPUT_DATA_COMMAND_FLAGS,
     RAW_INPUT_DEVICE_INFO_COMMAND, RIDEV_INPUTSINK, RegisterRawInputDevices,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassW, SetTimer, TranslateMessage,
-    WINDOW_EX_STYLE, WINDOW_STYLE, WNDCLASSW, MSG,
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, PostThreadMessageW, RegisterClassW, SetTimer,
+    TranslateMessage, WINDOW_EX_STYLE, WINDOW_STYLE, WNDCLASSW, WM_QUIT, MSG,
 };
 use windows::core::{PCWSTR, s, w};
 
@@ -38,6 +39,19 @@ const WM_TIMER: u32 = 0x0113;
 
 static RESET: AtomicBool = AtomicBool::new(false);
 static RESET_POLL: AtomicBool = AtomicBool::new(false);
+/// Thread id of the Raw Input monitor, 0 when it is not running.
+static MONITOR_TID: AtomicU32 = AtomicU32::new(0);
+
+/// Ask the Raw Input monitor thread to leave its message loop and stop.
+/// Called when the app shuts down.
+pub fn stop() {
+    let tid = MONITOR_TID.swap(0, Ordering::SeqCst);
+    if tid != 0 {
+        unsafe {
+            let _ = PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0));
+        }
+    }
+}
 
 /// Ask the monitor thread to clear all counters on its next tick.
 pub fn reset_stats() {
@@ -213,7 +227,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
 }
 
 unsafe fn handle_raw_input(lparam: LPARAM) {
-    let mut buf = [0u64; 16];
+    let mut buf = [0u64; 32];
     let mut size: u32 = (size_of::<u64>() * buf.len()) as u32;
     let got = unsafe {
         GetRawInputData(
@@ -227,13 +241,24 @@ unsafe fn handle_raw_input(lparam: LPARAM) {
     if got == u32::MAX || got == 0 {
         return;
     }
-    let header = unsafe { *(buf.as_ptr() as *const RawHeader) };
-    let payload = unsafe { buf.as_ptr().add(size_of::<RawHeader>()) };
+    let total = got as usize;
+    if total < size_of::<RawHeader>() || total > size_of::<u64>() * buf.len() {
+        return;
+    }
+    // Read the copied report as bytes. `buf` holds u64 words, so pointer
+    // arithmetic on it steps 8 bytes at a time; the payload starts right
+    // after the header in bytes (24 on x64), not 24 words in.
+    let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr() as *const u8, total) };
+    let header = unsafe { *(bytes.as_ptr() as *const RawHeader) };
+    let payload = &bytes[size_of::<RawHeader>()..];
     let h = header.h_device;
 
     match header.dw_type {
         0 /* RIM_TYPEMOUSE */ => {
-            let mouse = unsafe { *(payload as *const RawMouse) };
+            if payload.len() < size_of::<RawMouse>() {
+                return;
+            }
+            let mouse = unsafe { *(payload.as_ptr() as *const RawMouse) };
             if h == 0 {
                 return;
             }
@@ -279,7 +304,10 @@ unsafe fn handle_raw_input(lparam: LPARAM) {
             });
         }
         1 /* RIM_TYPEKEYBOARD */ => {
-            let kb = unsafe { *(payload as *const RawKeyboard) };
+            if payload.len() < size_of::<RawKeyboard>() {
+                return;
+            }
+            let kb = unsafe { *(payload.as_ptr() as *const RawKeyboard) };
             if h == 0 {
                 return;
             }
@@ -317,6 +345,8 @@ fn on_timer(st: &mut RawState) {
     let now = st.clock.now_ms();
     let mouse = st.mouse.tick(now);
     let keyboard = st.keyboard.tick(now);
+    // How long ago the last mouse report arrived (None = none since start).
+    let mouse_idle_ms = mouse.last_event_at.map(|t| (now - t).max(0.0));
     let polling_hz = st.poll.measured_hz();
     let polling_samples = st.poll.samples();
     let devices = st.devices.clone();
@@ -344,6 +374,7 @@ fn on_timer(st: &mut RawState) {
         s.monitor.source = InputSource::RawInput;
         s.monitor.mouse = mouse;
         s.monitor.keyboard = keyboard;
+        s.monitor.mouse_idle_ms = mouse_idle_ms;
         s.monitor.devices = devices;
         s.monitor.helper_connected = true;
         s.monitor.helper_version = Some("Rust Raw Input".to_string());
@@ -361,6 +392,7 @@ pub fn spawn(shared: Arc<Mutex<Shared>>, tx: Sender<Command>) {
 }
 
 fn run(shared: Arc<Mutex<Shared>>, tx: Sender<Command>) {
+    MONITOR_TID.store(unsafe { GetCurrentThreadId() }, Ordering::SeqCst);
     let devices = enumerate_devices();
     {
         let mut guard = STATE.get_or_init(|| Mutex::new(None)).lock().unwrap();
@@ -435,6 +467,7 @@ fn run(shared: Arc<Mutex<Shared>>, tx: Sender<Command>) {
             DispatchMessageW(&msg);
         }
     }
+    MONITOR_TID.store(0, Ordering::SeqCst);
 }
 
 fn fail(shared: Arc<Mutex<Shared>>, message: String) {

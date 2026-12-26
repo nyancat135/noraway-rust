@@ -72,6 +72,7 @@ impl PlatformBridge for WinBridge {
 
     fn shutdown(&mut self) {
         self.optimizer.shutdown();
+        rawin::stop();
         self.speed.restore();
         self.overlay.set_overlay(false, &default_custom_crosshair(), 0);
     }

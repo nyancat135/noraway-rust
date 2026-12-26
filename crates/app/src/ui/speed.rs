@@ -8,7 +8,22 @@ use noraway_core::types::*;
 
 use super::theme::*;
 use super::widgets::*;
-use super::NorawayApp;
+use super::{NorawayApp, Screen};
+
+/// No mouse report for this long: the gauge shows "Move the mouse to measure".
+const IDLE_HINT_MS: f64 = 2500.0;
+
+/// Small line under the gauge: what the number measures, or a short hint when
+/// no mouse report arrived in the last few seconds (instead of a silent 0).
+fn gauge_sub_label(source_raw: bool, rate: f32, idle_ms: Option<f64>) -> &'static str {
+    if !source_raw {
+        "no input source connected"
+    } else if rate <= 0.0 && idle_ms.map(|ms| ms >= IDLE_HINT_MS).unwrap_or(true) {
+        "Move the mouse to measure"
+    } else {
+        "measured from raw input (one event per device report)"
+    }
+}
 
 fn activity_badge(status: &str) -> Div {
     let color = match status {
@@ -131,7 +146,22 @@ fn gauge(rate: f32, target: f32, caption: &'static str, sub: String) -> AnyEleme
                 .flex_col()
                 .items_center()
                 .gap(px(2.0))
-                .child(div().text_size(px(40.0)).font_weight(FontWeight::BOLD).line_height(px(42.0)).child(number))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_end()
+                        .gap(px(4.0))
+                        .child(div().text_size(px(40.0)).font_weight(FontWeight::BOLD).line_height(px(42.0)).child(number))
+                        .child(
+                            div()
+                                .pb(px(6.0))
+                                .text_size(px(14.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(c(MUTED))
+                                .child("Hz"),
+                        ),
+                )
                 .child(label(caption))
                 .child(div().text_size(px(11.0)).text_color(c(DIM)).child(target_text)),
         )
@@ -149,16 +179,45 @@ fn gauge(rate: f32, target: f32, caption: &'static str, sub: String) -> AnyEleme
 }
 
 impl NorawayApp {
+    /// Start the 100 ms redraw timer once per app run. It only wakes the UI
+    /// while the Speed tab is open; the input sampler itself runs from app
+    /// start (Windows: Raw Input monitor, Linux: evdev monitor).
+    fn ensure_speed_ticker(cx: &mut Context<Self>) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static STARTED: AtomicBool = AtomicBool::new(false);
+        if STARTED.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(100))
+                    .await;
+                let alive = this
+                    .update(cx, |app, cx| {
+                        if app.screen == Screen::Speed {
+                            cx.notify();
+                        }
+                    })
+                    .is_ok();
+                if !alive {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
     pub fn speed_screen(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        // Redraw 10 times a second while this page is open: the gauge needle
+        // follows the live rate and the idle hint appears on time.
+        Self::ensure_speed_ticker(cx);
         let mon = self.shared.monitor.clone();
         let speed = self.shared.speed.clone();
         let gamepads = self.shared.gamepads.clone();
         let target: f32 = if self.state.optimize { SAMPLING_TARGET_OPTIMIZED as f32 } else { self.state.mouse.requested_rate_hz as f32 };
-        let source_label = if mon.source.is_raw() {
-            "measured from raw input (one event per device report)"
-        } else {
-            "no input source connected"
-        };
+        // The live value and the target are both in Hz (mouse reports per second).
+        let source_label = gauge_sub_label(mon.source.is_raw(), mon.mouse.rate, mon.mouse_idle_ms);
 
         let mice: Vec<InputDevice> = mon.devices.iter().filter(|d| d.kind == DeviceKind::Mouse).cloned().collect();
         let keys: Vec<InputDevice> = mon.devices.iter().filter(|d| d.kind == DeviceKind::Keyboard).cloned().collect();
@@ -564,5 +623,31 @@ impl NorawayApp {
             .child(left_card)
             .child(div().flex().flex_col().w(px(480.0)).flex_shrink_0().child(perf_card).child(activity_card))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Only the helper: `use super::*` would also pull in GPUI's own `test` macro.
+    use super::gauge_sub_label;
+
+    #[test]
+    fn gauge_shows_hint_when_no_mouse_report_arrived_recently() {
+        // No report yet: hint instead of a silent 0.
+        assert_eq!(gauge_sub_label(true, 0.0, None), "Move the mouse to measure");
+        // Idle for 3 seconds: hint.
+        assert_eq!(gauge_sub_label(true, 0.0, Some(3000.0)), "Move the mouse to measure");
+        // Idle for 1 second with the needle already at 0: still the normal line.
+        assert_eq!(
+            gauge_sub_label(true, 0.0, Some(1000.0)),
+            "measured from raw input (one event per device report)"
+        );
+        // Live input: normal line.
+        assert_eq!(
+            gauge_sub_label(true, 1000.0, Some(0.0)),
+            "measured from raw input (one event per device report)"
+        );
+        // No input source: says so.
+        assert_eq!(gauge_sub_label(false, 0.0, None), "no input source connected");
     }
 }

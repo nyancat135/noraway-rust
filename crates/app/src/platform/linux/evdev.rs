@@ -279,6 +279,8 @@ impl Monitor {
         let now = self.start.elapsed().as_secs_f64();
         let mouse = self.mouse.stat(now);
         let keys = self.keys.stat(now);
+        // Marks are in seconds of uptime; report the idle time in milliseconds.
+        let mouse_idle_ms = mouse.last_event_at.map(|t| ((now - t) * 1000.0).max(0.0));
         let devices: Vec<InputDevice> = self
             .devs
             .iter()
@@ -308,6 +310,7 @@ impl Monitor {
             s.monitor.helper_error = error;
             s.monitor.mouse = mouse;
             s.monitor.keyboard = keys;
+            s.monitor.mouse_idle_ms = mouse_idle_ms;
             s.monitor.devices = devices;
         }
     }

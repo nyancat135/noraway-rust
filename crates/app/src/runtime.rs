@@ -35,6 +35,8 @@ pub struct MonitorSnapshot {
     pub source: InputSource,
     pub mouse: RateStat,
     pub keyboard: RateStat,
+    /// Milliseconds since the last mouse report (None = no report since start).
+    pub mouse_idle_ms: Option<f64>,
     pub devices: Vec<InputDevice>,
     pub helper_connected: bool,
     pub helper_version: Option<String>,
@@ -50,6 +52,7 @@ impl Default for MonitorSnapshot {
             source: InputSource::None,
             mouse: RateStat::default(),
             keyboard: RateStat::default(),
+            mouse_idle_ms: None,
             devices: Vec::new(),
             helper_connected: false,
             helper_version: None,
