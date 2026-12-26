@@ -12,6 +12,9 @@ use super::super::theme::*;
 use super::super::widgets::*;
 use super::super::NorawayApp;
 
+#[path = "optimizer_banner.rs"]
+mod optimizer_banner;
+
 impl NorawayApp {
     pub(super) fn game_row(&self, cx: &mut Context<Self>, info: &GameInfo, selected_key: &str) -> AnyElement {
         let settings = self.state.optimizer_for(&info.key);
@@ -146,7 +149,16 @@ impl NorawayApp {
                 .child(section(title, Some(format!("{} GAMES", items.len()))))
                 .child(grid);
         }
-        card_el.into_any_element()
+        // The selected game's cover banner sits right under the game list.
+        let list = card_el.into_any_element();
+        let banner = self.game_banner(cx);
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.0))
+            .child(list)
+            .child(banner)
+            .into_any_element()
     }
 
 
