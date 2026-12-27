@@ -43,8 +43,11 @@ import java.nio.charset.StandardCharsets;
 public class MainActivity extends Activity {
     private static final String UPDATE_API =
         "https://api.github.com/repos/nyancat135/noraway-rust/releases/latest";
+    private static final int REQ_CHARACTER_ART = 4107;
+    private static final long MAX_ART_BYTES = 32L * 1024L * 1024L;
     private WebView web;
     private String pendingApkPath = null;
+    private volatile String pendingArtLook = null;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -59,6 +62,8 @@ public class MainActivity extends Activity {
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setAllowFileAccess(true);
+        // Needed so the page can show a chosen picture from the app files folder.
+        s.setAllowFileAccessFromFileURLs(true);
         s.setAllowContentAccess(false);
         s.setMediaPlaybackRequiresUserGesture(false);
         web.setWebViewClient(new WebViewClient());
@@ -88,6 +93,33 @@ public class MainActivity extends Activity {
             runJs("window.onNativeUpdateInstalling && window.onNativeUpdateInstalling()");
             installApk(path);
         }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_CHARACTER_ART) return;
+        final String look = pendingArtLook;
+        pendingArtLook = null;
+        if (look == null) return;
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+            notifyCharacterArt(look, "", "cancel");
+            return;
+        }
+        final Uri uri = data.getData();
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    File saved = saveCharacterArt(look, uri);
+                    notifyCharacterArt(look, Uri.fromFile(saved).toString(), "");
+                } catch (Exception e) {
+                    notifyCharacterArt(look, "", e.getMessage() == null
+                        ? "Could not save that picture. Choose a PNG, JPG or WebP image."
+                        : e.getMessage());
+                }
+            }
+        }, "noraway-character-art").start();
     }
 
     @Override
@@ -206,6 +238,52 @@ public class MainActivity extends Activity {
             return Perf.openSetting(MainActivity.this, name == null ? "" : name);
         }
 
+        // ----- character look pictures (picker, copy into app files, reset) -----
+
+        @JavascriptInterface
+        public void chooseCharacterArt(final String look) {
+            final String key = cleanLook(look);
+            if (key.isEmpty()) {
+                notifyCharacterArt("", "", "This look has no character picture.");
+                return;
+            }
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                        i.addCategory(Intent.CATEGORY_OPENABLE);
+                        i.setType("image/*");
+                        i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/png", "image/jpeg", "image/webp"});
+                        pendingArtLook = key;
+                        startActivityForResult(i, REQ_CHARACTER_ART);
+                    } catch (Exception e) {
+                        try {
+                            Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                            i.addCategory(Intent.CATEGORY_OPENABLE);
+                            i.setType("image/*");
+                            pendingArtLook = key;
+                            startActivityForResult(Intent.createChooser(i, "Choose picture"), REQ_CHARACTER_ART);
+                        } catch (Exception e2) {
+                            pendingArtLook = null;
+                            notifyCharacterArt(key, "", "Could not open the file picker.");
+                        }
+                    }
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String characterArtUrl(String look) {
+            File file = currentCharacterArt(cleanLook(look));
+            return file == null ? "" : Uri.fromFile(file).toString();
+        }
+
+        @JavascriptInterface
+        public boolean resetCharacterArt(String look) {
+            return deleteCharacterArt(cleanLook(look));
+        }
+
         // ----- in-app updates (GitHub Releases, APK download, install prompt) -----
 
         @JavascriptInterface
@@ -265,6 +343,111 @@ public class MainActivity extends Activity {
                     installApk(path);
                 }
             });
+        }
+    }
+
+    private static String cleanLook(String look) {
+        if (look == null) return "";
+        String s = look.trim();
+        if (s.equals("midnight-blade") || s.equals("moonlight-blade")
+                || s.equals("onyx-blade") || s.equals("pearl-blade")) {
+            return s;
+        }
+        return "";
+    }
+
+    /** Folder for the user's own character pictures, inside the app files folder. */
+    private File characterArtDir() {
+        return new File(getFilesDir(), "character-art");
+    }
+
+    private File currentCharacterArt(String look) {
+        if (look.isEmpty()) return null;
+        File dir = characterArtDir();
+        File[] files = dir.listFiles();
+        if (files == null) return null;
+        File best = null;
+        for (File f : files) {
+            String name = f.getName();
+            if (!f.isFile() || !(name.startsWith(look + "-") || name.startsWith(look + "."))) continue;
+            if (best == null || f.lastModified() > best.lastModified()) best = f;
+        }
+        return best;
+    }
+
+    private boolean deleteCharacterArt(String look) {
+        if (look.isEmpty()) return false;
+        File dir = characterArtDir();
+        File[] files = dir.listFiles();
+        if (files == null) return false;
+        boolean removed = false;
+        for (File f : files) {
+            String name = f.getName();
+            if (f.isFile() && (name.startsWith(look + "-") || name.startsWith(look + "."))) {
+                if (f.delete()) removed = true;
+            }
+        }
+        return removed;
+    }
+
+    private File saveCharacterArt(String look, Uri uri) throws IOException {
+        if (look.isEmpty()) throw new IOException("This look has no character picture.");
+        InputStream in = getContentResolver().openInputStream(uri);
+        if (in == null) throw new IOException("Could not open that picture.");
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[16384];
+        long total = 0;
+        int n;
+        try {
+            while ((n = in.read(buf)) > 0) {
+                total += n;
+                if (total > MAX_ART_BYTES) {
+                    throw new IOException("That picture is too large. Choose one under 32 MB.");
+                }
+                out.write(buf, 0, n);
+            }
+        } finally {
+            try { in.close(); } catch (Exception e) { /* ignore */ }
+        }
+        byte[] bytes = out.toByteArray();
+        if (bytes.length == 0) throw new IOException("That picture file is empty.");
+        String ext;
+        if (bytes.length >= 8 && (bytes[0] & 0xff) == 0x89 && bytes[1] == 'P' && bytes[2] == 'N'
+                && bytes[3] == 'G' && (bytes[4] & 0xff) == 0x0d && bytes[5] == 0x0a
+                && (bytes[6] & 0xff) == 0x1a && (bytes[7] & 0xff) == 0x0a) {
+            ext = "png";
+        } else if (bytes.length >= 3 && (bytes[0] & 0xff) == 0xff && (bytes[1] & 0xff) == 0xd8
+                && (bytes[2] & 0xff) == 0xff) {
+            ext = "jpg";
+        } else if (bytes.length >= 12 && bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F'
+                && bytes[3] == 'F' && bytes[8] == 'W' && bytes[9] == 'E' && bytes[10] == 'B' && bytes[11] == 'P') {
+            ext = "webp";
+        } else {
+            throw new IOException("Choose a PNG, JPG or WebP picture.");
+        }
+        File dir = characterArtDir();
+        if (!dir.exists() && !dir.mkdirs()) throw new IOException("Could not make the picture folder.");
+        deleteCharacterArt(look);
+        File target = new File(dir, look + "-" + System.currentTimeMillis() + "." + ext);
+        FileOutputStream fos = new FileOutputStream(target);
+        try {
+            fos.write(bytes);
+            fos.flush();
+        } catch (IOException e) {
+            try { fos.close(); } catch (Exception e2) { /* ignore */ }
+            try { target.delete(); } catch (Exception e2) { /* ignore */ }
+            throw e;
+        }
+        fos.close();
+        return target;
+    }
+
+    private void notifyCharacterArt(String look, String url, String error) {
+        try {
+            runJs("window.onNativeCharacterArt && window.onNativeCharacterArt("
+                + JSONObject.quote(look) + "," + JSONObject.quote(url) + "," + JSONObject.quote(error) + ")");
+        } catch (Exception e) {
+            // The page is gone; nothing to report to.
         }
     }
 

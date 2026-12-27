@@ -33,14 +33,15 @@ window.NORAWAY_WELCOME_SRC = function () {
       return null;
     }
 
-    // The two optional character looks add their character art to the welcome
-    // and Hello screen. Every other style leaves the welcome screen as it is.
+    // The optional character looks add their character art (or the user's own
+    // picture) to the welcome and Hello screen. Every other style leaves the
+    // welcome screen as it is.
     function syncWelcomeArt() {
       var el = welcomeEls();
       if (!el.art || !el.artImg) return;
       var t = themeEntry();
       if (t && t.character && t.art) {
-        el.artImg.src = 'char-' + t.art;
+        el.artImg.src = lookArtFor(t.id) || ('char-' + t.art);
         el.artImg.alt = t.name + ' character art';
         if (el.artTag) el.artTag.textContent = t.name;
         el.art.hidden = false;
@@ -212,6 +213,38 @@ window.NORAWAY_WELCOME_SRC = function () {
         '</div>';
     }
 
+    function lookHasOwnArt(id) {
+      try {
+        var b = nativeBridge();
+        return !!(b && b.characterArtUrl && b.characterArtUrl(id));
+      } catch (e) { return false; }
+    }
+
+    // Each character look gets its own picture controls: Choose picture and
+    // Reset to default, with the saved picture shown as the preview.
+    function characterLooksHtml() {
+      var looks = THEMES.filter(function (t) { return t.character && t.art; });
+      if (!looks.length) return '';
+      return '<div class="look-custom-list"><h3>Character look pictures</h3>' + looks.map(function (t) {
+        var custom = lookHasOwnArt(t.id);
+        var src = lookArtFor(t.id) || ('char-' + t.art);
+        return '<div class="look-custom" data-look="' + esc(t.id) + '">' +
+          '<img class="look-custom-thumb" src="' + esc(src) + '" alt="' + esc(t.name) + ' character art">' +
+          '<div class="look-custom-body">' +
+            '<div class="look-custom-head"><b>' + esc(t.name) + '</b>' +
+              (custom ? '<span class="badge good">Your picture</span>' : '') + '</div>' +
+            (t.caption ? '<div class="look-custom-cap">' + esc(t.caption) + '</div>' : '') +
+            '<div class="look-custom-label">Use my own picture</div>' +
+            '<div class="row">' +
+              '<button class="btn small primary" type="button" data-art-choose="' + esc(t.id) + '">Choose picture</button>' +
+              '<button class="btn small ghost" type="button" data-art-reset="' + esc(t.id) + '"' + (custom ? '' : ' disabled') + '>Reset to default</button>' +
+            '</div>' +
+            '<div class="look-custom-hint">Picture is saved on this phone and stays after a restart.</div>' +
+          '</div>' +
+        '</div>';
+      }).join('') + '</div>';
+    }
+
     function renderSettings() {
       if (tab !== 'settings') return;
       var s = Number(state.phone.uiScale) || 1;
@@ -228,8 +261,9 @@ window.NORAWAY_WELCOME_SRC = function () {
         '</div>' +
         '<div class="card">' +
           '<div class="card-h"><h2>UI colour style</h2><span class="badge" id="styleBadge">' + esc(themeStyleName()) + '</span></div>' +
-          '<p>Pick a style. All 15 colour styles, the two optional character looks and the custom one change every tab, card, button and badge at once. The two character looks also draw their art as a soft background on every screen, plus the welcome and Hello screen. The style is saved and comes back after a restart.</p>' +
+          '<p>Pick a style. All 15 colour styles, the four optional character looks and the custom one change every tab, card, button and badge at once. The character looks also draw their art as a soft background on every screen, plus the welcome and Hello screen. Each character look can use your own picture. The style is saved and comes back after a restart.</p>' +
           '<div class="theme-grid" id="themeGrid">' + themeGridHtml() + '</div>' +
+          characterLooksHtml() +
           customPickerHtml() +
           '<div class="slider-row"><div class="lab"><span>Background see-through</span><b id="valSeeThrough">' + seePct + '%</b></div>' +
           '<input id="seeThrough" type="range" min="0" max="100" step="1" value="' + seePct + '" aria-label="Background see-through"></div>' +
@@ -294,6 +328,30 @@ window.NORAWAY_WELCOME_SRC = function () {
         renderSettings();
         toast('Style: ' + themeStyleName() + '.');
       });
+      var artChoose = view.querySelectorAll('[data-art-choose]');
+      for (var ac = 0; ac < artChoose.length; ac++) {
+        artChoose[ac].addEventListener('click', function (ev) {
+          var look = ev.currentTarget.getAttribute('data-art-choose');
+          var b = nativeBridge();
+          if (!b || !b.chooseCharacterArt) {
+            toast('Choosing a picture works in the Android app.');
+            return;
+          }
+          try { b.chooseCharacterArt(look); } catch (e) { toast('Could not open the file picker.'); }
+        });
+      }
+      var artReset = view.querySelectorAll('[data-art-reset]');
+      for (var ar = 0; ar < artReset.length; ar++) {
+        artReset[ar].addEventListener('click', function (ev) {
+          var look = ev.currentTarget.getAttribute('data-art-reset');
+          var b = nativeBridge();
+          try { if (b && b.resetCharacterArt) b.resetCharacterArt(look); } catch (e) { /* ignore */ }
+          applyTheme();
+          syncWelcomeArt();
+          renderSettings();
+          toast('Default picture restored.');
+        });
+      }
       var customWrap = view.querySelector('.card.inset');
       if (customWrap) {
         customWrap.addEventListener('input', function (ev) {
@@ -380,6 +438,7 @@ window.NORAWAY_WELCOME_SRC = function () {
   return {
     initWelcome: initWelcome,
     showWelcome: showWelcome,
+    syncWelcomeArt: syncWelcomeArt,
     renderSettings: renderSettings
   };
 };

@@ -1,4 +1,4 @@
-/* Noraway for Android - UI colour styles: the 15 built-in themes, the two
+/* Noraway for Android - UI colour styles: the 15 built-in themes, the four
  * optional character looks, custom colours and the CSS variables used by
  * every screen. Loaded before app.js; app.js runs the function in its own
  * scope so these helpers share its state. The style list and colours come from
@@ -71,7 +71,16 @@ window.NORAWAY_THEME_SRC = function () {
 
     function lookArtFor(style) {
       for (var i = 0; i < THEMES.length; i++) {
-        if (THEMES[i].id === style && THEMES[i].character && THEMES[i].art) return 'char-' + THEMES[i].art;
+        if (THEMES[i].id === style && THEMES[i].character && THEMES[i].art) {
+          // The user's own picture (saved in the app files folder) comes first;
+          // without one the built-in character art is used.
+          var custom = '';
+          try {
+            var b = (typeof nativeBridge === 'function') ? nativeBridge() : null;
+            if (b && b.characterArtUrl) custom = b.characterArtUrl(style) || '';
+          } catch (e) { custom = ''; }
+          return custom || ('char-' + THEMES[i].art);
+        }
       }
       return '';
     }
@@ -145,6 +154,7 @@ window.NORAWAY_THEME_SRC = function () {
     themeColors: themeColors,
     reducedMotion: reducedMotion,
     animationsOn: animationsOn,
+    lookArtFor: lookArtFor,
     applyTheme: applyTheme
   };
 };

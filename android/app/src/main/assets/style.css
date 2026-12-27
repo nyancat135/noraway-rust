@@ -43,10 +43,11 @@ html, body {
 
 body { display: flex; flex-direction: column; min-height: 100%; background: transparent; }
 
-/* Character looks (Midnight blade, Moonlight blade): soft character art as the
- * background of every screen. `--look-art` is `none` for every other style,
- * so normal styles look exactly as before. The art sits behind the content,
- * right aligned, with a faint veil and fades into the look background. */
+/* Character looks (Midnight blade, Moonlight blade, Onyx blade, Pearl blade):
+ * soft character art as the background of every screen. `--look-art` is
+ * `none` for every other style; a look uses the user's saved picture when one
+ * is set. The art sits behind the content, right aligned, with a faint veil
+ * and fades into the look background. */
 body::before {
   content: "";
   position: fixed;
@@ -460,6 +461,26 @@ input[type="range"] { width: 100%; accent-color: var(--accent); height: 32px; }
   position: absolute; right: 4px; bottom: 4px;
 }
 .theme-swatch i.b { width: 10px; height: 10px; left: 4px; right: auto; top: 4px; bottom: auto; }
+
+/* Character look pictures: each look can use its own saved picture. */
+.look-custom-list { display: flex; flex-direction: column; gap: 9px; margin-top: 2px; }
+.look-custom {
+  display: flex; gap: 11px; align-items: flex-start;
+  background: var(--inset); border: 1px solid var(--border-soft);
+  border-radius: 14px; padding: 10px;
+}
+.look-custom-thumb {
+  width: 66px; height: 94px; flex-shrink: 0; object-fit: cover;
+  border-radius: 10px; background: var(--chip); border: 1px solid var(--border-soft);
+}
+.look-custom-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
+.look-custom-head { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.look-custom-head b { font-size: 13.5px; }
+.look-custom-cap { font-size: 11.5px; color: var(--muted); line-height: 1.4; }
+.look-custom-label { font-size: 10.5px; font-weight: 800; letter-spacing: 0.4px; text-transform: uppercase; color: var(--dim); }
+.look-custom-hint { font-size: 10.5px; color: var(--dim); line-height: 1.4; }
+button.btn.small { min-height: 36px; padding: 7px 11px; font-size: 12px; border-radius: 10px; }
+button.btn.small.primary { box-shadow: none; }
 .custom-colors { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .color-field { display: flex; flex-direction: column; gap: 5px; }
 .color-field label { font-size: 10.5px; font-weight: 700; letter-spacing: 0.5px; color: var(--dim); text-transform: uppercase; }
