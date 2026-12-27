@@ -42,6 +42,17 @@ impl NorawayApp {
             }
         }
 
+        // First draw with installed or hand-added games: start on the first
+        // game in the cover library when the default selection is not in it.
+        let grid_games = self.cover_grid_games();
+        if !self.cover_grid_auto_done()
+            && !grid_games.is_empty()
+            && !grid_games.iter().any(|g| g.key == self.optimizer_game)
+        {
+            self.cover_grid_mark_auto();
+            self.optimizer_game = grid_games[0].key.clone();
+        }
+        let cover_library = self.cover_library_card(cx);
         let running_card = self.running_now_banner(cx);
         let active_card = self.active_now_card(cx);
         let installed_card = self.installed_card(cx);
@@ -290,7 +301,7 @@ impl NorawayApp {
             .child(readiness_card)
             .child(tips_card)
             .child(steps_card);
-        div()
+        let columns = div()
             .flex()
             .flex_row()
             .items_start()
@@ -298,7 +309,15 @@ impl NorawayApp {
             .w_full()
             .min_w(px(0.0))
             .child(cards)
-            .child(right_column)
+            .child(right_column);
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .min_w(px(0.0))
+            .gap(px(16.0))
+            .child(cover_library)
+            .child(columns)
             .into_any_element()
     }
 }

@@ -19,7 +19,7 @@
 //!
 //! Network calls use the system curl (or wget on Linux), like the updater.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -525,12 +525,45 @@ fn valid_cover_file(path: &Path) -> bool {
     covers::is_supported_image(&head[..n])
 }
 
-// ---------- state book for the Optimizer banner ----------
+// ---------- state book and lookup queue for covers ----------
+
+/// Most cover lookups that run at the same time. Two workers load the covers
+/// on screen first and keep the rest quiet in the background.
+const MAX_WORKERS: usize = 2;
+
+/// Waiting cover lookups: games on screen first, then the quiet rest.
+#[derive(Default)]
+struct Queue {
+    high: VecDeque<(GameInfo, String)>,
+    low: VecDeque<(GameInfo, String)>,
+}
+
+impl Queue {
+    fn push(&mut self, game: GameInfo, key: String, visible: bool) {
+        if visible {
+            self.high.push_back((game, key));
+        } else {
+            self.low.push_back((game, key));
+        }
+    }
+
+    /// Visible games always go first; quiet games fill the free slots after.
+    fn pop(&mut self) -> Option<(GameInfo, String)> {
+        self.high.pop_front().or_else(|| self.low.pop_front())
+    }
+
+    fn is_empty(&self) -> bool {
+        self.high.is_empty() && self.low.is_empty()
+    }
+}
 
 struct Book {
     states: BTreeMap<String, CoverState>,
     tx: Sender<(String, Option<CoverArt>)>,
     rx: Receiver<(String, Option<CoverArt>)>,
+    queue: Queue,
+    queued: BTreeSet<String>,
+    workers: usize,
     active_now: BTreeSet<String>,
     restored: BTreeSet<String>,
 }
@@ -544,10 +577,51 @@ fn book() -> &'static Mutex<Book> {
             states: BTreeMap::new(),
             tx,
             rx,
+            queue: Queue::default(),
+            queued: BTreeSet::new(),
+            workers: 0,
             active_now: BTreeSet::new(),
             restored: BTreeSet::new(),
         })
     })
+}
+
+/// Start workers while there is work and a free slot. Each worker takes the
+/// first visible job, else the first quiet job, and exits when the queue is
+/// empty so no idle threads stay around.
+fn kick(book: &mut Book) {
+    while book.workers < MAX_WORKERS && !book.queue.is_empty() {
+        let tx = book.tx.clone();
+        let spawned = std::thread::Builder::new()
+            .name("noraway-cover".to_string())
+            .spawn(move || worker_loop(tx))
+            .is_ok();
+        if !spawned {
+            // No worker thread: show title tiles for the waiting games.
+            while let Some((_, key)) = book.queue.pop() {
+                book.queued.remove(&key);
+                book.states.insert(key, CoverState::Missing);
+            }
+            break;
+        }
+        book.workers += 1;
+    }
+}
+
+fn worker_loop(tx: Sender<(String, Option<CoverArt>)>) {
+    loop {
+        let job = {
+            let Ok(mut book) = book().lock() else { break };
+            let job = book.queue.pop();
+            if job.is_none() {
+                book.workers = book.workers.saturating_sub(1);
+            }
+            job
+        };
+        let Some((game, key)) = job else { break };
+        let found = resolve(&game, &cache_dir());
+        let _ = tx.send((key, found));
+    }
 }
 
 /// Move finished background lookups into the book. True when anything changed.
@@ -559,46 +633,75 @@ pub fn drain() -> bool {
             Some(art) => CoverState::Ready(art),
             None => CoverState::Missing,
         };
+        book.queued.remove(&key);
         book.states.insert(key, state);
         changed = true;
     }
     changed
 }
 
-/// Banner cover state of one game, or None when no lookup was started yet.
+/// Cover state of one game, or None when no lookup was started yet.
 pub fn state(state_key: &str) -> Option<CoverState> {
     let book = book().lock().ok()?;
     book.states.get(state_key).cloned()
 }
 
-/// Start one background lookup for this game. True when a lookup was started.
+/// Start one background lookup for this game at once (visible priority).
+/// True when this call put the game into the queue or marked it loading.
 pub fn ensure(game: &GameInfo, state_key: &str) -> bool {
-    let Ok(mut guard) = book().lock() else { return false };
-    if guard.states.contains_key(state_key) {
+    let Ok(mut book) = book().lock() else { return false };
+    if book.states.contains_key(state_key) {
         return false;
     }
-    guard.states.insert(state_key.to_string(), CoverState::Loading);
-    let game = game.clone();
-    let key = state_key.to_string();
-    let tx = guard.tx.clone();
-    drop(guard);
-    let spawned = std::thread::Builder::new()
-        .name("noraway-cover".to_string())
-        .spawn(move || {
-            let found = resolve(&game, &cache_dir());
-            let _ = tx.send((key, found));
-        })
-        .is_ok();
-    if !spawned {
-        // No thread: show the title tile with the retry button, not a spinner.
-        if let Ok(mut book) = book().lock() {
-            book.states.insert(state_key.to_string(), CoverState::Missing);
-        }
+    book.states.insert(state_key.to_string(), CoverState::Loading);
+    if book.queued.insert(state_key.to_string()) {
+        book.queue.push(game.clone(), state_key.to_string(), true);
+        kick(&mut book);
     }
     true
 }
 
-/// Drop the saved state for one game, so the next `ensure` starts again.
+fn request(game: &GameInfo, state_key: &str, visible: bool) {
+    let Ok(mut book) = book().lock() else { return };
+    if book.states.contains_key(state_key) || !book.queued.insert(state_key.to_string()) {
+        return;
+    }
+    book.queue.push(game.clone(), state_key.to_string(), visible);
+    kick(&mut book);
+}
+
+/// Cover state for one tile of the cover grid. A cover already on disk (or
+/// already known) is returned at once with no network read. Otherwise the
+/// lookup goes into the queue: `visible` tiles (the ones on screen) go first
+/// and show "Finding cover…"; the rest wait quietly and return None until
+/// the cover is ready.
+pub fn grid_state(game: &GameInfo, state_key: &str, visible: bool) -> Option<CoverState> {
+    if let Ok(book) = book().lock() {
+        if let Some(state) = book.states.get(state_key) {
+            return Some(state.clone());
+        }
+    }
+    if let Some(art) = cached_cover(&cache_dir(), state_key) {
+        if let Ok(mut book) = book().lock() {
+            book.states.insert(state_key.to_string(), CoverState::Ready(art.clone()));
+        }
+        return Some(CoverState::Ready(art));
+    }
+    request(game, state_key, visible);
+    if visible {
+        Some(CoverState::Loading)
+    } else {
+        None
+    }
+}
+
+/// True while at least one cover lookup waits in the queue or runs.
+pub fn has_pending() -> bool {
+    let Ok(book) = book().lock() else { return false };
+    !book.queue.is_empty() || book.workers > 0 || !book.queued.is_empty()
+}
+
+/// Drop the saved state for one game, so the next lookup starts again.
 pub fn forget(state_key: &str) {
     if let Ok(mut book) = book().lock() {
         book.states.remove(state_key);
@@ -626,192 +729,5 @@ pub fn note_optimizer(game_key: &str, enabled: bool, active: bool, error: bool) 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn test_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("noraway-cover-{tag}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    fn fake_jpeg(len: usize) -> Vec<u8> {
-        let mut bytes = vec![0xFF, 0xD8, 0xFF, 0xE0];
-        bytes.resize(len, 0x42);
-        bytes
-    }
-
-    fn game(key: &str, name: &str, launch: Option<&str>) -> GameInfo {
-        GameInfo {
-            key: key.into(),
-            name: name.into(),
-            common: false,
-            builtin: false,
-            manual: false,
-            installed: None,
-            launch: launch.map(|s| s.to_string()),
-            launcher: None,
-        }
-    }
-
-    #[test]
-    fn cached_cover_is_found_without_network_or_steam() {
-        let dir = test_dir("cache");
-        let dest = covers::cache_file(&dir, "cs2");
-        fs::write(&dest, fake_jpeg(2000)).unwrap();
-        let found = cached_cover(&dir, "cs2").expect("cached cover");
-        assert_eq!(found.path, dest);
-        assert!(found.tall);
-        // A wide header is found when no tall cover is cached.
-        let wide = covers::wide_cache_file(&dir, "tf2");
-        fs::write(&wide, fake_jpeg(2000)).unwrap();
-        let found = cached_cover(&dir, "tf2").expect("wide cached cover");
-        assert_eq!(found.path, wide);
-        assert!(!found.tall);
-        // Unknown games and broken files give None.
-        assert!(cached_cover(&dir, "fortnite").is_none());
-        fs::write(covers::cache_file(&dir, "broken"), b"<html>404</html>").unwrap();
-        assert!(cached_cover(&dir, "broken").is_none());
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn save_cache_writes_a_checked_file_and_leaves_no_temp_file() {
-        let dir = test_dir("save");
-        let dest = covers::cache_file(&dir, "dota-2");
-        assert!(save_cache(&fake_jpeg(1200), &dest));
-        assert!(dest.is_file());
-        assert!(!dest.with_extension("part").exists());
-        assert!(cached_cover(&dir, "dota-2").is_some());
-        // A non-image file is rejected by the validator used for downloads.
-        let bad = dir.join("bad.part");
-        fs::write(&bad, b"<html><body>not a cover</body></html>").unwrap();
-        assert!(!valid_cover_file(&bad));
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn resolve_uses_a_cached_cover_even_when_offline() {
-        let dir = test_dir("resolve");
-        let dest = covers::cache_file(&dir, "elden-ring");
-        fs::write(&dest, fake_jpeg(2000)).unwrap();
-        // A cached cover is returned at once, without Steam or network access.
-        let found = resolve(&game("elden-ring", "Elden Ring", None), &dir).expect("cached cover");
-        assert_eq!(found.path, dest);
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn steam_cache_cover_is_copied_and_the_user_grid_art_wins() {
-        let steam = test_dir("steam");
-        let dir = test_dir("steamcache");
-        let grid = steam
-            .join("userdata")
-            .join("42")
-            .join("config")
-            .join("grid");
-        let cache = steam.join("appcache").join("librarycache").join("730");
-        fs::create_dir_all(&grid).unwrap();
-        fs::create_dir_all(&cache).unwrap();
-        fs::write(cache.join("library_600x900.jpg"), fake_jpeg(3000)).unwrap();
-        let found = copy_steam_cache_from(&[steam.clone()], 730, &dir, "cs2").expect("library cache cover");
-        assert!(found.tall);
-        assert_eq!(found.path, covers::cache_file(&dir, "cs2"));
-        assert!(found.path.is_file());
-        // The user's own grid art wins over the library cache.
-        let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
-        png.resize(2000, 7);
-        fs::write(grid.join("730p.png"), png).unwrap();
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let found = copy_steam_cache_from(&[steam.clone()], 730, &dir, "cs2").expect("grid art cover");
-        assert!(found.tall && found.path.is_file());
-        // A different app id has nothing to copy, so nothing is written.
-        assert!(copy_steam_cache_from(&[steam.clone()], 570, &dir, "dota-2").is_none());
-        assert!(!covers::cache_file(&dir, "dota-2").exists());
-        let _ = fs::remove_dir_all(&steam);
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn steam_manifests_give_the_app_id_by_name_or_install_folder() {
-        let steam = test_dir("manifests");
-        let steamapps = steam.join("steamapps");
-        fs::create_dir_all(&steamapps).unwrap();
-        fs::write(
-            steamapps.join("appmanifest_424242.acf"),
-            "\"AppState\"\n{\n\t\"appid\"\t\t\"424242\"\n\t\"name\"\t\t\"My Indie Game\"\n\t\"installdir\"\t\t\"My Indie Game\"\n}\n",
-        )
-        .unwrap();
-        fs::write(steamapps.join("libraryfolders.vdf"), "\"libraryfolders\"\n{\n}\n").unwrap();
-        // Point the scanner at the test Steam folder through HOME-independent code:
-        // steam_apps() reads steam_roots(), so test the manifest text pieces here.
-        let text = fs::read_to_string(steamapps.join("appmanifest_424242.acf")).unwrap();
-        assert_eq!(vdf_values(&text, "name"), vec!["My Indie Game".to_string()]);
-        assert_eq!(vdf_values(&text, "installdir"), vec!["My Indie Game".to_string()]);
-        let app = SteamApp {
-            app_id: 424242,
-            name: "My Indie Game".into(),
-            folder: steamapps.join("common").join("My Indie Game"),
-        };
-        let by_name = game("my-indie-game", "My Indie Game", None);
-        assert_eq!(find_app_id(&by_name, std::slice::from_ref(&app)), Some(424242));
-        let folder_launch = steamapps
-            .join("common")
-            .join("My Indie Game")
-            .join("bin")
-            .join("MyIndieGame.exe");
-        let by_folder = game("renamed-key", "Something Else", Some(&folder_launch.display().to_string()));
-        assert_eq!(find_app_id(&by_folder, std::slice::from_ref(&app)), Some(424242));
-        // Catalog games use their built-in id and never need a manifest.
-        let cs2 = game("cs2", "Counter-Strike 2", None);
-        assert_eq!(find_app_id(&cs2, &[]), Some(730));
-        // A hand-added game with no manifest match has no app id.
-        let unknown = game("my-other-game", "My Other Game", None);
-        assert_eq!(find_app_id(&unknown, &[]), None);
-        let _ = fs::remove_dir_all(&steam);
-    }
-
-    #[test]
-    fn banner_restored_state_follows_the_optimizer_phase() {
-        let key = "test-restored-game";
-        // First draw: watching, never boosted.
-        assert!(!note_optimizer(key, true, false, false));
-        // Game starts: boosting.
-        assert!(!note_optimizer(key, true, true, false));
-        // Game closes while the switch is on: restored.
-        assert!(note_optimizer(key, true, false, false));
-        // Still restored on the next draw.
-        assert!(note_optimizer(key, true, false, false));
-        // Switch goes off: Off, not restored.
-        assert!(!note_optimizer(key, false, false, false));
-        // Back on, then active again: boosting, not restored.
-        assert!(!note_optimizer(key, true, false, false));
-        assert!(!note_optimizer(key, true, true, false));
-        // A boost that ends in an error or needs admin is not "Restored".
-        assert!(!note_optimizer(key, true, false, true));
-    }
-
-    /// Live network check (run with `--ignored`): the public Steam CDN and
-    /// store search answer, and a game that is not on Steam finds nothing.
-    #[test]
-    #[ignore]
-    fn live_cover_lookup_uses_the_steam_cdn_and_store_search() {
-        let dir = test_dir("live");
-        let cs2 = game("cs2", "Counter-Strike 2", None);
-        let found = resolve(&cs2, &dir).expect("CS2 cover from the public Steam CDN");
-        assert!(found.tall && found.path.is_file());
-        assert_eq!(cached_cover(&dir, "cs2"), Some(found));
-
-        // Unknown app id: the name is looked up in the public Steam store search.
-        let cyberpunk = game("cyberpunk-2077", "Cyberpunk 2077", None);
-        let found = resolve(&cyberpunk, &dir).expect("Cyberpunk 2077 cover via store search");
-        assert!(found.tall && found.path.is_file());
-
-        // A game that is not on Steam gets no cover (the title tile is shown).
-        let fortnite = game("fortnite", "Fortnite", None);
-        assert!(resolve(&fortnite, &dir).is_none());
-        let _ = fs::remove_dir_all(&dir);
-    }
-}
+#[path = "cover_art_tests.rs"]
+mod tests;

@@ -1,9 +1,8 @@
-//! Cover banner card for the Optimizer screen: the selected game as a tall
-//! cover (or a clean title tile), the game title and what the optimizer is
-//! doing for it now: Off, Boosting, Restored, Watching, Needs admin, Error.
-//! The same module holds the "Running right now" card at the top of the tab
-//! and the ask prompt shown at the top of the window when a game starts.
-//! Kept in a separate file so the screen file stays readable.
+//! Cover tile helper, the "Running right now" card and the ask prompt for the
+//! Optimizer screen: the running game as a tall cover (or a clean title tile),
+//! the game title and the question "Do you want to optimize <game>?" with Yes
+//! and No. The cover grid itself lives in `optimizer_covers`. Kept in a
+//! separate file so the screen file stays readable.
 
 use gpui::prelude::*;
 use gpui::*;
@@ -15,200 +14,11 @@ use super::super::super::widgets::*;
 use super::super::super::NorawayApp;
 
 impl NorawayApp {
-    /// The selected game as a cover banner card: tall cover art (or a clean
-    /// title tile), the game title and what the optimizer is doing for it
-    /// now: Off, Boosting, Restored, Watching, or a warning.
-    pub(super) fn game_banner(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let selected_key = self.optimizer_game.clone();
-        let game = self
-            .shared
-            .games
-            .iter()
-            .find(|g| g.key == selected_key)
-            .cloned()
-            .unwrap_or_else(|| GameInfo {
-                key: selected_key.clone(),
-                name: games::name_for(&selected_key),
-                common: false,
-                builtin: false,
-                manual: false,
-                installed: None,
-                launch: None,
-                launcher: None,
-            });
-        let settings = self.state.optimizer_for(&game.key);
-        let status = self.status_for(&game.key, &game.name, &settings);
-        self.game_banner_for(cx, &game, &settings, &status)
-    }
-
-    fn game_banner_for(
-        &mut self,
-        cx: &mut Context<Self>,
-        game: &GameInfo,
-        settings: &GameOptimizerSettings,
-        status: &OptimizerStatus,
-    ) -> AnyElement {
-        let state_key = game.key.clone();
-        let cover_state = self.cover_for(cx, game, &state_key);
-        let name = game.name.clone();
-        // "Restored": this game was boosting on an earlier draw, its switch is
-        // still on, and the boost has ended since (game closed or restored).
-        let restored = crate::cover_art::note_optimizer(
-            &game.key,
-            settings.enabled,
-            status.active,
-            status.admin_required || status.phase == OptimizerPhase::Error,
-        );
-
-        let (state_word, state_tone, state_line) = if !settings.enabled {
-            (
-                "OFF",
-                DIM,
-                format!("Optimizer is off for {name}. When {name} starts, Noraway asks before it changes anything."),
-            )
-        } else if status.admin_required {
-            (
-                "NEEDS ADMIN",
-                WARN,
-                "Windows needs administrator rights for this game. Right-click Noraway and choose “Run as administrator”."
-                    .to_string(),
-            )
-        } else if status.phase == OptimizerPhase::Error {
-            (
-                "ERROR",
-                WARN,
-                "Windows refused the last change. Noraway keeps watching and tries again every 5 seconds."
-                    .to_string(),
-            )
-        } else if status.active {
-            (
-                "BOOSTING",
-                GOOD,
-                format!("{name} is running and its optimizer changes are on now."),
-            )
-        } else if restored {
-            (
-                "RESTORED",
-                ACCENT,
-                format!(
-                    "{name} closed and every optimizer change was put back. The banner is ready for the next run."
-                ),
-            )
-        } else {
-            (
-                "WATCHING",
-                MUTED,
-                format!("The switch is on. Noraway optimizes {name} while it runs and puts every value back when it closes."),
-            )
-        };
-
-        let source = if self.state.manual_games.iter().any(|m| m.key == game.key) {
-            "Added by hand on this tab".to_string()
-        } else if let Some(src) = &game.installed {
-            format!("Detected on this PC · {src}")
-        } else if game.builtin {
-            "Built-in game list · not found on this PC".to_string()
-        } else {
-            "Game list".to_string()
-        };
-
-        let cover_note: AnyElement = match &cover_state {
-            crate::cover_art::CoverState::Loading => div()
-                .text_size(px(11.0))
-                .text_color(c(DIM))
-                .line_height(px(16.0))
-                .child("Looking for cover art in Steam's image cache and the public Steam CDN…")
-                .into_any_element(),
-            crate::cover_art::CoverState::Ready(art) => div()
-                .text_size(px(11.0))
-                .text_color(c(DIM))
-                .line_height(px(16.0))
-                .child(if art.tall {
-                    "Cover art from Steam's image cache or the public Steam CDN (read-only), kept in Noraway's own covers folder for offline use."
-                } else {
-                    "No tall cover was found, so the wide Steam header is shown. It is kept in Noraway's own covers folder for offline use."
-                })
-                .into_any_element(),
-            crate::cover_art::CoverState::Missing => {
-                let retry_key = state_key.clone();
-                let retry_name = name.clone();
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(c(DIM))
-                            .line_height(px(16.0))
-                            .child("No cover was found for this game. Noraway looked in Steam's image cache and the public Steam store, then showed this title tile. Check the internet connection and try again."),
-                    )
-                    .child(
-                        btn_small(format!("opt-cover-find-{}", game.key), "Find cover again", true).on_click(
-                            cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
-                                // The next draw starts a fresh lookup for the selected game.
-                                crate::cover_art::forget(&retry_key);
-                                let shown = retry_name.clone();
-                                this.toast(cx, format!("Looking for a cover for {shown}."));
-                                cx.notify();
-                            }),
-                        ),
-                    )
-                    .into_any_element()
-            }
-        };
-
-        card()
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(20.0))
-                    .child(Self::cover_tile(game, &cover_state))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .flex()
-                            .flex_col()
-                            .gap(px(8.0))
-                            .child(label("SELECTED GAME"))
-                            .child(
-                                div()
-                                    .text_size(px(28.0))
-                                    .font_weight(FontWeight::BOLD)
-                                    .line_height(px(34.0))
-                                    .child(name.clone()),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .flex_wrap()
-                                    .gap(px(8.0))
-                                    .child(badge(state_word, state_tone))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w(px(0.0))
-                                            .text_size(px(12.0))
-                                            .text_color(c(MUTED))
-                                            .line_height(px(17.0))
-                                            .child(state_line),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(c(MUTED))
-                                    .child(source),
-                            )
-                            .child(cover_note),
-                    ),
-            )
-            .into_any_element()
+    /// The single cover banner moved to the cover library grid at the top of
+    /// this tab (`optimizer_covers`). The game list still calls this; it adds
+    /// nothing.
+    pub(super) fn game_banner(&mut self, _cx: &mut Context<Self>) -> AnyElement {
+        div().into_any_element()
     }
 
     /// Wake the UI while one background cover lookup runs, and stop as soon
@@ -480,15 +290,8 @@ impl NorawayApp {
             .into_any_element()
     }
 
-    /// Tall cover tile for one game: the real cover art when it is on disk,
-    /// and the styled title tile while it loads, when none is found, or when
-    /// the cover file cannot be decoded.
-    fn cover_tile(game: &GameInfo, state: &crate::cover_art::CoverState) -> AnyElement {
-        Self::cover_tile_sized(game, state, 172.0, 258.0)
-    }
-
-    /// Cover tile at any size, used by the selected-game banner, the "Running
-    /// right now" card and the ask prompt.
+    /// Cover tile at any size, used by the "Running right now" card and the
+    /// ask prompt.
     fn cover_tile_sized(
         game: &GameInfo,
         state: &crate::cover_art::CoverState,
@@ -628,3 +431,6 @@ fn cover_fallback_tile(
     )
     .into_any_element()
 }
+
+#[path = "optimizer_covers.rs"]
+mod optimizer_covers;
