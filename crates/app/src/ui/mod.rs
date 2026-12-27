@@ -145,7 +145,7 @@ pub struct NorawayApp {
     pub launch_ui: LaunchUi,
     /// Name typed for the next saved profile (not persisted).
     pub profile_draft: String,
-    /// Crosshair share code typed or copied on the Crosshair screen (not persisted).
+    /// Crosshair share code typed or copied on the Crosshair screen (not saved).
     pub share_draft: String,
     /// Auto game profiles: which game's mapped profile is loaded now.
     pub auto_profile: noraway_core::auto_profile::AutoProfileState,
@@ -289,6 +289,8 @@ impl NorawayApp {
         {
             if let Some(hwnd) = window_hwnd(window) {
                 crate::platform::tray_attach_window(hwnd);
+                // Show the Noraway icon in the title bar and on the taskbar.
+                crate::platform::win::icon::set_window_icon(hwnd);
             }
             let _ = crate::platform::tray_start();
             // Keep the Run value in step with the saved switch (the exe path may have moved).

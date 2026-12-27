@@ -1,0 +1,5 @@
+// Windows resources for Noraway.
+// Resource ID 1 is the application icon (white N on a dark rounded square).
+// GPUI loads icon resource ID 1 for the window class, and the app sets the
+// same icon on the main window with WM_SETICON.
+1 ICON "assets/noraway.ico"

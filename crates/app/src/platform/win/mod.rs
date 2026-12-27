@@ -6,6 +6,7 @@
 pub mod autostart;
 pub mod elevate;
 pub mod gamepad;
+pub mod icon;
 pub mod installed;
 pub mod optimize;
 pub mod overlay;
