@@ -9,6 +9,7 @@ window.NORAWAY_SCREENS_SRC = function () {
     var c = state.crosshair;
     var mode = previewMode;
     var presets = DATA.crosshairPresets || [];
+    var galleryItems = DATA.crosshairGallery || [];
     // Only the shapes and colours that really occur in the preset list.
     var usedShapes = [];
     var usedColors = [];
@@ -74,6 +75,18 @@ window.NORAWAY_SCREENS_SRC = function () {
         '<span class="meta">' + esc(shapeLabel(pshape)) + ' · ' + esc(String(pcol).toUpperCase()) + '</span></button>';
     });
 
+    // Gallery: 12 ready-made designs with a small picture preview each. One tap
+    // copies the design into the custom editor and onto the live crosshair.
+    var galleryTiles = '';
+    galleryItems.forEach(function (g) {
+      var gc = g.config || {};
+      var gOn = c.selectedId === 'custom' && JSON.stringify(customCfg) === JSON.stringify(gc);
+      galleryTiles += '<button class="preset-tile' + (gOn ? ' on' : '') + '" data-gallery="' + esc(g.id) + '">' +
+        '<canvas width="152" height="152" data-gallery-canvas="' + esc(g.id) + '"></canvas>' +
+        '<span class="nm">' + esc(g.name) + '</span>' +
+        '<span class="meta">' + esc(shapeLabel(gc.shape || 'plus')) + ' · ' + Math.round((gc.opacity == null ? 1 : Number(gc.opacity)) * 100) + '% opacity</span></button>';
+    });
+
     var shapeButtons = '<button class="filter-chip' + (gallery.shape === 'all' ? ' on' : '') + '" data-gshape="all">All shapes</button>';
     SHAPES.forEach(function (s) {
       if (usedShapes.indexOf(s[0]) < 0) return;
@@ -116,6 +129,11 @@ window.NORAWAY_SCREENS_SRC = function () {
         overlaySize +
         (nativeBridge() ? '<p class="small">On Android 13 and newer, add the Noraway crosshair Quick Settings tile to switch the overlay on and off fast. Android shows the "Crosshair overlay is on" notification only when notifications are allowed for Noraway.</p>' : '') +
         '<div class="note warn">Ban risk: a crosshair overlay can break the rules of competitive games and can lead to a ban. No app can promise that an overlay is undetectable. Noraway only draws a picture in its own transparent system window above the screen. Use it at your own risk.</div>' +
+      '</div>' +
+      '<div class="card">' +
+        '<div class="card-h"><h2>Gallery</h2><span class="badge">' + galleryItems.length + ' ready-made</span></div>' +
+        '<p class="small">Tap one to put it in the custom editor and on the live crosshair (preview and overlay). They use the existing shapes and the whole-crosshair Opacity slider.</p>' +
+        '<div class="preset-grid" id="galleryGrid">' + galleryTiles + '</div>' +
       '</div>' +
       '<div class="card">' +
         '<div class="card-h"><h2>Presets gallery</h2><span class="badge">' + presets.length + ' presets</span></div>' +
@@ -161,7 +179,7 @@ window.NORAWAY_SCREENS_SRC = function () {
           '<div class="row"><button class="btn" id="shareCopy" type="button">Copy code</button>' +
           '<button class="btn" id="sharePaste" type="button">Paste</button>' +
           '<button class="btn primary" id="shareApply" type="button">Apply code</button></div>' +
-          '<p class="small">The share code holds your custom crosshair only. Send it to a friend, or paste a code from the PC build. Paste fills the box from the clipboard. With the box empty, Apply code also tries the clipboard.</p>' +
+          '<p class="small">The share code holds your custom crosshair only. Send it to a friend, or paste a code from the PC build. Paste fills the box from the clipboard. With the box empty, Apply code also tries the clipboard. Theme codes start with NAWT1- and go in Settings.</p>' +
         '</div>' +
       '</div>';
 
@@ -261,6 +279,23 @@ window.NORAWAY_SCREENS_SRC = function () {
         toast('Preset: ' + pickedName + '.');
       });
     }
+    var ggrid = document.getElementById('galleryGrid');
+    if (ggrid) {
+      ggrid.addEventListener('click', function (ev) {
+        var b = ev.target.closest ? ev.target.closest('button[data-gallery]') : null;
+        if (!b) return;
+        var gid = b.getAttribute('data-gallery');
+        var hit = null;
+        for (var gi = 0; gi < galleryItems.length; gi++) if (galleryItems[gi].id === gid) { hit = galleryItems[gi]; break; }
+        if (!hit) return;
+        state.crosshair.custom = JSON.parse(JSON.stringify(hit.config));
+        state.crosshair.selectedId = 'custom';
+        save();
+        syncOverlay();
+        renderCrosshair();
+        toast('Gallery: ' + hit.name + ' loaded in the editor and live crosshair.');
+      });
+    }
     bindEditor();
   }
 
@@ -341,6 +376,13 @@ window.NORAWAY_SCREENS_SRC = function () {
         }
       }
     }
+    var gcanvases = document.querySelectorAll('canvas[data-gallery-canvas]');
+    for (var gi = 0; gi < gcanvases.length; gi++) {
+      var gid = gcanvases[gi].getAttribute('data-gallery-canvas');
+      for (var gj = 0; gj < galleryItems.length; gj++) {
+        if (galleryItems[gj].id === gid) { drawCrosshair(gcanvases[gi], galleryItems[gj].config); break; }
+      }
+    }
   }
 
   // Sliders that do not change the current shape are hidden in the editor.
@@ -396,7 +438,9 @@ window.NORAWAY_SCREENS_SRC = function () {
     if (swTop) swTop.className = 'switch' + (c.enabled ? ' on' : '');
     var tiles = view.querySelectorAll('.preset-tile');
     for (var i = 0; i < tiles.length; i++) {
-      var on = tiles[i].getAttribute('data-id') === c.selectedId;
+      var tileId = tiles[i].getAttribute('data-id');
+      if (tileId == null) continue; // gallery tiles update when the page is drawn again
+      var on = tileId === c.selectedId;
       if (tiles[i].classList.contains('on') !== on) tiles[i].classList.toggle('on', on);
     }
     var sel = document.getElementById('edShape');

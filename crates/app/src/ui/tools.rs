@@ -211,7 +211,7 @@ impl NorawayApp {
                             .gap(px(16.0))
                             .child(self.quick_launch_card(cx))
                             .child(self.playtime_card(cx))
-                            .child(self.hotkeys_card()),
+                            .child(self.hotkeys_card(cx)),
                     )
                     .child(
                         div()
@@ -276,52 +276,60 @@ impl NorawayApp {
                     }))
                     .into_any_element()
             };
+            let top_row = div()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .child(dot(if is_running { GOOD } else if optimizer_on { MUTED } else { DIM }, 7.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(1.0))
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.0))
+                                .min_w(px(0.0))
+                                .child(
+                                    div()
+                                        .text_size(px(12.5))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .truncate()
+                                        .child(game.name.clone()),
+                                )
+                                .child(badge(store_badge, MUTED)),
+                        )
+                        .child(div().text_size(px(10.5)).text_color(c(DIM)).truncate().child(folder)),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(c(if optimizer_on { GOOD } else { DIM }))
+                        .whitespace_nowrap()
+                        .child(if optimizer_on { "Optimizer on" } else { "Optimizer off" }),
+                )
+                .child(action);
+            // Pick the profile this game loads when it opens (or the Default profile).
+            let picker = self.profile_picker(cx, &game.key, &game.name);
             list = list.child(
                 div()
                     .id(SharedString::from(format!("launch-row-{}", game.key)))
                     .flex()
-                    .items_center()
-                    .gap(px(10.0))
+                    .flex_col()
+                    .gap(px(6.0))
                     .px(px(10.0))
                     .py(px(8.0))
                     .rounded(px(10.0))
                     .bg(c(INSET))
                     .border_1()
                     .border_color(c(BORDER_SOFT))
-                    .child(dot(if is_running { GOOD } else if optimizer_on { MUTED } else { DIM }, 7.0))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(1.0))
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(6.0))
-                                    .min_w(px(0.0))
-                                    .child(
-                                        div()
-                                            .text_size(px(12.5))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .truncate()
-                                            .child(game.name.clone()),
-                                    )
-                                    .child(badge(store_badge, MUTED)),
-                            )
-                            .child(div().text_size(px(10.5)).text_color(c(DIM)).truncate().child(folder)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(c(if optimizer_on { GOOD } else { DIM }))
-                            .whitespace_nowrap()
-                            .child(if optimizer_on { "Optimizer on" } else { "Optimizer off" }),
-                    )
-                    .child(action),
+                    .child(top_row)
+                    .child(picker),
             );
         }
         let count_badge = badge(
@@ -366,7 +374,7 @@ impl NorawayApp {
                     ),
             )
             .child(div().mt(px(8.0)).child(muted(
-                "Start a game with one click. On Windows, Noraway sees the game start and turns the optimizer on for it by itself.",
+                "Start a game with one click. Pick the profile the game loads in its row (or let it follow the Default profile). On Windows, Noraway sees the game start and loads that profile by itself. The optimizer still asks first.",
             )))
             .child(body)
             .child(div().mt(px(10.0)).text_size(px(11.0)).text_color(c(DIM)).line_height(px(16.0)).child(
@@ -554,9 +562,48 @@ impl NorawayApp {
 
     // ---------- hotkey cheat sheet ----------
 
-    fn hotkeys_card(&self) -> AnyElement {
+    fn hotkeys_card(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let overlay_key = self.state.crosshair.overlay_hotkey.trim().to_string();
-        let overlay_keys = if overlay_key.is_empty() { keys(&["Off"]) } else { vec![overlay_key] };
+        let overlay_keys = if overlay_key.is_empty() { keys(&["Off"]) } else { vec![overlay_key.clone()] };
+        let mut key_row = div().flex().flex_row().flex_wrap().items_center().gap(px(5.0));
+        key_row = key_row.child(
+            btn_small("tools-key-off", "Off", !overlay_key.is_empty()).on_click(cx.listener(
+                |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                    this.edit(cx, |s| s.crosshair.overlay_hotkey.clear());
+                    this.toast(cx, "Crosshair toggle key is off. Use the switch on the Crosshair tab to show or hide the crosshair.");
+                },
+            )),
+        );
+        for key in noraway_core::keymap::OVERLAY_KEY_CHOICES {
+            let active = overlay_key == *key;
+            let key_owned = key.to_string();
+            key_row = key_row.child(
+                btn_small(format!("tools-key-{key}"), *key, !active).on_click(cx.listener(
+                    move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                        let key_owned = key_owned.clone();
+                        this.edit(cx, |s| s.crosshair.overlay_hotkey = key_owned.clone());
+                        this.toast(cx, format!("{key_owned} hides and shows the crosshair overlay in any window."));
+                    },
+                )),
+            );
+        }
+        let key_line = if overlay_key.is_empty() {
+            "No toggle key. Pick one to hide or show the crosshair without leaving the game. The switch on the Crosshair tab still works.".to_string()
+        } else {
+            format!("Press {overlay_key} in any window to hide or show the crosshair, also while a game has focus. It flips the same switch as the Crosshair tab, so the preview, the overlay and the saved setting stay together. Default: F8.")
+        };
+        let key_box = div()
+            .p(px(12.0))
+            .rounded(px(12.0))
+            .bg(c(INSET))
+            .border_1()
+            .border_color(c(BORDER_SOFT))
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(label("CROSSHAIR SHOW / HIDE KEY"))
+            .child(key_row)
+            .child(div().text_size(px(11.5)).text_color(c(MUTED)).line_height(px(17.0)).child(key_line));
         let row = |action: &'static str, combo: Vec<String>, note: &'static str| -> AnyElement {
             let mut chips = div().flex().items_center().gap(px(4.0)).flex_shrink_0();
             for (i, k) in combo.iter().enumerate() {
@@ -592,7 +639,7 @@ impl NorawayApp {
             .child(row(
                 "Show or hide the crosshair overlay",
                 overlay_keys,
-                "Noraway key. Change it on the Crosshair screen (F1–F9, F11, F12 or Off).",
+                "Noraway key. Change it above or on the Crosshair screen (F1–F9, F11, F12 or Off).",
             ))
             .child(row("Open Game Bar", keys(&["Win", "G"]), "Windows Game Bar (on by default in Windows 10 and 11)."))
             .child(row("Take a screenshot (Game Bar)", keys(&["Win", "Alt", "PrtScn"]), "Windows saves it in Videos → Captures."))
@@ -609,6 +656,7 @@ impl NorawayApp {
                     .child(h2("Hotkey cheat sheet"))
                     .child(badge("REFERENCE", MUTED)),
             )
+            .child(div().mt(px(10.0)).child(key_box))
             .child(rows)
             .child(div().mt(px(10.0)).text_size(px(11.0)).text_color(c(DIM)).line_height(px(16.0)).child(
                 if cfg!(windows) {

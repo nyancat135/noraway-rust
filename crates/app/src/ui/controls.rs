@@ -23,6 +23,8 @@ pub enum Field {
     ProfileDraft,
     /// Crosshair share code field on the Crosshair screen.
     ShareCode,
+    /// Theme share code field on the Theme screen.
+    ThemeShareCode,
     /// Hand-added game form on the Optimizer screen: name, exe and folder.
     ManualName,
     ManualExe,
@@ -62,6 +64,7 @@ impl NorawayApp {
             Field::ThemeColor(slot) => Some(slot.get(&self.state.theme.custom)),
             Field::ProfileDraft => Some(self.profile_draft.clone()),
             Field::ShareCode => Some(self.share_draft.clone()),
+            Field::ThemeShareCode => Some(self.theme_share_draft.clone()),
             Field::ManualName => Some(self.manual_name.clone()),
             Field::ManualExe => Some(self.manual_exe.clone()),
             Field::ManualFolder => Some(self.manual_folder.clone()),
@@ -134,7 +137,7 @@ impl NorawayApp {
             }
             _ => {
                 // Share codes are case-sensitive base64url text: keep only code characters.
-                if field == Field::ShareCode {
+                if field == Field::ShareCode || field == Field::ThemeShareCode {
                     self.edit_text.retain(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '+' | '/' | '='));
                 }
                 // The aim converter takes a whole DPI number and a decimal sensitivity.
@@ -149,6 +152,7 @@ impl NorawayApp {
                     Field::MouseName => 40,
                     Field::ProfileDraft => 32,
                     Field::ShareCode => 600,
+                    Field::ThemeShareCode => 600,
                     Field::ManualName => 48,
                     Field::ManualExe => 80,
                     Field::ManualFolder => 260,
@@ -199,6 +203,10 @@ impl NorawayApp {
             }
             Field::ShareCode => {
                 self.share_draft = text.to_string();
+                cx.notify();
+            }
+            Field::ThemeShareCode => {
+                self.theme_share_draft = text.to_string();
                 cx.notify();
             }
             Field::ManualName => {

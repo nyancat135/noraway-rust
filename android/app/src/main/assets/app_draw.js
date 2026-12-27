@@ -1,6 +1,6 @@
-/* Noraway for Android - crosshair drawing and NAW1- share codes. Loaded
- * before app.js; app.js runs the function in its own scope so these helpers
- * share its state and crosshair presets.
+/* Noraway for Android - crosshair drawing and NAW1- / NAWT1- share codes.
+ * Loaded before app.js; app.js runs the function in its own scope so these
+ * helpers share its state, themes and crosshair presets.
  */
 window.NORAWAY_DRAW_SRC = function () {
     function parseHex(hex) {
@@ -95,12 +95,16 @@ window.NORAWAY_DRAW_SRC = function () {
 
     function configFromShareCode(text) {
       var raw = String(text == null ? '' : text).trim();
-      if (raw.toUpperCase().indexOf(SHARE_PREFIX) !== 0) throw new Error('Share code must start with NAW1-.');
+      if (!raw) throw new Error('Type or paste a crosshair share code first.');
+      if (raw.length > 600) throw new Error('That text is too long to be a crosshair share code.');
+      var up = raw.toUpperCase();
+      if (up.indexOf(THEME_SHARE_PREFIX) === 0) throw new Error('That is a theme share code, not a crosshair code. Paste it in the Theme share box.');
+      if (up.indexOf(SHARE_PREFIX) !== 0) throw new Error('That is not a Noraway share code. It must start with NAW1-.');
       var body = raw.slice(SHARE_PREFIX.length).replace(/\s+/g, '');
       if (!body) throw new Error('The share code is empty.');
       var json;
       try { json = JSON.parse(b64urlDecode(body)); } catch (e) { throw new Error('This share code is damaged. Copy it again.'); }
-      if (!json || typeof json !== 'object') throw new Error('This share code is damaged. Copy it again.');
+      if (!json || typeof json !== 'object' || Array.isArray(json)) throw new Error('This share code is damaged. Copy it again.');
       if (SHARE_SHAPES.indexOf(json.shape) < 0) throw new Error('The share code has an unknown crosshair shape.');
       var color = normHex(json.color);
       if (!color) throw new Error('The share code has a bad colour.');
@@ -113,6 +117,58 @@ window.NORAWAY_DRAW_SRC = function () {
       out.outline = !!json.outline;
       out.color = color;
       return out;
+    }
+
+    // ---------- theme share code (same format as the PC build) ----------
+    // NAWT1- + base64url(JSON of one theme state, camelCase keys). No server.
+    var THEME_SHARE_PREFIX = 'NAWT1-';
+    var THEME_COLOR_KEYS = ['bg', 'card', 'accent', 'accent2', 'text', 'border'];
+
+    function knownThemeStyle(id) {
+      if (id === 'custom') return true;
+      for (var i = 0; i < THEMES.length; i++) {
+        if (THEMES[i].id === id) return true;
+      }
+      return false;
+    }
+
+    function themeShareCodeFromState(theme) {
+      var t = theme || {};
+      var src = (t.custom && typeof t.custom === 'object') ? t.custom : {};
+      var custom = {};
+      for (var i = 0; i < THEME_COLOR_KEYS.length; i++) {
+        var k = THEME_COLOR_KEYS[i];
+        custom[k] = normHex(src[k]) || normHex(CUSTOM_DEFAULTS[k]) || '#000000';
+      }
+      var style = String(t.style || 'dark');
+      if (!knownThemeStyle(style)) style = 'dark';
+      var o = { style: style, custom: custom, animations: t.animations !== false, seeThrough: clampSeeThrough(t.seeThrough) };
+      return THEME_SHARE_PREFIX + b64urlEncode(JSON.stringify(o));
+    }
+
+    function themeFromShareCode(text) {
+      var raw = String(text == null ? '' : text).trim();
+      if (!raw) throw new Error('Type or paste a theme share code first.');
+      if (raw.length > 600) throw new Error('That text is too long to be a theme share code.');
+      var up = raw.toUpperCase();
+      if (up.indexOf(SHARE_PREFIX) === 0) throw new Error('That is a crosshair share code, not a theme code. Paste it in the Crosshair share code box.');
+      if (up.indexOf(THEME_SHARE_PREFIX) !== 0) throw new Error('That is not a Noraway theme code. It must start with NAWT1-.');
+      var body = raw.slice(THEME_SHARE_PREFIX.length).replace(/\s+/g, '');
+      if (!body) throw new Error('The theme code is damaged. Copy the whole code again.');
+      var decoded;
+      try { decoded = b64urlDecode(body); } catch (e) { throw new Error('The theme code is damaged. Copy the whole code again.'); }
+      var json;
+      try { json = JSON.parse(decoded); } catch (e) { throw new Error('The theme code does not hold a valid theme. Copy the whole code again.'); }
+      if (!json || typeof json !== 'object' || Array.isArray(json)) throw new Error('The theme code does not hold a valid theme. Copy the whole code again.');
+      var style = String(json.style || '');
+      if (!knownThemeStyle(style)) throw new Error('The theme code has an unknown colour style.');
+      var src = (json.custom && typeof json.custom === 'object') ? json.custom : {};
+      var custom = {};
+      for (var i = 0; i < THEME_COLOR_KEYS.length; i++) {
+        var k = THEME_COLOR_KEYS[i];
+        custom[k] = normHex(src[k]) || normHex(CUSTOM_DEFAULTS[k]) || '#000000';
+      }
+      return { style: style, custom: custom, animations: json.animations !== false, seeThrough: clampSeeThrough(json.seeThrough) };
     }
 
     function drawCrosshair(canvas, cfg) {
@@ -227,6 +283,8 @@ window.NORAWAY_DRAW_SRC = function () {
     shapeLabel: shapeLabel,
     shareCodeFromConfig: shareCodeFromConfig,
     configFromShareCode: configFromShareCode,
+    themeShareCodeFromState: themeShareCodeFromState,
+    themeFromShareCode: themeFromShareCode,
     drawCrosshair: drawCrosshair
   };
 };

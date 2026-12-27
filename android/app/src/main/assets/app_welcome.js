@@ -245,11 +245,71 @@ window.NORAWAY_WELCOME_SRC = function () {
       }).join('') + '</div>';
     }
 
+    // Clipboard helpers for the theme share code on the Settings tab.
+    function settingsCopyText(text, done) {
+      var n = nativeBridge();
+      if (n && n.copyClipboard) {
+        try { n.copyClipboard(text); done(true); return; } catch (e) { /* fall through */ }
+      }
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); });
+          return;
+        }
+      } catch (e) { /* ignore */ }
+      done(false);
+    }
+
+    function settingsReadClipboard(done) {
+      var n = nativeBridge();
+      if (n && n.readClipboard) {
+        try { done(String(n.readClipboard() || '')); return; } catch (e) { /* fall through */ }
+      }
+      try {
+        if (navigator.clipboard && navigator.clipboard.readText) {
+          navigator.clipboard.readText().then(function (t) { done(String(t || '')); }, function () { done(''); });
+          return;
+        }
+      } catch (e) { /* ignore */ }
+      done('');
+    }
+
     function renderSettings() {
       if (tab !== 'settings') return;
       var s = Number(state.phone.uiScale) || 1;
       var anim = state.theme.animations !== false;
       var seePct = Math.round(clampSeeThrough(state.theme.seeThrough) * 100);
+      var profileList = Array.isArray(state.profiles) ? state.profiles : [];
+      var activeProfileId = typeof state.activeProfileId === 'string' ? state.activeProfileId : '';
+      function phoneThemeName(id) {
+        for (var ti = 0; ti < THEMES.length; ti++) if (THEMES[ti].id === id) return THEMES[ti].name;
+        return id === 'custom' ? 'Custom' : 'Noraway dark';
+      }
+      function phoneProfileSummary(p) {
+        var cr = p.crosshair || {};
+        var shapeName = 'Preset';
+        if (cr.selectedId === 'custom') {
+          shapeName = shapeLabel((cr.custom && cr.custom.shape) || 'plus');
+        } else {
+          var list = DATA.crosshairPresets || [];
+          for (var pi = 0; pi < list.length; pi++) {
+            if (list[pi].id === cr.selectedId) { shapeName = list[pi].name; break; }
+          }
+        }
+        var themeName = phoneThemeName((p.theme && p.theme.style) || 'dark');
+        return shapeName + ' · ' + (cr.enabled ? 'crosshair on' : 'crosshair off') + ' · ' + themeName;
+      }
+      var profilesHtml = '';
+      profileList.forEach(function (p) {
+        profilesHtml += '<div class="card inset" style="margin-bottom:8px">' +
+          '<div class="row between" style="align-items:center"><b>' + esc(p.name) + '</b>' +
+          (p.id === activeProfileId ? '<span class="badge good">Loaded</span>' : '') + '</div>' +
+          '<p class="small" style="margin:4px 0 8px">' + esc(phoneProfileSummary(p)) + '</p>' +
+          '<div class="row"><button class="btn small primary" type="button" data-profile-load="' + esc(p.id) + '">Load</button>' +
+          '<button class="btn small ghost" type="button" data-profile-delete="' + esc(p.id) + '">Delete</button></div>' +
+        '</div>';
+      });
+      if (!profilesHtml) profilesHtml = '<div class="note">No saved profiles yet. Set up a crosshair and UI colour style, type a name below and tap Save current as profile.</div>';
       view.innerHTML =
         '<div class="card">' +
           '<div class="card-h"><h2>Your name</h2><span class="badge">Saved on phone</span></div>' +
@@ -270,6 +330,18 @@ window.NORAWAY_WELCOME_SRC = function () {
           '<p class="small">0% keeps cards, panels and bars solid, as today. Higher values let the character art show through them on every screen. Text stays solid, and a soft tint stays behind it so labels and controls stay easy to read.</p>' +
         '</div>' +
         '<div class="card">' +
+          '<div class="card-h"><h2>Share theme code</h2><span class="badge">PC and phone</span></div>' +
+          '<p class="small">Copy theme code makes a short NAWT1-… text from your current UI colour style, custom colours, animation switch and background see-through amount. Paste a code from a friend or from the PC build and tap Apply theme code. No server is used.</p>' +
+          '<div class="share-box">' +
+            '<div class="field"><label for="themeShareCode">Theme share code</label>' +
+            '<input type="text" id="themeShareCode" placeholder="NAWT1-…" value="" autocomplete="off" autocapitalize="off" spellcheck="false"></div>' +
+            '<div class="row"><button class="btn" id="themeShareCopy" type="button">Copy theme code</button>' +
+            '<button class="btn" id="themeSharePaste" type="button">Paste</button>' +
+            '<button class="btn primary" id="themeShareApply" type="button">Apply theme code</button></div>' +
+            '<p class="small">A crosshair code (NAW1-…) goes in the Crosshair tab. A wrong or damaged code says why in plain words and changes nothing.</p>' +
+          '</div>' +
+        '</div>' +
+        '<div class="card">' +
           '<div class="card-h"><h2>Animations</h2><span class="badge">' + (anim ? 'On' : 'Off') + '</span></div>' +
           '<div class="check"><div class="t"><b>UI animations</b><span>Page slides, card stagger, button press, toggle slide and smooth preview.</span></div>' +
           '<button class="switch' + (anim ? ' on' : '') + '" id="animSwitch" aria-label="UI animations"></button></div>' +
@@ -280,6 +352,13 @@ window.NORAWAY_WELCOME_SRC = function () {
           '<div class="slider-row"><div class="lab"><span>Phone UI scale</span><b id="valScale">' + fmt(s, 2) + '</b></div>' +
           '<input id="uiScale" type="range" min="0.85" max="1.3" step="0.05" value="' + s + '"></div>' +
           '<p class="small">Makes text and buttons larger or smaller on the phone. The PC build uses its own window scaling.</p>' +
+        '</div>' +
+        '<div class="card">' +
+          '<div class="card-h"><h2>Profiles</h2><span class="badge">' + profileList.length + ' saved</span></div>' +
+          '<p class="small">A profile saves your crosshair and UI colour style. Tap Load to switch both at once. On Windows, Noraway also loads a profile by itself when a game starts. Android does not let an app see which game is in front, so on the phone you pick the profile here.</p>' +
+          '<div id="phoneProfiles">' + profilesHtml + '</div>' +
+          '<div class="field"><label for="phoneProfileName">Profile name</label><input id="phoneProfileName" type="text" maxlength="32" placeholder="For example Valorant" autocomplete="off" autocapitalize="words" spellcheck="false"></div>' +
+          '<div class="row"><button class="btn primary" id="phoneProfileSave" type="button">Save current as profile</button></div>' +
         '</div>' +
         '<div class="card">' +
           '<div class="card-h"><h2>Reset</h2></div>' +
@@ -398,6 +477,144 @@ window.NORAWAY_WELCOME_SRC = function () {
         applyScale();
         save();
       });
+      function applyPhoneThemeShare(text) {
+        try {
+          var t = themeFromShareCode(text);
+          state.theme = {
+            style: t.style,
+            custom: Object.assign({}, CUSTOM_DEFAULTS, t.custom),
+            animations: t.animations,
+            seeThrough: t.seeThrough
+          };
+          applyTheme();
+          save();
+          renderSettings();
+          toast('Theme applied from the share code.');
+        } catch (err) {
+          toast((err && err.message) ? err.message : 'That theme code is not valid.');
+        }
+      }
+      var tcopy = document.getElementById('themeShareCopy');
+      var tpaste = document.getElementById('themeSharePaste');
+      var tapply = document.getElementById('themeShareApply');
+      if (tcopy) tcopy.addEventListener('click', function () {
+        var code = themeShareCodeFromState(state.theme);
+        var box = document.getElementById('themeShareCode');
+        if (box) { box.value = code; try { box.focus(); box.select(); } catch (e) { /* ignore */ } }
+        settingsCopyText(code, function (ok) {
+          toast(ok ? 'Theme share code copied. Paste it on the PC or phone.' : 'Theme code is in the box. Long-press to copy it.');
+        });
+      });
+      if (tpaste) tpaste.addEventListener('click', function () {
+        var box = document.getElementById('themeShareCode');
+        settingsReadClipboard(function (text) {
+          var clean = String(text || '').trim();
+          if (!clean) { toast('The clipboard is empty or not readable. Long-press the box and paste by hand.'); return; }
+          if (box) box.value = clean;
+          toast('Theme code pasted. Tap Apply theme code.');
+        });
+      });
+      if (tapply) tapply.addEventListener('click', function () {
+        var box = document.getElementById('themeShareCode');
+        var typed = box ? box.value.trim() : '';
+        if (typed) { applyPhoneThemeShare(typed); return; }
+        settingsReadClipboard(function (text) {
+          var clean = String(text || '').trim();
+          if (!clean) { toast('The box is empty. Tap Paste to read the clipboard, or long-press the box and paste.'); return; }
+          if (box) box.value = clean;
+          applyPhoneThemeShare(clean);
+        });
+      });
+
+      var plist = document.getElementById('phoneProfiles');
+      if (plist) plist.addEventListener('click', function (ev) {
+        var t = ev.target;
+        if (!t || !t.closest) return;
+        var lb = t.closest('[data-profile-load]');
+        if (lb) {
+          var lid = lb.getAttribute('data-profile-load');
+          var found = null;
+          var all = Array.isArray(state.profiles) ? state.profiles : [];
+          for (var pi = 0; pi < all.length; pi++) if (all[pi].id === lid) { found = all[pi]; break; }
+          if (!found) { toast('That profile no longer exists.'); return; }
+          // Phone overlay sizes are device settings, so they stay the same.
+          var portrait = state.crosshair.overlayScalePortrait;
+          var landscape = state.crosshair.overlayScaleLandscape;
+          var cr = JSON.parse(JSON.stringify(found.crosshair || {}));
+          cr.overlayScalePortrait = clampOverlayScale(portrait);
+          cr.overlayScaleLandscape = clampOverlayScale(landscape);
+          cr.custom = cr.custom || {};
+          cr.enabled = !!cr.enabled;
+          if (cr.selectedId !== 'custom') {
+            var known = false;
+            var presetsNow = DATA.crosshairPresets || [];
+            for (var pk = 0; pk < presetsNow.length; pk++) if (presetsNow[pk].id === cr.selectedId) { known = true; break; }
+            if (!known) cr.selectedId = 'custom';
+          }
+          state.crosshair = cr;
+          previewMode = ['game', 'dark', 'bright'].indexOf(cr.preview) >= 0 ? cr.preview : 'game';
+          var pt = found.theme || {};
+          state.theme = {
+            style: typeof pt.style === 'string' ? pt.style : 'dark',
+            custom: Object.assign({}, CUSTOM_DEFAULTS, pt.custom || {}),
+            animations: pt.animations !== false,
+            seeThrough: clampSeeThrough(pt.seeThrough)
+          };
+          state.activeProfileId = found.id;
+          applyTheme();
+          save();
+          syncOverlay();
+          renderSettings();
+          toast('Profile loaded: ' + found.name + '.');
+          return;
+        }
+        var db = t.closest('[data-profile-delete]');
+        if (db) {
+          var did = db.getAttribute('data-profile-delete');
+          state.profiles = (Array.isArray(state.profiles) ? state.profiles : []).filter(function (p) { return p.id !== did; });
+          if (state.activeProfileId === did) state.activeProfileId = '';
+          save();
+          renderSettings();
+          toast('Profile deleted.');
+        }
+      });
+      var psave = document.getElementById('phoneProfileSave');
+      if (psave) psave.addEventListener('click', function () {
+        var input = document.getElementById('phoneProfileName');
+        var raw = input ? String(input.value || '').trim().replace(/\s+/g, ' ') : '';
+        var name = Array.from(raw).slice(0, 32).join('').trim();
+        if (!name) {
+          toast('Type a profile name first.');
+          if (input) { try { input.focus(); } catch (e) { /* ignore */ } }
+          return;
+        }
+        if (!Array.isArray(state.profiles)) state.profiles = [];
+        var existing = -1;
+        for (var pi = 0; pi < state.profiles.length; pi++) {
+          if (String(state.profiles[pi].name).toLowerCase() === name.toLowerCase()) { existing = pi; break; }
+        }
+        var id = existing >= 0 ? state.profiles[existing].id : ('profile-' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 46656).toString(36));
+        var cross = JSON.parse(JSON.stringify(state.crosshair));
+        delete cross.overlayScalePortrait;
+        delete cross.overlayScaleLandscape;
+        var prof = {
+          id: id,
+          name: name,
+          crosshair: cross,
+          theme: {
+            style: state.theme.style,
+            custom: Object.assign({}, CUSTOM_DEFAULTS, state.theme.custom || {}),
+            animations: state.theme.animations !== false,
+            seeThrough: clampSeeThrough(state.theme.seeThrough)
+          }
+        };
+        if (existing >= 0) state.profiles[existing] = prof; else state.profiles.push(prof);
+        state.activeProfileId = id;
+        save();
+        renderSettings();
+        toast('Profile saved: ' + name + '.');
+      });
+
       var resetBtn = document.getElementById('resetState');
       var resetTimer = 0;
       resetBtn.addEventListener('click', function () {
