@@ -473,6 +473,7 @@ impl NorawayApp {
             return;
         }
         self.poll_updates(cx);
+        self.poll_admin(cx);
         self.poll_welcome(cx);
         if self.refresh_admin() {
             cx.notify();
