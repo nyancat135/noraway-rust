@@ -1,30 +1,38 @@
 //! Read-only installed-game scan for the optimizer.
 //!
 //! It reads:
-//! * the Steam library folders (the `libraryfolders.vdf` list and each
-//!   `appmanifest_*.acf` name and install folder),
-//! * the Epic Games Launcher manifests (`*.item` JSON: display name and
-//!   install folder),
+//! * the Steam library folders (`libraryfolders.vdf` and each
+//!   `appmanifest_*.acf`: app id, name and install folder),
+//! * the Epic Games Launcher manifests (`*.item` JSON: AppName, display name
+//!   and install folder),
+//! * the GOG, EA app and Ubisoft Connect install data in the registry
+//!   (game name, folder and the id the store link needs),
 //! * a few fixed game folders (Roblox, Minecraft, Riot Games),
 //! * the Windows "installed apps" list (DisplayName and InstallLocation) so
 //!   standalone games that are in the built-in catalog are found too.
 //!
-//! Nothing is written, changed or deleted. Only names, folders and JSON/VDF
-//! text of launcher manifests are read. Game files are never opened.
+//! Nothing is written, changed or deleted. Only names, folders and JSON/VDF/
+//! XML text of launcher manifests are read. Game files are never opened.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use noraway_core::games::InstalledGame;
+use noraway_core::types::{GameLauncher, LauncherKind};
+
+use crate::launcher::{ea_content_ids, epic_manifest, steam_app_id_from_file_name, steam_manifest, vdf_values};
 
 /// Scan this PC for installed games. Safe to call at any time (read-only).
 pub fn scan() -> Vec<InstalledGame> {
     let mut all: Vec<InstalledGame> = Vec::new();
     all.extend(steam_games());
     all.extend(epic_games());
+    all.extend(gog_games());
+    all.extend(ea_games());
+    all.extend(ubisoft_games());
     all.extend(known_games());
     all.extend(registry_games());
-    // Keep the first entry for each name: Steam and Epic win over the app list.
+    // Keep the first entry for each name: store libraries win over the app list.
     let mut seen: Vec<String> = Vec::new();
     let mut out: Vec<InstalledGame> = Vec::new();
     for g in all {
@@ -85,8 +93,18 @@ fn steam_games() -> Vec<InstalledGame> {
             continue;
         }
         let Ok(text) = fs::read_to_string(&manifest) else { continue };
-        let Some(name) = vdf_values(&text, "name").into_iter().next() else { continue };
-        let Some(installdir) = vdf_values(&text, "installdir").into_iter().next() else { continue };
+        let Some(meta) = steam_manifest(&text) else { continue };
+        let name = meta.name;
+        let installdir = meta.install_dir;
+        // The app id in the manifest starts the game through Steam. Fall back
+        // to the number in the file name when the field is missing.
+        let manifest_id = meta.app_id.trim().to_string();
+        let app_id = if !manifest_id.is_empty() && manifest_id.bytes().all(|b| b.is_ascii_digit()) {
+            manifest_id
+        } else {
+            let file_name = manifest.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            steam_app_id_from_file_name(&file_name).unwrap_or_default()
+        };
         let lower = name.to_lowercase();
         if lower.contains("redistributable")
             || lower.contains("steamworks")
@@ -101,11 +119,22 @@ fn steam_games() -> Vec<InstalledGame> {
         if !folder.is_dir() {
             continue;
         }
+        let folder_text = folder.display().to_string();
+        let launcher = if app_id.is_empty() {
+            None
+        } else {
+            Some(GameLauncher {
+                kind: LauncherKind::Steam,
+                id: app_id,
+                folder: folder_text.clone(),
+            })
+        };
         out.push(InstalledGame {
             name: name.trim().to_string(),
-            folder: folder.display().to_string(),
+            folder: folder_text,
             source: "Steam".to_string(),
             library: true,
+            launcher,
         });
     }
     out
@@ -116,25 +145,6 @@ fn push_unique(list: &mut Vec<PathBuf>, path: PathBuf) {
     if !key.is_empty() && !list.iter().any(|p| p.display().to_string().to_lowercase() == key) {
         list.push(path);
     }
-}
-
-/// All values of a key in a Valve data file (one per line: `"key" "value"`).
-fn vdf_values(text: &str, want: &str) -> Vec<String> {
-    let prefix = format!("\"{want}\"");
-    let mut out = Vec::new();
-    for line in text.lines() {
-        let t = line.trim();
-        let Some(rest) = t.strip_prefix(&prefix) else { continue };
-        let rest = rest.trim_start();
-        let Some(v) = rest.strip_prefix('"') else { continue };
-        let Some(end) = v.find('"') else { continue };
-        let raw = &v[..end];
-        let val = raw.replace("\\\\", "\\").trim().to_string();
-        if !val.is_empty() {
-            out.push(val);
-        }
-    }
-    out
 }
 
 // ---------- Epic Games ----------
@@ -167,24 +177,32 @@ fn epic_games() -> Vec<InstalledGame> {
                 continue;
             }
             let Ok(text) = fs::read_to_string(&path) else { continue };
-            let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
-            let name = value.get("DisplayName").and_then(|v| v.as_str()).unwrap_or("").trim();
-            let location = value.get("InstallLocation").and_then(|v| v.as_str()).unwrap_or("").trim();
-            if name.is_empty() || location.is_empty() {
-                continue;
-            }
+            let Some(meta) = epic_manifest(&text) else { continue };
+            let name = meta.display_name;
+            let location = meta.install_location;
             let lower = name.to_lowercase();
             if lower.contains("unreal engine") || lower.starts_with("ue_") {
                 continue;
             }
-            if !Path::new(location).is_dir() {
+            if !Path::new(&location).is_dir() {
                 continue;
             }
+            let app_name = meta.app_name;
+            let launcher = if app_name.trim().is_empty() {
+                None
+            } else {
+                Some(GameLauncher {
+                    kind: LauncherKind::Epic,
+                    id: app_name,
+                    folder: location.clone(),
+                })
+            };
             out.push(InstalledGame {
-                name: name.to_string(),
-                folder: location.to_string(),
+                name: name.trim().to_string(),
+                folder: location,
                 source: "Epic Games".to_string(),
                 library: true,
+                launcher,
             });
         }
     }
@@ -204,6 +222,7 @@ fn known_games() -> Vec<InstalledGame> {
                 folder: roblox.display().to_string(),
                 source: "This PC".to_string(),
                 library: false,
+                launcher: None,
             });
         }
         let bedrock = local
@@ -215,6 +234,7 @@ fn known_games() -> Vec<InstalledGame> {
                 folder: bedrock.display().to_string(),
                 source: "This PC".to_string(),
                 library: false,
+                launcher: None,
             });
         }
     }
@@ -226,6 +246,7 @@ fn known_games() -> Vec<InstalledGame> {
                 folder: mc.display().to_string(),
                 source: "This PC".to_string(),
                 library: false,
+                launcher: None,
             });
         }
     }
@@ -239,6 +260,7 @@ fn known_games() -> Vec<InstalledGame> {
                 folder: path.to_string(),
                 source: "This PC".to_string(),
                 library: false,
+                launcher: None,
             });
         }
     }
@@ -275,10 +297,156 @@ fn registry_games() -> Vec<InstalledGame> {
                 folder,
                 source: "Installed on this PC".to_string(),
                 library: false,
+                launcher: None,
             });
         }
     }
     out
+}
+
+// ---------- GOG, EA app and Ubisoft Connect (registry, read-only) ----------
+
+fn gog_games() -> Vec<InstalledGame> {
+    let mut out = Vec::new();
+    for root in [r"SOFTWARE\WOW6432Node\GOG.com\Games", r"SOFTWARE\GOG.com\Games"] {
+        for sub in reg::hklm_subkeys(root) {
+            let full = format!("{root}\\{sub}");
+            let Some(name) = reg::read_hklm(&full, "gameName") else { continue };
+            let Some(folder) = reg::read_hklm(&full, "path") else { continue };
+            let folder = folder.trim().trim_end_matches(['\\', '/']).to_string();
+            let id = reg::read_hklm(&full, "gameID").unwrap_or_else(|| sub.clone());
+            let dlc = reg::read_hklm(&full, "dependsOn").unwrap_or_default();
+            if !dlc.trim().is_empty() {
+                continue; // DLC entry: the base game is listed on its own
+            }
+            if name.trim().is_empty() || !Path::new(&folder).is_dir() {
+                continue;
+            }
+            let id = id.trim().to_string();
+            if id.is_empty() || !id.bytes().all(|b| b.is_ascii_digit()) {
+                continue;
+            }
+            out.push(InstalledGame {
+                name: name.trim().to_string(),
+                folder: folder.clone(),
+                source: "GOG".to_string(),
+                library: true,
+                launcher: Some(GameLauncher { kind: LauncherKind::Gog, id, folder }),
+            });
+        }
+    }
+    out
+}
+
+fn ea_content_ids_for(folder: &str) -> Vec<String> {
+    let path = Path::new(folder).join("__Installer").join("installerdata.xml");
+    let Ok(meta) = fs::metadata(&path) else { return Vec::new() };
+    if meta.len() > 4_000_000 {
+        return Vec::new();
+    }
+    let Ok(text) = fs::read_to_string(&path) else { return Vec::new() };
+    ea_content_ids(&text)
+}
+
+fn ea_games() -> Vec<InstalledGame> {
+    let mut out = Vec::new();
+    for root in [r"SOFTWARE\WOW6432Node\EA Games", r"SOFTWARE\EA Games"] {
+        for sub in reg::hklm_subkeys(root) {
+            let full = format!("{root}\\{sub}");
+            let Some(folder) = reg::read_hklm(&full, "Install Dir") else { continue };
+            let folder = folder.trim().trim_end_matches(['\\', '/']).to_string();
+            if folder.is_empty() || !Path::new(&folder).is_dir() {
+                continue;
+            }
+            let name = sub.trim().to_string();
+            if name.is_empty() {
+                continue;
+            }
+            let lower = name.to_lowercase();
+            if lower.contains("shared") || lower.contains("component") {
+                continue;
+            }
+            let ids = ea_content_ids_for(&folder);
+            let launcher = if ids.is_empty() {
+                None
+            } else {
+                Some(GameLauncher {
+                    kind: LauncherKind::Ea,
+                    id: ids.join(","),
+                    folder: folder.clone(),
+                })
+            };
+            out.push(InstalledGame {
+                name,
+                folder,
+                source: "EA app".to_string(),
+                library: true,
+                launcher,
+            });
+        }
+    }
+    out
+}
+
+fn ubisoft_games() -> Vec<InstalledGame> {
+    let mut out = Vec::new();
+    for root in [r"SOFTWARE\WOW6432Node\Ubisoft\Launcher\Installs", r"SOFTWARE\Ubisoft\Launcher\Installs"] {
+        for sub in reg::hklm_subkeys(root) {
+            if sub.is_empty() || !sub.bytes().all(|b| b.is_ascii_digit()) {
+                continue;
+            }
+            let full = format!("{root}\\{sub}");
+            let Some(folder) = reg::read_hklm(&full, "InstallDir") else { continue };
+            let folder = folder.trim().trim_end_matches(['\\', '/']).to_string();
+            if folder.is_empty() || !Path::new(&folder).is_dir() {
+                continue;
+            }
+            let uninstall = format!(
+                r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\UPlay Install {sub}"
+            );
+            let name = reg::read_hklm(&uninstall, "DisplayName")
+                .or_else(|| {
+                    let key = format!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\UPlay Install {sub}");
+                    reg::read_hklm(&key, "DisplayName")
+                })
+                .unwrap_or_else(|| {
+                    Path::new(&folder)
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("Ubisoft game")
+                        .to_string()
+                });
+            out.push(InstalledGame {
+                name,
+                folder: folder.clone(),
+                source: "Ubisoft Connect".to_string(),
+                library: true,
+                launcher: Some(GameLauncher { kind: LauncherKind::Ubisoft, id: sub, folder }),
+            });
+        }
+    }
+    out
+}
+
+/// Full path of GOG Galaxy's `GalaxyClient.exe` when it is installed.
+pub fn galaxy_client_exe() -> Option<String> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    for key in [r"SOFTWARE\WOW6432Node\GOG.com\GalaxyClient", r"SOFTWARE\GOG.com\GalaxyClient"] {
+        let base = reg::read_hklm(key, "path").map(|p| PathBuf::from(p.trim().trim_end_matches(['\\', '/'])));
+        if let Some(base) = &base {
+            push_unique(&mut candidates, base.join("GalaxyClient.exe"));
+            if let Some(exe) = reg::read_hklm(key, "clientExecutable") {
+                let p = PathBuf::from(exe.trim());
+                push_unique(&mut candidates, if p.is_absolute() { p } else { base.join(p) });
+            }
+        }
+    }
+    for var in ["ProgramFiles(x86)", "ProgramFiles"] {
+        if let Some(root) = std::env::var_os(var) {
+            push_unique(&mut candidates, PathBuf::from(root).join("GOG Galaxy").join("GalaxyClient.exe"));
+        }
+    }
+    candidates.into_iter().find(|p| p.is_file()).map(|p| p.display().to_string())
 }
 
 // ---------- registry helpers (read-only) ----------
@@ -396,7 +564,7 @@ mod reg {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use crate::launcher::{steam_app_id_from_file_name, steam_manifest, vdf_values};
 
     #[test]
     fn vdf_reads_every_matching_value_and_unescapes() {
@@ -405,7 +573,10 @@ mod tests {
         assert_eq!(paths, vec![r"C:\Program Files (x86)\Steam".to_string(), r"D:\SteamLibrary".to_string()]);
         assert!(vdf_values(text, "name").is_empty());
         let manifest = "\"AppState\"\n{\n\t\"appid\"\t\t\"570\"\n\t\"name\"\t\t\"Dota 2\"\n\t\"installdir\"\t\t\"dota 2 beta\"\n}\n";
-        assert_eq!(vdf_values(manifest, "name"), vec!["Dota 2".to_string()]);
-        assert_eq!(vdf_values(manifest, "installdir"), vec!["dota 2 beta".to_string()]);
+        let meta = steam_manifest(manifest).expect("steam manifest");
+        assert_eq!(meta.app_id, "570");
+        assert_eq!(meta.name, "Dota 2");
+        assert_eq!(meta.install_dir, "dota 2 beta");
+        assert_eq!(steam_app_id_from_file_name("appmanifest_730.acf").as_deref(), Some("730"));
     }
 }

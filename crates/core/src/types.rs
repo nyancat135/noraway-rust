@@ -180,6 +180,111 @@ impl GameOptimizerSettings {
     }
 }
 
+/// The store launcher that owns an installed game.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LauncherKind {
+    Steam,
+    Epic,
+    Gog,
+    Ea,
+    Ubisoft,
+}
+
+impl LauncherKind {
+    /// Store name used in messages (for example "Steam").
+    pub fn name(self) -> &'static str {
+        match self {
+            LauncherKind::Steam => "Steam",
+            LauncherKind::Epic => "Epic Games",
+            LauncherKind::Gog => "GOG Galaxy",
+            LauncherKind::Ea => "EA app",
+            LauncherKind::Ubisoft => "Ubisoft Connect",
+        }
+    }
+
+    /// Short name shown on the Quick launch list badge.
+    pub fn badge(self) -> &'static str {
+        match self {
+            LauncherKind::Steam => "STEAM",
+            LauncherKind::Epic => "EPIC",
+            LauncherKind::Gog => "GOG",
+            LauncherKind::Ea => "EA",
+            LauncherKind::Ubisoft => "UBISOFT",
+        }
+    }
+}
+
+/// The store that owns a game and the id it has in that store.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GameLauncher {
+    pub kind: LauncherKind,
+    /// Steam app id, Epic AppName, GOG game id, EA content ids (comma
+    /// separated) or Ubisoft id.
+    pub id: String,
+    /// Install folder (GOG Galaxy needs it to start the game).
+    pub folder: String,
+}
+
+/// Percent-encode one link part (letters, digits and `-_.~` stay as they are).
+fn uri_encode(text: &str) -> String {
+    let mut out = String::new();
+    for b in text.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+impl GameLauncher {
+    /// The store link that starts the game through its launcher. None when
+    /// the id is missing or bad, or when the store has no start link (GOG
+    /// Galaxy is started with `GalaxyClient.exe` and arguments instead).
+    pub fn launch_uri(&self) -> Option<String> {
+        let id = self.id.trim();
+        if id.is_empty() {
+            return None;
+        }
+        match self.kind {
+            LauncherKind::Steam => {
+                if id.bytes().all(|b| b.is_ascii_digit()) {
+                    Some(format!("steam://rungameid/{id}"))
+                } else {
+                    None
+                }
+            }
+            LauncherKind::Epic => Some(format!(
+                "com.epicgames.launcher://apps/{}?action=launch&silent=true",
+                uri_encode(id)
+            )),
+            LauncherKind::Gog => None,
+            LauncherKind::Ea => {
+                let ids: Vec<&str> = id.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+                let ok = !ids.is_empty()
+                    && ids.iter().all(|s| {
+                        s.len() <= 64
+                            && s.bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
+                    });
+                if ok {
+                    Some(format!("origin2://game/launch?offerIds={}", ids.join(",")))
+                } else {
+                    None
+                }
+            }
+            LauncherKind::Ubisoft => {
+                if id.bytes().all(|b| b.is_ascii_digit()) {
+                    Some(format!("uplay://launch/{id}/0"))
+                } else {
+                    None
+                }
+            }
+        }
+    }
+}
+
 /// One game shown on the Optimizer screen: a catalog game or one found installed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GameInfo {
@@ -194,8 +299,11 @@ pub struct GameInfo {
     /// Where the game was found on this PC (for example "Steam"). None = not found.
     pub installed: Option<String>,
     /// Full path of the game exe found on this PC (read-only lookup).
-    /// None = no exe path is known, so the game cannot be started from Tools.
+    /// Used for hand-added games and games with no store link.
     pub launch: Option<String>,
+    /// Store that owns the game (Steam, Epic Games, GOG, EA, Ubisoft).
+    /// None = start from the exe file (hand-added games and standalone games).
+    pub launcher: Option<GameLauncher>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]

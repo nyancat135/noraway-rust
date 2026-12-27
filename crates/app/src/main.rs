@@ -13,6 +13,7 @@
 
 mod assets;
 mod cover_art;
+mod launcher;
 mod platform;
 mod runtime;
 mod ui;

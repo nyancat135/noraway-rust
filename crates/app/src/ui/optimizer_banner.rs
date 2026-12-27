@@ -34,6 +34,7 @@ impl NorawayApp {
                 manual: false,
                 installed: None,
                 launch: None,
+                launcher: None,
             });
         let settings = self.state.optimizer_for(&game.key);
         let status = self.status_for(&game.key, &game.name, &settings);
@@ -264,6 +265,7 @@ impl NorawayApp {
                 manual: false,
                 installed: None,
                 launch: None,
+                launcher: None,
             })
     }
 

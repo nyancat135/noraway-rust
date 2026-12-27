@@ -17,6 +17,27 @@ use super::widgets::*;
 use super::{Field, FieldStyle, NorawayApp};
 use crate::runtime::Command;
 
+/// Answer from the launch worker thread for one Quick launch click.
+pub struct LaunchOutcome {
+    pub key: String,
+    pub game: String,
+    /// Store name (for example "Steam") when a store link was used.
+    pub via: Option<&'static str>,
+    pub result: Result<(), String>,
+}
+
+/// Quick launch state: the game that is starting now and the worker's answer.
+pub struct LaunchUi {
+    pub starting: Option<String>,
+    rx: Option<std::sync::mpsc::Receiver<LaunchOutcome>>,
+}
+
+impl LaunchUi {
+    pub fn new() -> Self {
+        Self { starting: None, rx: None }
+    }
+}
+
 /// Small stat tile: uppercase caption, big value and a quiet sub line.
 fn tile(cap: &'static str, value: impl Into<SharedString>, sub: impl Into<SharedString>) -> Div {
     div()
@@ -77,41 +98,89 @@ impl NorawayApp {
             .unwrap_or_else(|| noraway_core::games::name_for(key))
     }
 
-    /// Start a game exe from the Quick launch card, like a double click. The
-    /// optimizer watcher picks the game up on its own when it sees the process.
+    /// Start a game from the Quick launch card through the store that owns it
+    /// (or from its exe when it was added by hand). Work runs on a worker
+    /// thread: a Win32 shell or process call on the window thread can pump the
+    /// message loop and re-enter the app while the UI is borrowed. The answer
+    /// is read in `poll_launch` on the normal poll loop.
     pub fn launch_game(&mut self, key: &str, cx: &mut Context<Self>) {
         let Some(game) = self.shared.games.iter().find(|g| g.key == key).cloned() else {
             self.toast(cx, "That game is no longer in the list.");
             return;
         };
-        let Some(path) = game.launch.clone() else {
-            self.toast(cx, format!("{} has no known exe file. Press Scan again on the Optimizer tab.", game.name));
-            return;
-        };
-        let exe = std::path::Path::new(&path);
-        if !exe.is_file() {
-            self.toast(cx, format!("Could not start {}: the exe file is no longer there.", game.name));
+        if self.launch_ui.starting.is_some() {
+            self.toast(cx, "Another game is starting. Wait a moment, then try again.");
             return;
         }
-        let mut cmd = std::process::Command::new(exe);
-        if let Some(dir) = exe.parent() {
-            cmd.current_dir(dir);
-        }
-        match cmd.spawn() {
+        self.launch_ui.starting = Some(key.to_string());
+        let (tx, rx) = std::sync::mpsc::channel::<LaunchOutcome>();
+        let worker_game = game.clone();
+        let worker_key = game.key.clone();
+        let spawned = std::thread::Builder::new()
+            .name("noraway-launch".to_string())
+            .spawn(move || {
+                let outcome = match crate::launcher::launch(&worker_game) {
+                    Ok(via) => LaunchOutcome {
+                        key: worker_key,
+                        game: worker_game.name.clone(),
+                        via,
+                        result: Ok(()),
+                    },
+                    Err(msg) => LaunchOutcome {
+                        key: worker_key,
+                        game: worker_game.name.clone(),
+                        via: None,
+                        result: Err(msg),
+                    },
+                };
+                let _ = tx.send(outcome);
+            });
+        match spawned {
             Ok(_) => {
-                let text = if !crate::platform::game_detection_supported() {
-                    format!("{} is starting.", game.name)
-                } else if self.state.optimizer_for(key).enabled {
-                    format!("{} is starting. The optimizer starts when the game is detected.", game.name)
+                self.launch_ui.rx = Some(rx);
+                cx.notify();
+            }
+            Err(e) => {
+                self.launch_ui.starting = None;
+                self.toast(cx, format!("Could not start {}: {e}.", game.name));
+                cx.notify();
+            }
+        }
+    }
+
+    /// Read the answer from the launch worker thread and show it in the toast.
+    pub fn poll_launch(&mut self, cx: &mut Context<Self>) {
+        let outcome = match self.launch_ui.rx.as_ref().map(|rx| rx.try_recv()) {
+            Some(Ok(outcome)) => Some(outcome),
+            Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => Some(LaunchOutcome {
+                key: String::new(),
+                game: String::new(),
+                via: None,
+                result: Err("The game launcher did not answer. Try again.".to_string()),
+            }),
+            _ => None,
+        };
+        let Some(outcome) = outcome else { return };
+        self.launch_ui.starting = None;
+        self.launch_ui.rx = None;
+        match outcome.result {
+            Ok(()) => {
+                let optimizer_line = if !crate::platform::game_detection_supported() {
+                    String::new()
+                } else if self.state.optimizer_for(&outcome.key).enabled {
+                    " The optimizer starts when the game is detected.".to_string()
                 } else {
-                    format!("{} is starting. The optimizer is off for this game.", game.name)
+                    " The optimizer is off for this game.".to_string()
+                };
+                let text = match outcome.via {
+                    Some(store) => format!("{} is starting through {store}.{optimizer_line}", outcome.game),
+                    None => format!("{} is starting.{optimizer_line}", outcome.game),
                 };
                 self.toast(cx, text);
             }
-            Err(e) => {
-                self.toast(cx, format!("Could not start {}: {e}.", game.name));
-            }
+            Err(msg) => self.toast(cx, msg),
         }
+        cx.notify();
     }
 
     pub fn tools_screen(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -166,7 +235,7 @@ impl NorawayApp {
             .shared
             .games
             .iter()
-            .filter(|g| g.launch.is_some())
+            .filter(|g| g.launcher.is_some() || g.launch.is_some())
             .cloned()
             .collect();
         let running = self.shared.running_games.clone();
@@ -174,15 +243,30 @@ impl NorawayApp {
         for game in &games {
             let key = game.key.clone();
             let is_running = running.contains(&game.key);
+            let starting = self.launch_ui.starting.as_deref() == Some(game.key.as_str());
             let optimizer_on = self.state.optimizer_for(&game.key).enabled;
+            let store_badge = match &game.launcher {
+                Some(l) => l.kind.badge().to_string(),
+                None if game.manual => "BY HAND".to_string(),
+                None => "EXE".to_string(),
+            };
             let folder = game
-                .launch
-                .as_deref()
-                .and_then(|p| std::path::Path::new(p).parent())
-                .map(|p| p.display().to_string())
+                .launcher
+                .as_ref()
+                .map(|l| l.folder.trim())
+                .filter(|f| !f.is_empty())
+                .map(|f| f.to_string())
+                .or_else(|| {
+                    game.launch
+                        .as_deref()
+                        .and_then(|p| std::path::Path::new(p).parent())
+                        .map(|p| p.display().to_string())
+                })
                 .unwrap_or_default();
             let action: AnyElement = if is_running {
                 badge("RUNNING", GOOD).into_any_element()
+            } else if starting {
+                badge("STARTING", WARN).into_any_element()
             } else {
                 btn_small(format!("launch-{}", game.key), "Launch", false)
                     .on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
@@ -212,10 +296,18 @@ impl NorawayApp {
                             .min_w(px(0.0))
                             .child(
                                 div()
-                                    .text_size(px(12.5))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .truncate()
-                                    .child(game.name.clone()),
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .min_w(px(0.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(12.5))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .truncate()
+                                            .child(game.name.clone()),
+                                    )
+                                    .child(badge(store_badge, MUTED)),
                             )
                             .child(div().text_size(px(10.5)).text_color(c(DIM)).truncate().child(folder)),
                     )
@@ -243,7 +335,7 @@ impl NorawayApp {
         let body: AnyElement = if games.is_empty() {
             note_box(
                 if supported {
-                    "No game with a known exe file yet. Press Scan again: Noraway looks in your Steam and Epic Games libraries and a few common game folders (names and folders only, read-only). A game added by hand on the Optimizer tab can be started here too when its folder and exe are right."
+                    "No game with a known store link or exe file yet. Press Scan again: Noraway reads your Steam, Epic Games, GOG, EA and Ubisoft game lists and a few common game folders (names, folders and store ids only, read-only). A game added by hand on the Optimizer tab is listed here too when its folder and exe are right."
                 } else {
                     "The installed-game scan is in the Windows build only, so no games were found here. A game added by hand on the Optimizer tab is listed here when its folder and exe exist on this system."
                 },
@@ -276,7 +368,7 @@ impl NorawayApp {
             )))
             .child(body)
             .child(div().mt(px(10.0)).text_size(px(11.0)).text_color(c(DIM)).line_height(px(16.0)).child(
-                "Launch starts the game's exe file directly, like a double click. If the game needs its store launcher (Steam, Epic Games, Riot Client), start it there. Noraway changes no game file and never touches anti-cheat.",
+                "Launch starts each game through the store that owns it (Steam, Epic Games, GOG, EA or Ubisoft) with the store's own link, so the store starts the game and opens by itself when it is closed. A game added by hand starts from its own exe file. Noraway changes no game file and never touches anti-cheat.",
             ))
             .into_any_element()
     }

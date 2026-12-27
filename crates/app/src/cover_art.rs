@@ -651,6 +651,7 @@ mod tests {
             manual: false,
             installed: None,
             launch: launch.map(|s| s.to_string()),
+            launcher: None,
         }
     }
 

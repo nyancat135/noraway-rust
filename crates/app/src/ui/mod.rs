@@ -27,6 +27,7 @@ use noraway_core::state::save_state;
 use noraway_core::types::*;
 
 use crate::runtime::{Command, Runtime, Shared};
+use tools::LaunchUi;
 use updates::{AdminUi, UpdateUi};
 
 pub use controls::{Field, SliderId};
@@ -140,6 +141,8 @@ pub struct NorawayApp {
     pub update_ui: UpdateUi,
     /// Windows administrator question state.
     pub admin_ui: AdminUi,
+    /// Tools tab Quick launch worker state.
+    pub launch_ui: LaunchUi,
     /// Name typed for the next saved profile (not persisted).
     pub profile_draft: String,
     /// Crosshair share code typed or copied on the Crosshair screen (not persisted).
@@ -232,6 +235,7 @@ impl NorawayApp {
             anim_seq: 0,
             update_ui: UpdateUi::new(),
             admin_ui: AdminUi::new(),
+            launch_ui: LaunchUi::new(),
             profile_draft: String::new(),
             share_draft: String::new(),
             auto_profile: noraway_core::auto_profile::AutoProfileState::new(),
@@ -474,6 +478,7 @@ impl NorawayApp {
         }
         self.poll_updates(cx);
         self.poll_admin(cx);
+        self.poll_launch(cx);
         self.poll_welcome(cx);
         if self.refresh_admin() {
             cx.notify();
