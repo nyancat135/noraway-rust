@@ -220,9 +220,10 @@ impl NorawayApp {
 
 impl NorawayApp {
     /// Soft character art background for the two optional character looks
-    /// (Midnight blade and Moonlight blade). It sits behind every screen, right
-    /// aligned and faded into the look's colours with a faint overlay, so the
-    /// cards and text stay readable. Every other style draws nothing.
+    /// (Midnight blade and Moonlight blade). It fills the whole window behind
+    /// every screen: a large, soft picture that is faded into the look's
+    /// colours at the edges, so the cards, controls and text stay readable.
+    /// Every other style draws nothing.
     fn character_background(&self) -> AnyElement {
         let style = self.state.theme.style;
         let Some(art) = style.character_art() else {
@@ -233,22 +234,33 @@ impl NorawayApp {
         // the active look's own background colour, so the fade matches the look.
         div()
             .absolute()
-            .top(px(64.0))
+            .top(px(0.0))
+            .left(px(0.0))
             .right(px(0.0))
             .bottom(px(0.0))
-            .w(relative(0.42))
             .overflow_hidden()
             .child(
-                img(path)
+                // Large, soft art layer: taller than the window so the model
+                // fills more of the screen, anchored to the right side.
+                div()
                     .absolute()
                     .top(px(0.0))
-                    .left(px(0.0))
                     .right(px(0.0))
-                    .bottom(px(0.0))
-                    .w_full()
-                    .h_full()
-                    .object_fit(ObjectFit::Contain)
-                    .with_fallback(|| div().into_any_element()),
+                    .w(relative(0.78))
+                    .h(relative(1.16))
+                    .opacity(0.68)
+                    .child(
+                        img(path)
+                            .absolute()
+                            .top(px(0.0))
+                            .left(px(0.0))
+                            .right(px(0.0))
+                            .bottom(px(0.0))
+                            .w_full()
+                            .h_full()
+                            .object_fit(ObjectFit::Contain)
+                            .with_fallback(|| div().into_any_element()),
+                    ),
             )
             // Faint dark (Midnight blade) or light (Moonlight blade) veil.
             .child(
@@ -258,9 +270,10 @@ impl NorawayApp {
                     .left(px(0.0))
                     .right(px(0.0))
                     .bottom(px(0.0))
-                    .bg(ca(0x0d0d0f, 0.30)),
+                    .bg(ca(0x0d0d0f, 0.28)),
             )
-            // Fade the left edge into the look background.
+            // Fade the left side into the look background so the tabs, header
+            // and left column sit on a calm surface.
             .child(
                 div()
                     .absolute()
@@ -271,7 +284,21 @@ impl NorawayApp {
                     .bg(linear_gradient(
                         90.0,
                         linear_color_stop(ca(0x0d0d0f, 1.0), 0.0),
-                        linear_color_stop(ca(0x0d0d0f, 0.0), 0.62),
+                        linear_color_stop(ca(0x0d0d0f, 0.0), 0.56),
+                    )),
+            )
+            // Fade the top edge a little so the header stays easy to read.
+            .child(
+                div()
+                    .absolute()
+                    .top(px(0.0))
+                    .left(px(0.0))
+                    .right(px(0.0))
+                    .bottom(px(0.0))
+                    .bg(linear_gradient(
+                        180.0,
+                        linear_color_stop(ca(0x0d0d0f, 0.75), 0.0),
+                        linear_color_stop(ca(0x0d0d0f, 0.0), 0.10),
                     )),
             )
             // Fade the bottom edge into the look background.
@@ -285,7 +312,7 @@ impl NorawayApp {
                     .bg(linear_gradient(
                         0.0,
                         linear_color_stop(ca(0x0d0d0f, 1.0), 0.0),
-                        linear_color_stop(ca(0x0d0d0f, 0.0), 0.38),
+                        linear_color_stop(ca(0x0d0d0f, 0.0), 0.42),
                     )),
             )
             .into_any_element()
@@ -316,17 +343,19 @@ impl Render for NorawayApp {
                     let backup = self.backup_card(cx);
                     let tray = self.tray_card(cx);
                     let diag = self.diagnostics_card(cx);
+                    // Theme styles, character looks and the see-through
+                    // slider come first; the Profiles card is last.
                     div()
                         .flex()
                         .flex_col()
-                        .child(update)
+                        .child(screen)
+                        .child(div().mt(px(16.0)).child(update))
                         .child(div().mt(px(16.0)).child(admin))
                         .child(div().mt(px(16.0)).child(account))
-                        .child(div().mt(px(16.0)).child(profiles))
                         .child(div().mt(px(16.0)).child(backup))
                         .child(div().mt(px(16.0)).child(tray))
                         .child(div().mt(px(16.0)).child(diag))
-                        .child(div().mt(px(16.0)).child(screen))
+                        .child(div().mt(px(16.0)).child(profiles))
                         .into_any_element()
                 }
             };
