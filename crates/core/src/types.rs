@@ -37,9 +37,20 @@ pub struct CrosshairConfig {
     pub outline: bool,
     pub outline_thickness: f32,
     pub color: String,
+    /// Overall crosshair opacity, 0.0 (invisible) to 1.0 (solid).
     pub opacity: f32,
+    /// Outline opacity, multiplied by `opacity`. 1.0 = full.
+    #[serde(default = "one_opacity")]
+    pub outline_opacity: f32,
+    /// Center dot opacity, multiplied by `opacity`. 1.0 = full.
+    #[serde(default = "one_opacity")]
+    pub dot_opacity: f32,
     pub rotation: f32,
     pub scale: f32,
+}
+
+fn one_opacity() -> f32 {
+    1.0
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

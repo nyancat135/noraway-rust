@@ -44,6 +44,8 @@ pub enum SliderId {
     Gap,
     OutlineThickness,
     Opacity,
+    OutlineOpacity,
+    DotOpacity,
     Rotation,
     Scale,
 }
@@ -272,7 +274,9 @@ impl NorawayApp {
             SliderId::Thickness => (cfg.thickness, 1.0, 12.0),
             SliderId::Gap => (cfg.gap, 0.0, 40.0),
             SliderId::OutlineThickness => (cfg.outline_thickness, 0.5, 6.0),
-            SliderId::Opacity => (cfg.opacity * 100.0, 10.0, 100.0),
+            SliderId::Opacity => (cfg.opacity * 100.0, 0.0, 100.0),
+            SliderId::OutlineOpacity => (cfg.outline_opacity * 100.0, 0.0, 100.0),
+            SliderId::DotOpacity => (cfg.dot_opacity * 100.0, 0.0, 100.0),
             SliderId::Rotation => (cfg.rotation, 0.0, 360.0),
             SliderId::Scale => (cfg.scale, 0.5, 3.0),
         }
@@ -281,7 +285,7 @@ impl NorawayApp {
     pub fn slider_label(&self, id: SliderId) -> String {
         let (value, _, _) = self.slider_range(id);
         match id {
-            SliderId::Opacity => format!("{}%", value.round() as i64),
+            SliderId::Opacity | SliderId::OutlineOpacity | SliderId::DotOpacity => format!("{}%", value.round() as i64),
             SliderId::Rotation => format!("{}°", value.round() as i64),
             SliderId::Scale => format!("{:.2}×", value),
             _ => format!("{} px", fmt_num(value)),
@@ -299,7 +303,7 @@ impl NorawayApp {
                 let v = match id {
                     SliderId::DotSize => (raw * 2.0).round() / 2.0,
                     SliderId::Thickness | SliderId::Gap | SliderId::OutlineThickness => (raw * 2.0).round() / 2.0,
-                    SliderId::Opacity => raw.round() / 100.0,
+                    SliderId::Opacity | SliderId::OutlineOpacity | SliderId::DotOpacity => raw.round() / 100.0,
                     SliderId::Rotation | SliderId::ArmTop | SliderId::ArmBottom | SliderId::ArmLeft | SliderId::ArmRight => raw.round(),
                     SliderId::Scale => (raw * 20.0).round() / 20.0,
                 };
@@ -313,6 +317,8 @@ impl NorawayApp {
                     SliderId::Gap => cfg.gap = v,
                     SliderId::OutlineThickness => cfg.outline_thickness = v,
                     SliderId::Opacity => cfg.opacity = v,
+                    SliderId::OutlineOpacity => cfg.outline_opacity = v,
+                    SliderId::DotOpacity => cfg.dot_opacity = v,
                     SliderId::Rotation => cfg.rotation = v,
                     SliderId::Scale => cfg.scale = v,
                 });

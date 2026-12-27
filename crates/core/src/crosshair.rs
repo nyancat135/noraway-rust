@@ -52,7 +52,7 @@ pub const ARM_LIMITS: (f32, f32) = (0.0, 60.0);
 pub const THICKNESS_LIMITS: (f32, f32) = (1.0, 12.0);
 pub const GAP_LIMITS: (f32, f32) = (0.0, 40.0);
 pub const OUTLINE_THICKNESS_LIMITS: (f32, f32) = (0.5, 6.0);
-pub const OPACITY_LIMITS: (f32, f32) = (0.1, 1.0);
+pub const OPACITY_LIMITS: (f32, f32) = (0.0, 1.0);
 pub const ROTATION_LIMITS: (f32, f32) = (0.0, 360.0);
 pub const SCALE_LIMITS: (f32, f32) = (0.5, 3.0);
 
@@ -73,6 +73,8 @@ pub fn default_custom_crosshair() -> CrosshairConfig {
         outline_thickness: 1.0,
         color: "#39ff88".to_string(),
         opacity: 1.0,
+        outline_opacity: 1.0,
+        dot_opacity: 1.0,
         rotation: 0.0,
         scale: 1.0,
     }
@@ -188,6 +190,8 @@ pub fn build_presets() -> Vec<CrosshairPreset> {
             config.outline = true;
             config.outline_thickness = 1.0;
             config.opacity = 1.0;
+            config.outline_opacity = 1.0;
+            config.dot_opacity = 1.0;
             config.rotation = 0.0;
             config.scale = factor;
             list.push(CrosshairPreset {
@@ -299,6 +303,8 @@ pub fn clamp_crosshair_config(raw: Option<&Value>, fallback: &CrosshairConfig) -
         ),
         color,
         opacity: clamp_step(num("opacity"), OPACITY_LIMITS.0, OPACITY_LIMITS.1, fallback.opacity, 0.01),
+        outline_opacity: clamp_step(num("outlineOpacity"), OPACITY_LIMITS.0, OPACITY_LIMITS.1, fallback.outline_opacity, 0.01),
+        dot_opacity: clamp_step(num("dotOpacity"), OPACITY_LIMITS.0, OPACITY_LIMITS.1, fallback.dot_opacity, 0.01),
         rotation: clamp_step(num("rotation"), ROTATION_LIMITS.0, ROTATION_LIMITS.1, fallback.rotation, 1.0),
         scale: clamp_step(num("scale"), SCALE_LIMITS.0, SCALE_LIMITS.1, fallback.scale, 0.05),
     }
@@ -458,6 +464,7 @@ pub fn crosshair_svg(cfg: &CrosshairConfig, size: u32) -> String {
     let ot = if cfg.outline { cfg.outline_thickness.max(0.0) } else { 0.0 };
     let mut outline = String::new();
     let mut main = String::new();
+    let mut dots = String::new();
     for p in &built.strokes {
         if ot > 0.0 {
             outline.push_str(&svg_prim(p, occl, sw + ot * 2.0));
@@ -469,14 +476,16 @@ pub fn crosshair_svg(cfg: &CrosshairConfig, size: u32) -> String {
             if ot > 0.0 {
                 outline.push_str(&format!("<circle cx=\"0\" cy=\"0\" r=\"{}\" fill=\"{occl}\"/>", r + ot));
             }
-            main.push_str(&format!("<circle cx=\"0\" cy=\"0\" r=\"{r}\" fill=\"{color}\"/>"));
+            dots.push_str(&format!("<circle cx=\"0\" cy=\"0\" r=\"{r}\" fill=\"{color}\"/>"));
         }
     }
     let rotation = (cfg.rotation + built.extra_rotation) % 360.0;
     let scale = cfg.scale.max(0.1);
     let opacity = cfg.opacity.clamp(0.0, 1.0);
+    let outline_opacity = cfg.outline_opacity.clamp(0.0, 1.0);
+    let dot_opacity = cfg.dot_opacity.clamp(0.0, 1.0);
     format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"-200 -200 400 400\" width=\"{size}\" height=\"{size}\" opacity=\"{opacity:.2}\"><g transform=\"rotate({rotation}) scale({scale})\">{outline}{main}</g></svg>"
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"-200 -200 400 400\" width=\"{size}\" height=\"{size}\" opacity=\"{opacity:.2}\"><g transform=\"rotate({rotation}) scale({scale})\"><g opacity=\"{outline_opacity:.2}\">{outline}</g>{main}<g opacity=\"{dot_opacity:.2}\">{dots}</g></g></svg>"
     )
 }
 
@@ -559,6 +568,33 @@ mod tests {
         let c2 = clamp_crosshair_config(Some(&serde_json::json!({"bad color": 1, "color": "zzz"})), &default_custom_crosshair());
         assert_eq!(c2.color, "#39ff88");
         assert_eq!(c2.gap, 4.0);
+        assert_eq!(c2.opacity, 1.0);
+        assert_eq!(c2.outline_opacity, 1.0);
+        assert_eq!(c2.dot_opacity, 1.0);
+    }
+
+    #[test]
+    fn transparency_ranges_from_zero_to_full() {
+        let d = default_custom_crosshair();
+        assert_eq!(d.opacity, 1.0);
+        assert_eq!(d.outline_opacity, 1.0);
+        assert_eq!(d.dot_opacity, 1.0);
+        let zero = serde_json::json!({"opacity": 0, "outlineOpacity": 0, "dotOpacity": 0});
+        let c = clamp_crosshair_config(Some(&zero), &d);
+        assert_eq!(c.opacity, 0.0);
+        assert_eq!(c.outline_opacity, 0.0);
+        assert_eq!(c.dot_opacity, 0.0);
+        let high = serde_json::json!({"opacity": 3, "outlineOpacity": -2, "dotOpacity": 9});
+        let c = clamp_crosshair_config(Some(&high), &d);
+        assert_eq!(c.opacity, 1.0);
+        assert_eq!(c.outline_opacity, 0.0);
+        assert_eq!(c.dot_opacity, 1.0);
+        // Old saved files without the part fields get full opacity for them.
+        let old = serde_json::json!({"opacity": 0.4});
+        let c = clamp_crosshair_config(Some(&old), &d);
+        assert!((c.opacity - 0.4).abs() < 0.001, "opacity was {}", c.opacity);
+        assert_eq!(c.outline_opacity, 1.0);
+        assert_eq!(c.dot_opacity, 1.0);
     }
 
     #[test]

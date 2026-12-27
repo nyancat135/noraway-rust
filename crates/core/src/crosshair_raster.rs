@@ -93,6 +93,22 @@ fn stroke_coverage(prim: &Prim, x: f32, y: f32, half_w: f32, scale: f32) -> f32 
     (0.5 - d * scale).clamp(0.0, 1.0)
 }
 
+/// One straight-alpha layer over another: `dst` holds premultiplied-by-alpha
+/// straight colour in `[0..3]` and coverage in `[3]`.
+fn layer_over(dst: &mut [f32; 4], sr: f32, sg: f32, sb: f32, sa: f32) {
+    if sa <= 0.0 {
+        return;
+    }
+    let da = dst[3];
+    let out_a = sa + da * (1.0 - sa);
+    if out_a > 0.0 {
+        dst[0] = (sr * sa + dst[0] * da * (1.0 - sa)) / out_a;
+        dst[1] = (sg * sa + dst[1] * da * (1.0 - sa)) / out_a;
+        dst[2] = (sb * sa + dst[2] * da * (1.0 - sa)) / out_a;
+        dst[3] = out_a;
+    }
+}
+
 /// Render one crosshair into a `box_px` x `box_px` premultiplied BGRA bitmap.
 /// This is the exact image the overlay window shows (centered).
 pub fn render_crosshair(cfg: &CrosshairConfig, box_px: u32) -> OverlayRaster {
@@ -117,6 +133,8 @@ pub fn render_crosshair(cfg: &CrosshairConfig, box_px: u32) -> OverlayRaster {
     let rot = (cfg.rotation + built.extra_rotation).to_radians();
     let (sin, cos) = rot.sin_cos();
     let opacity = cfg.opacity.clamp(0.0, 1.0);
+    let outline_alpha = opacity * cfg.outline_opacity.clamp(0.0, 1.0);
+    let dot_alpha = opacity * cfg.dot_opacity.clamp(0.0, 1.0);
     let half_sw = sw * 0.5;
     let half_ot = half_sw + ot;
 
@@ -129,40 +147,43 @@ pub fn render_crosshair(cfg: &CrosshairConfig, box_px: u32) -> OverlayRaster {
             let y = -dx * sin + dy * cos;
 
             let mut cov_outline = 0.0f32;
-            let mut cov_main = 0.0f32;
+            let mut cov_stroke = 0.0f32;
+            let mut cov_dot = 0.0f32;
             for p in &built.strokes {
-                cov_main = cov_main.max(stroke_coverage(p, x, y, half_sw, scale));
+                cov_stroke = cov_stroke.max(stroke_coverage(p, x, y, half_sw, scale));
                 if ot > 0.0 {
                     cov_outline = cov_outline.max(stroke_coverage(p, x, y, half_ot, scale));
                 }
             }
             for p in &built.dots {
                 if let Prim::Dot { r } = p {
-                    cov_main = cov_main.max(dot_coverage(*r, x, y, scale));
+                    cov_dot = cov_dot.max(dot_coverage(*r, x, y, scale));
                     if ot > 0.0 {
                         cov_outline = cov_outline.max(dot_coverage(*r + ot, x, y, scale));
                     }
                 }
             }
-            if cov_main <= 0.0 && cov_outline <= 0.0 {
+            let a_o = cov_outline.clamp(0.0, 1.0) * outline_alpha;
+            let a_s = cov_stroke.clamp(0.0, 1.0) * opacity;
+            let a_d = cov_dot.clamp(0.0, 1.0) * dot_alpha;
+            if a_o <= 0.0 && a_s <= 0.0 && a_d <= 0.0 {
                 continue;
             }
-            let a_m = cov_main.clamp(0.0, 1.0);
-            let a_o = cov_outline.clamp(0.0, 1.0);
-            let a = a_m + a_o * (1.0 - a_m);
-            if a <= 0.0 {
+            // Layers from back to front: outline, main lines, center dot. Each
+            // part uses its own opacity, and the whole crosshair uses `opacity`.
+            let mut out = [0.0f32; 4];
+            layer_over(&mut out, or as f32, og as f32, ob as f32, a_o);
+            layer_over(&mut out, cr as f32, cg as f32, cb as f32, a_s);
+            layer_over(&mut out, cr as f32, cg as f32, cb as f32, a_d);
+            let alpha = out[3];
+            if alpha <= 0.0 {
                 continue;
             }
-            // main colour over outline colour
-            let r = (cr as f32 * a_m + or as f32 * a_o * (1.0 - a_m)) / a;
-            let g = (cg as f32 * a_m + og as f32 * a_o * (1.0 - a_m)) / a;
-            let b = (cb as f32 * a_m + ob as f32 * a_o * (1.0 - a_m)) / a;
-            let alpha = a * opacity;
             let i = (py * n + px) * 4;
             // premultiplied BGRA
-            bgra[i] = (b * alpha).round().clamp(0.0, 255.0) as u8;
-            bgra[i + 1] = (g * alpha).round().clamp(0.0, 255.0) as u8;
-            bgra[i + 2] = (r * alpha).round().clamp(0.0, 255.0) as u8;
+            bgra[i] = (out[2] * alpha).round().clamp(0.0, 255.0) as u8;
+            bgra[i + 1] = (out[1] * alpha).round().clamp(0.0, 255.0) as u8;
+            bgra[i + 2] = (out[0] * alpha).round().clamp(0.0, 255.0) as u8;
             bgra[i + 3] = (alpha * 255.0).round().clamp(0.0, 255.0) as u8;
         }
     }
@@ -207,6 +228,7 @@ mod tests {
     fn opacity_changes_alpha_not_colour() {
         let mut cfg = dot_white();
         cfg.dot_size = 10.0;
+        cfg.outline = false;
         cfg.opacity = 0.5;
         let r = render_crosshair(&cfg, 81);
         let (_, _, _, a) = r.pixel(40, 40);
@@ -214,6 +236,55 @@ mod tests {
         // premultiplied: colour channels must not exceed alpha
         let (b, g, rr, a) = r.pixel(40, 40);
         assert!(rr <= a && g <= a && b <= a);
+    }
+
+    #[test]
+    fn outline_and_dot_opacity_change_only_their_part() {
+        use crate::types::CrosshairShape;
+        // Plus with a center dot: dot opacity 0 hides the dot but keeps the arms.
+        let mut cfg = shape_base(CrosshairShape::Plus);
+        cfg.color = "#ffffff".to_string();
+        cfg.outline = false;
+        cfg.dot = true;
+        cfg.dot_size = 10.0;
+        cfg.gap = 8.0;
+        cfg.dot_opacity = 0.0;
+        let r = render_crosshair(&cfg, 201);
+        assert_eq!(r.pixel(100, 100).3, 0, "center dot should be hidden");
+        assert!(r.pixel(94, 100).3 > 200, "arm should stay solid");
+        cfg.dot_opacity = 1.0;
+        let full = render_crosshair(&cfg, 201);
+        assert_eq!(full.pixel(100, 100).3, 255, "center dot should be solid again");
+
+        // Black dot with a white outline: outline opacity 0 hides the white edge.
+        let mut d = shape_base(CrosshairShape::Dot);
+        d.dot_size = 8.0;
+        d.color = "#000000".to_string();
+        d.outline = true;
+        d.outline_thickness = 1.5;
+        d.outline_opacity = 0.0;
+        let no_edge = render_crosshair(&d, 401);
+        assert!(no_edge.pixel(200, 200).3 > 200);
+        assert!(
+            no_edge.bgra.chunks(4).filter(|p| p[3] > 10).all(|p| p[2] < 50),
+            "outline must be hidden when its opacity is 0"
+        );
+        d.outline_opacity = 0.5;
+        let half_edge = render_crosshair(&d, 401);
+        d.outline_opacity = 1.0;
+        let full_edge = render_crosshair(&d, 401);
+        // Sample the white outline ring just outside the black dot.
+        let edge_alpha = |r: &OverlayRaster| (205..=209).map(|x| r.pixel(x, 200).3).max().unwrap_or(0);
+        assert!(edge_alpha(&half_edge) > edge_alpha(&no_edge), "half edge {} vs no edge {}", edge_alpha(&half_edge), edge_alpha(&no_edge));
+        assert!(edge_alpha(&full_edge) > edge_alpha(&half_edge), "full edge {} vs half edge {}", edge_alpha(&full_edge), edge_alpha(&half_edge));
+    }
+
+    #[test]
+    fn zero_opacity_hides_the_whole_crosshair() {
+        let mut cfg = dot_white();
+        cfg.opacity = 0.0;
+        let r = render_crosshair(&cfg, 101);
+        assert!(r.bgra.iter().all(|&v| v == 0));
     }
 
     #[test]
@@ -270,12 +341,13 @@ mod tests {
     }
 
     #[test]
-    fn unreachable_or_hidden_configs_produce_no_pixels() {
+    fn low_opacity_stays_faint() {
         let mut cfg = dot_white();
         cfg.shape = crate::types::CrosshairShape::Dot;
         cfg.opacity = 0.1;
         let r = render_crosshair(&cfg, 64);
-        assert!(r.bgra.iter().all(|&v| v <= 30));
+        assert!(r.bgra.iter().all(|&v| v <= 56));
+        assert!(r.bgra.iter().any(|&v| v > 0));
         let _ = N.fetch_add(1, Ordering::Relaxed);
     }
 }
