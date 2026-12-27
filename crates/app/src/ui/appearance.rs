@@ -489,6 +489,45 @@ impl NorawayApp {
             )
             .child(muted("GPUI also turns animations off by itself when Windows asks for reduced motion. The crosshair overlay itself never moves: it is a still picture in its own window."));
 
+        // Share theme code (PC and phone): a short NAWT1-… text, no server.
+        let share_field = self.field(cx, Field::ThemeShareCode, FieldStyle::Input, "Paste a NAWT1-… theme code here");
+        let share_copy = btn_small("theme-share-copy", "Copy code", false).on_click(cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+            let code = noraway_core::share::encode_theme(&this.state.theme);
+            this.theme_share_draft = code.clone();
+            cx.write_to_clipboard(ClipboardItem::new_string(code));
+            this.editing = None;
+            this.toast(cx, "Theme share code copied. Paste it on the phone or on another PC.");
+            cx.notify();
+        }));
+        let share_apply = btn_small("theme-share-apply", "Apply code", true).on_click(cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+            let typed = this.theme_share_draft.trim().to_string();
+            let text = if typed.is_empty() {
+                cx.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default()
+            } else {
+                typed
+            };
+            match noraway_core::share::decode_theme(&text) {
+                Ok(theme) => {
+                    this.theme_share_draft = text.trim().to_string();
+                    this.editing = None;
+                    this.edit(cx, move |s| s.theme = theme);
+                    this.toast(cx, "Theme applied from the share code.");
+                }
+                Err(msg) => this.toast(cx, msg),
+            }
+        }));
+        let share_card = card().gap(px(10.)).child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(h2("Share theme code"))
+                .child(badge("PC AND PHONE", ACCENT)),
+        ).child(muted("Copy code makes a short NAWT1-… text from your current UI colour style, custom colours, animation switch and see-through amount. Paste it into the phone app or another PC and press Apply code. With the box empty, Apply code reads the clipboard. No server is used."))
+            .child(share_field)
+            .child(div().flex().items_center().gap(px(8.0)).child(share_copy).child(share_apply))
+            .child(div().text_size(px(11.0)).text_color(c(DIM)).line_height(px(16.0)).child("A crosshair code (NAW1-…) goes in the Crosshair tab. A wrong or damaged code says why in plain words and changes nothing. Saved profiles keep their own theme and do not change when a share code is applied."));
+
         div()
             .flex()
             .flex_col()
@@ -514,6 +553,7 @@ impl NorawayApp {
             .child(looks_card)
             .child(custom_card)
             .child(anim_card)
+            .child(share_card)
             .into_any_element()
     }
 }

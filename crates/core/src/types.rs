@@ -593,10 +593,12 @@ pub struct PersistedState {
     pub tools: crate::tools::ToolsState,
     /// UI colour style and the animation switch.
     pub theme: crate::theme::ThemeState,
-    /// Named game profiles: saved sets of crosshair and optimizer settings.
+    /// Named game profiles: saved sets of crosshair, theme and optimizer settings.
     pub profiles: Vec<crate::profiles::Profile>,
     /// The profile loaded or saved most recently (empty when none).
     pub active_profile_id: String,
+    /// Profile used for a running game that has no mapping of its own (empty = none).
+    pub default_profile_id: String,
     /// Tray icon and Windows start-up settings.
     pub tray: TraySettings,
     /// Load the profile mapped to a game when that game starts (Windows).

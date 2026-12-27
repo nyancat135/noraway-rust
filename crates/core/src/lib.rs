@@ -13,6 +13,7 @@ pub mod defaults;
 pub mod device_tests;
 pub mod diagnostics;
 pub mod format;
+pub mod gallery;
 pub mod games;
 pub mod games_catalog;
 pub mod history;

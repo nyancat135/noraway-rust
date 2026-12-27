@@ -1,9 +1,10 @@
 //! Profiles, backup files and tray/start-up settings on the Theme tab.
 //!
-//! * A profile is a named set of crosshair and optimizer switches that loads
-//!   with one click.
-//! * Export writes one `.json` backup file with crosshair, theme, optimizer
-//!   settings and hand-added games. Import reads that file back.
+//! * A profile is a named set of crosshair, theme and optimizer switches that
+//!   loads with one click. One profile can be the Default profile for games
+//!   without their own.
+//! * Export writes one `.json` backup file with all Noraway settings, so the
+//!   same file sets up a new PC. Import reads that file back.
 //! * Close to tray, Start minimized and Start with Windows are Windows only.
 
 use gpui::prelude::*;
@@ -66,11 +67,20 @@ impl NorawayApp {
     /// Profiles card: list with Load and Delete, plus a name field and Save.
     pub fn profiles_card(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let active_id = self.state.active_profile_id.clone();
-        let entries: Vec<(String, String, String, bool)> = self
+        let default_id = self.state.default_profile_id.clone();
+        let entries: Vec<(String, String, String, bool, bool)> = self
             .state
             .profiles
             .iter()
-            .map(|p| (p.id.clone(), p.name.clone(), profile_summary(p), p.id == active_id))
+            .map(|p| {
+                (
+                    p.id.clone(),
+                    p.name.clone(),
+                    profile_summary(p),
+                    p.id == active_id,
+                    p.id == default_id,
+                )
+            })
             .collect();
 
         let mut list = div().flex().flex_col().gap(px(8.)).w_full();
@@ -80,9 +90,11 @@ impl NorawayApp {
                 DIM,
             ));
         }
-        for (id, name, summary, active) in entries {
+        for (id, name, summary, active, is_default) in entries {
             let load_id = id.clone();
             let delete_id = id.clone();
+            let default_row_id = id.clone();
+            let default_row_name = name.clone();
             list = list.child(
                 div()
                     .id(SharedString::from(format!("profile-row-{id}")))
@@ -106,9 +118,38 @@ impl NorawayApp {
                                     .items_center()
                                     .gap(px(8.))
                                     .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(name))
-                                    .when(active, |d| d.child(badge("LOADED", ACCENT))),
+                                    .when(active, |d| d.child(badge("LOADED", ACCENT)))
+                                    .when(is_default, |d| d.child(badge("DEFAULT", GOOD))),
                             )
                             .child(div().text_size(px(11.)).text_color(c(DIM)).child(summary)),
+                    )
+                    .child(
+                        btn_small(
+                            format!("profile-default-{id}"),
+                            if is_default { "Default ✓" } else { "Set default" },
+                            !is_default,
+                        )
+                        .on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                            let same = this.state.default_profile_id == default_row_id;
+                            let id_now = default_row_id.clone();
+                            let name_now = default_row_name.clone();
+                            this.edit(cx, |s| {
+                                if same {
+                                    s.default_profile_id.clear();
+                                } else {
+                                    s.default_profile_id = id_now;
+                                }
+                            });
+                            this.check_auto_profile(cx);
+                            this.toast(
+                                cx,
+                                if same {
+                                    "Default profile cleared.".to_string()
+                                } else {
+                                    format!("{name_now} is now the Default profile for games without one.")
+                                },
+                            );
+                        })),
                     )
                     .child(
                         btn_small(format!("profile-load-{id}"), "Load", false).on_click(
@@ -154,7 +195,7 @@ impl NorawayApp {
                         ACCENT,
                     )),
             )
-            .child(muted("A profile keeps your crosshair and optimizer switches. Press Load to switch a whole game setup in one click."))
+            .child(muted("A profile keeps your crosshair, theme and optimizer switches. Press Load to switch a whole game setup in one click. Mark one profile as Default: it loads for any running game that has no profile picked for it."))
             .child(list)
             .child(
                 div()
@@ -168,10 +209,98 @@ impl NorawayApp {
                     )
                     .child(save),
             )
-            .child(div().text_size(px(11.)).text_color(c(DIM)).child("Saving with a name that already exists replaces that profile. The player name, theme and tray settings stay the same on every profile."))
+            .child(div().text_size(px(11.)).text_color(c(DIM)).child("Saving with a name that already exists replaces that profile. The player name, mouse and tray settings stay the same on every profile."))
             .child(divider())
             .child(self.auto_profiles_block(cx))
             .into_any_element()
+    }
+
+    /// Small chips to pick the profile a game loads when it starts. "Default"
+    /// means the game follows the Default profile (or nothing when none is set).
+    pub fn profile_picker(&mut self, cx: &mut Context<Self>, key: &str, name: &str) -> Div {
+        let mapped = self.state.game_profiles.get(key).cloned().unwrap_or_default();
+        let profiles: Vec<(String, String)> = self
+            .state
+            .profiles
+            .iter()
+            .map(|p| (p.id.clone(), p.name.clone()))
+            .collect();
+        let default_on = self.state.default_profile_id.clone();
+        let default_name = profiles
+            .iter()
+            .find(|(id, _)| *id == default_on)
+            .map(|(_, n)| n.clone());
+        let default_label = match &default_name {
+            Some(n) => format!("Default ({n})"),
+            None => "Default".to_string(),
+        };
+        let mut chips = div().flex().flex_row().flex_wrap().items_center().gap(px(5.0));
+        let def_key = key.to_string();
+        let def_name = name.to_string();
+        chips = chips.child(
+            btn_small(
+                format!("game-profile-default-{key}"),
+                default_label,
+                !mapped.is_empty(),
+            )
+            .on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                let def_key = def_key.clone();
+                let def_name = def_name.clone();
+                let has_default = !this.state.default_profile_id.is_empty()
+                    && this
+                        .state
+                        .profiles
+                        .iter()
+                        .any(|p| p.id == this.state.default_profile_id);
+                this.edit(cx, |s| {
+                    s.game_profiles.remove(&def_key);
+                });
+                this.check_auto_profile(cx);
+                this.toast(
+                    cx,
+                    if has_default {
+                        format!("{def_name} now follows the Default profile.")
+                    } else {
+                        format!("{def_name} has no own profile. Save a profile on the Theme tab and set it as Default, or pick a profile here.")
+                    },
+                );
+            })),
+        );
+        for (pid, pname) in &profiles {
+            let active = mapped == *pid;
+            let pid_owned = pid.clone();
+            let pname_owned = pname.clone();
+            let map_key = key.to_string();
+            let map_name = name.to_string();
+            chips = chips.child(
+                btn_small(format!("game-profile-{key}-{pid}"), pname.clone(), !active).on_click(
+                    cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                        let pk = pid_owned.clone();
+                        let mk = map_key.clone();
+                        this.edit(cx, move |s| {
+                            s.game_profiles.insert(mk, pk);
+                        });
+                        this.check_auto_profile(cx);
+                        this.toast(cx, format!("{map_name} now loads the profile {pname_owned}."));
+                    }),
+                ),
+            );
+        }
+        div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.0))
+            .w_full()
+            .child(
+                div()
+                    .text_size(px(10.5))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(c(MUTED))
+                    .child(format!("PROFILE · {}", name.to_uppercase())),
+            )
+            .child(div().flex_1().min_w(px(0.0)).child(chips))
     }
 
     /// Auto game profiles part of the Profiles card: one switch and one row per game.
@@ -180,7 +309,7 @@ impl NorawayApp {
         let auto_toggle = toggle(
             "profiles-auto",
             "Load a game profile when the game starts",
-            Some("Windows: when a supported game runs, Noraway loads the profile mapped to it. When the game closes, it puts back the profile or the settings you had before.".into()),
+            Some("Windows: when a supported game runs, Noraway loads the profile picked for it, or the Default profile when the game has none. When the game closes, it puts back the profile or the settings you had before. Noraway reads only the running process name.".into()),
             auto_on,
         )
         .on_click(cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
@@ -190,7 +319,6 @@ impl NorawayApp {
             this.toast(cx, if on { "Auto game profiles are on." } else { "Auto game profiles are off." });
         }));
 
-        let profiles: Vec<(String, String)> = self.state.profiles.iter().map(|p| (p.id.clone(), p.name.clone())).collect();
         // List the common games, every game found installed on this PC and any
         // other game that already has a mapping.
         let mut shown: Vec<(String, String)> = Vec::new();
@@ -215,62 +343,12 @@ impl NorawayApp {
                 shown.push((key.clone(), noraway_core::games::name_for(key)));
             }
         }
-        let mut rows = div().flex().flex_col().gap(px(7.0)).w_full();
+        let mut rows = div().flex().flex_col().gap(px(9.0)).w_full();
         for (key, name) in shown {
-            let key_for_ui = key.clone();
-            let mapped = self.state.game_profiles.get(&key).cloned().unwrap_or_default();
-            let mut chips = div().flex().flex_row().flex_wrap().items_center().gap(px(5.0));
-            let off_key = key.clone();
-            let off_name = name.clone();
-            chips = chips.child(
-                btn_small(format!("game-profile-off-{key}"), "Off", !mapped.is_empty()).on_click(
-                    cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
-                        this.edit(cx, |s| {
-                            s.game_profiles.remove(&off_key);
-                        });
-                        this.check_auto_profile(cx);
-                        this.toast(cx, format!("{off_name} is not mapped to a profile."));
-                    }),
-                ),
-            );
-            for (pid, pname) in &profiles {
-                let active = mapped == *pid;
-                let pid_owned = pid.clone();
-                let pname_owned = pname.clone();
-                let map_key = key.clone();
-                let map_name = name.clone();
-                chips = chips.child(
-                    btn_small(format!("game-profile-{key}-{pid}"), pname.clone(), !active).on_click(
-                        cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
-                            let pid_owned = pid_owned.clone();
-                            this.edit(cx, |s| {
-                                s.game_profiles.insert(map_key.clone(), pid_owned);
-                            });
-                            this.check_auto_profile(cx);
-                            this.toast(cx, format!("{map_name} now loads the profile {pname_owned}."));
-                        }),
-                    ),
-                );
-            }
-            rows = rows.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.0))
-                    .child(
-                        div()
-                            .w(px(132.0))
-                            .flex_shrink_0()
-                            .text_size(px(12.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(name),
-                    )
-                    .child(div().flex_1().min_w(px(0.0)).child(chips)),
-            );
-            let _ = key_for_ui;
+            rows = rows.child(self.profile_picker(cx, &key, &name));
         }
         let note = if crate::platform::game_detection_supported() {
-            "Common games and installed games found on this PC are listed here. Noraway finds a running game by its process name (and folder for shared names) and loads the mapped profile at once. Your saved profile is not changed. If two mapped games run, the first in this list wins; when the last one closes, the earlier setup comes back."
+            "Common games and installed games found on this PC are listed here. Pick Default or a saved profile for each game. Noraway finds a running game by its process name only (read-only) and loads the profile picked for it. When the game has none, the Default profile loads, if one is set. Your saved profiles are not changed. If two games run, a running game with its own profile wins; when the games close, your earlier profile or settings come back. Noraway never touches game files, game configs, registry keys or anti-cheat."
         } else {
             "Game detection is in the Windows build only. On this system nothing switches by itself; Load works as before."
         };
@@ -336,15 +414,16 @@ impl NorawayApp {
                                 // show as soon as the new game list lands.
                                 app.sync_manual_games();
                                 app.sync_optimizers();
+                                // The backup may hold another tray and start-up choice.
+                                if crate::platform::tray_supported() {
+                                    let _ = crate::platform::set_autostart(app.state.tray.start_with_windows);
+                                }
                                 let manual_note = if summary.manual > 0 {
-                                    format!(" and {} hand-added games", summary.manual)
+                                    format!(" ({} hand-added games)", summary.manual)
                                 } else {
                                     String::new()
                                 };
-                                app.toast(
-                                    cx,
-                                    format!("Imported crosshair, theme and optimizer settings{manual_note}."),
-                                );
+                                app.toast(cx, format!("Imported all settings from the backup{manual_note}."));
                             }
                             Err(msg) => app.toast(cx, msg),
                         },
@@ -371,7 +450,7 @@ impl NorawayApp {
                     .child(h2("Backup file"))
                     .child(badge("JSON", ACCENT)),
             )
-            .child(muted("Export saves your crosshair, UI colour style, optimizer settings and hand-added games to one .json file. Import loads that file here, for example on another PC. Older backups that hold macro data still import: the macro part is ignored. Imported hand-added games get their cards and switches at once. Your player name, profiles and tray settings are not changed."))
+            .child(muted("Export saves all Noraway settings in one .json file: player name, mouse, crosshair, theme, optimizer switches, hand-added games, Tools settings, profiles with the Default profile and game picks, tray, auto game profiles, session log and update check. Import loads that file here, so the same file sets up a new PC. Older backups still import and keep the settings they do not hold. A bad file says why and changes nothing."))
             .child(
                 div()
                     .flex()
@@ -392,7 +471,7 @@ impl NorawayApp {
                         ),
                     ),
             )
-            .child(div().text_size(px(11.)).text_color(c(DIM)).child("A failed import says why and leaves your settings as they are. No account and no server are used."))
+            .child(div().text_size(px(11.)).text_color(c(DIM)).child("Imported profiles, game picks and switches work at once. No account and no server are used. Runtime-only values (crash-recovery records and the last update check time) stay on this PC."))
             .into_any_element()
     }
 

@@ -17,6 +17,16 @@ pub fn mapped_profile<'a>(state: &'a PersistedState, game_key: &str) -> Option<&
     state.profiles.iter().find(|p| &p.id == id).map(|p| p.id.as_str())
 }
 
+/// The profile set as the Default profile (used for games without their own
+/// mapping), when it still exists.
+pub fn default_profile<'a>(state: &'a PersistedState) -> Option<&'a str> {
+    let id = state.default_profile_id.as_str();
+    if id.is_empty() {
+        return None;
+    }
+    state.profiles.iter().find(|p| p.id == id).map(|p| p.id.as_str())
+}
+
 /// First running game (in the order the watcher reports it, common games
 /// first) that has a mapped profile.
 pub fn running_mapped_game(state: &PersistedState, running: &[String]) -> Option<(String, String)> {
@@ -26,6 +36,24 @@ pub fn running_mapped_game(state: &PersistedState, running: &[String]) -> Option
         }
     }
     None
+}
+
+/// What auto profiles should load right now. A running game with its own
+/// mapped profile wins; when no running game has one, the Default profile is
+/// used for the first running game that has none.
+pub fn running_profile_target(state: &PersistedState, running: &[String]) -> Option<(String, String)> {
+    let mut unmapped: Option<&String> = None;
+    for key in running {
+        if let Some(id) = mapped_profile(state, key) {
+            return Some((key.clone(), id.to_string()));
+        }
+        if unmapped.is_none() {
+            unmapped = Some(key);
+        }
+    }
+    let key = unmapped?;
+    let id = default_profile(state)?;
+    Some((key.clone(), id.to_string()))
 }
 
 /// What was there before the auto switch: a saved profile, or the live
@@ -66,7 +94,7 @@ impl AutoProfileState {
     /// back when the game closes or the feature is switched off.
     pub fn update(&mut self, state: &mut PersistedState, running: &[String]) -> Option<AutoProfileOutcome> {
         let target = if state.auto_profiles {
-            running_mapped_game(state, running)
+            running_profile_target(state, running)
         } else {
             None
         };
@@ -356,6 +384,76 @@ mod tests {
                 profile: "Indie".into()
             })
         );
+    }
+
+    #[test]
+    fn default_profile_is_used_for_games_without_their_own_profile() {
+        use crate::theme::ThemeStyle;
+        let mut s = create_default_state();
+        // The Default profile: crosshair off, Ocean theme.
+        s.crosshair.enabled = false;
+        s.theme.style = ThemeStyle::Ocean;
+        let default_id = save_profile(&mut s, "Everyday");
+        s.default_profile_id = default_id.clone();
+        // A profile picked for Fortnite: crosshair on, Crimson theme.
+        s.crosshair.enabled = true;
+        s.theme.style = ThemeStyle::Crimson;
+        let f_id = save_profile(&mut s, "Fortnite");
+        s.game_profiles.insert("fortnite".into(), f_id.clone());
+        // Live, unsaved settings: crosshair on, Light theme, no active profile.
+        s.active_profile_id.clear();
+        s.crosshair.enabled = true;
+        s.theme.style = ThemeStyle::Light;
+        s.auto_profiles = true;
+
+        let mut auto = AutoProfileState::new();
+        // Rocket League has no profile of its own: the Default profile loads.
+        let out = auto.update(&mut s, &running("rocket-league"));
+        assert!(matches!(
+            out,
+            Some(AutoProfileOutcome::Loaded { ref game, ref profile, .. })
+                if game == "rocket-league" && profile == "Everyday"
+        ));
+        assert!(!s.crosshair.enabled);
+        assert_eq!(s.theme.style, ThemeStyle::Ocean);
+        assert_eq!(s.active_profile_id, default_id);
+
+        // Fortnite starts too: its own profile wins over the Default profile.
+        let both = vec!["rocket-league".to_string(), "fortnite".to_string()];
+        let out = auto.update(&mut s, &both);
+        assert!(matches!(
+            out,
+            Some(AutoProfileOutcome::Loaded { ref game, ref profile, .. })
+                if game == "fortnite" && profile == "Fortnite"
+        ));
+        assert!(s.crosshair.enabled);
+        assert_eq!(s.theme.style, ThemeStyle::Crimson);
+        assert_eq!(s.active_profile_id, f_id);
+
+        // Both close: the live settings from before come back, theme included.
+        assert!(matches!(
+            auto.update(&mut s, &[]),
+            Some(AutoProfileOutcome::Restored { .. })
+        ));
+        assert!(s.crosshair.enabled);
+        assert_eq!(s.theme.style, ThemeStyle::Light);
+        assert!(s.active_profile_id.is_empty());
+    }
+
+    #[test]
+    fn no_default_profile_means_games_without_a_mapping_change_nothing() {
+        let mut s = create_default_state();
+        let id = save_profile(&mut s, "Everyday");
+        let _ = id;
+        s.active_profile_id.clear();
+        s.auto_profiles = true;
+        assert!(running_profile_target(&s, &running("rocket-league")).is_none());
+        let mut auto = AutoProfileState::new();
+        assert_eq!(auto.update(&mut s, &running("rocket-league")), None);
+        // A marker for a profile that no longer exists is ignored.
+        s.default_profile_id = "profile-gone".to_string();
+        assert!(default_profile(&s).is_none());
+        assert!(running_profile_target(&s, &running("rocket-league")).is_none());
     }
 
     #[test]

@@ -147,6 +147,8 @@ pub struct NorawayApp {
     pub profile_draft: String,
     /// Crosshair share code typed or copied on the Crosshair screen (not saved).
     pub share_draft: String,
+    /// Theme share code typed or copied on the Theme screen (not saved).
+    pub theme_share_draft: String,
     /// Auto game profiles: which game's mapped profile is loaded now.
     pub auto_profile: noraway_core::auto_profile::AutoProfileState,
     /// Session log tracker for the optimizer games.
@@ -240,6 +242,7 @@ impl NorawayApp {
             launch_ui: LaunchUi::new(),
             profile_draft: String::new(),
             share_draft: String::new(),
+            theme_share_draft: String::new(),
             auto_profile: noraway_core::auto_profile::AutoProfileState::new(),
             session,
             optimizer_game: "fortnite".to_string(),

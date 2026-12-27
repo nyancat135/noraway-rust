@@ -26,6 +26,8 @@ impl NorawayApp {
         let label = game.name.clone();
         let key = game.key.clone();
         let id = game.key.clone();
+        // Profile this game loads when it opens (or the Default profile).
+        let profile_picker = self.profile_picker(cx, &key, &label);
         let manual = self.state.manual_games.iter().find(|m| m.key == game.key).cloned();
         let done_count = status.actions.iter().filter(|a| a.done).count();
         let phase = phase_label(status);
@@ -314,6 +316,16 @@ impl NorawayApp {
             )
             .child(div().mt(px(8.0)).text_size(px(11.5)).text_color(c(MUTED)).line_height(px(17.0)).child(lede))
             .child(rule_note)
+            .child(
+                div()
+                    .mt(px(10.0))
+                    .p(px(12.0))
+                    .rounded(px(12.0))
+                    .bg(c(INSET))
+                    .border_1()
+                    .border_color(c(BORDER_SOFT))
+                    .child(profile_picker),
+            )
             .child(div().mt(px(12.0)).p(px(13.0)).rounded(px(12.0)).bg(c(INSET)).border_1().border_color(c(BORDER_SOFT)).child(enabled_toggle))
             .child(
                 div()

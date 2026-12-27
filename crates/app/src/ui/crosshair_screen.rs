@@ -376,7 +376,7 @@ impl NorawayApp {
         let hotkey_line = if key_now.is_empty() {
             "No overlay key. Pick one to hide or show the crosshair without leaving the game.".to_string()
         } else {
-            format!("Press {key_now} in any window to hide or show the crosshair. The switch above and the saved setting change with it. Windows only; the key works while the game has focus.")
+            format!("Press {key_now} in any window to hide or show the crosshair, also while a game has focus. The switch above and the saved setting change with it. Windows only. Change the key here or in the Hotkey cheat sheet on the Tools tab.")
         };
         let toggle_box = div()
             .flex()
@@ -515,6 +515,66 @@ impl NorawayApp {
                 .line_height(px(17.0))
                 .child("Click a preset to use it at once. Shapes: dot, plus, cross, T-shape, circle, circle with dot, chevron, brackets, triangle and X — in white, black, green, red, cyan, yellow and pink, small to large, with an outline that works on dark and bright scenes."),
         ).child(tiles);
+
+        // ===== gallery card =====
+        let gallery_items = noraway_core::gallery::build_gallery();
+        let mut gallery_tiles = div().flex().flex_row().flex_wrap().gap(px(6.0)).mt(px(12.0));
+        for g in &gallery_items {
+            let active = custom && xh.custom == g.config;
+            let gname = g.name.clone();
+            let gcfg = g.config.clone();
+            let thumb = Self::thumb_canvas(&g.config, 54.0 / 130.0);
+            gallery_tiles = gallery_tiles.child(
+                div()
+                    .id(format!("xh-gallery-{}", g.id))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(5.0))
+                    .p(px(6.0))
+                    .rounded(px(12.0))
+                    .border_1()
+                    .border_color(if active { c(ACCENT) } else { ca(ACCENT, 0.0) })
+                    .bg(if active { c(0x23242b) } else { ca(ACCENT, 0.0) })
+                    .cursor_pointer()
+                    .hover(|s| s.bg(c(HOVER)))
+                    .on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                        let gcfg = gcfg.clone();
+                        let gname = gname.clone();
+                        this.edit(cx, move |s| {
+                            s.crosshair.custom = gcfg;
+                            s.crosshair.selected_id = noraway_core::crosshair::CUSTOM_CROSSHAIR_ID.to_string();
+                        });
+                        this.toast(cx, format!("Gallery: {gname} loaded in the editor and on the live crosshair."));
+                    }))
+                    .child(thumb)
+                    .child(
+                        div()
+                            .w(px(82.0))
+                            .text_center()
+                            .text_size(px(10.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .when(!active, |d| d.text_color(c(MUTED)))
+                            .truncate()
+                            .child(g.name.clone()),
+                    ),
+            );
+        }
+        let gallery_card = card().mt(px(16.0)).child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(h2("Gallery"))
+                .child(badge(format!("{} READY-MADE", gallery_items.len()), ACCENT)),
+        ).child(
+            div()
+                .mt(px(6.0))
+                .text_size(px(11.5))
+                .text_color(c(DIM))
+                .line_height(px(17.0))
+                .child("Twelve ready-made crosshairs with a small picture preview of each. One click puts the crosshair in your custom editor and on the live crosshair (preview and overlay). They use the existing shapes, colours and the whole-crosshair Opacity slider; the faded ones show it at work."),
+        ).child(gallery_tiles);
 
         // ===== custom editor card =====
         let copy_row: AnyElement = if !custom {
@@ -689,7 +749,7 @@ impl NorawayApp {
             .gap(px(8.0))
             .child(share_field)
             .child(div().flex().items_center().gap(px(8.0)).child(share_copy).child(share_apply))
-            .child(div().text_size(px(11.0)).text_color(c(DIM)).line_height(px(16.0)).child("Copy code makes a short NAW1-… text from your crosshair. Paste it into the phone app or another PC and press Apply code. With the box empty, Apply code reads the clipboard. No server is used."));
+            .child(div().text_size(px(11.0)).text_color(c(DIM)).line_height(px(16.0)).child("Copy code makes a short NAW1-… text from your crosshair. Paste it into the phone app or another PC and press Apply code. With the box empty, Apply code reads the clipboard. Theme codes start with NAWT1- and go on the Theme tab. No server is used."));
 
         let _ = CROSSHAIR_SIZES;
         let custom_card = card().child(
@@ -800,7 +860,7 @@ impl NorawayApp {
             .flex_row()
             .items_start()
             .gap(px(16.0))
-            .child(div().flex().flex_col().flex_1().min_w(px(0.0)).child(preview_card).child(presets_card))
+            .child(div().flex().flex_col().flex_1().min_w(px(0.0)).child(preview_card).child(gallery_card).child(presets_card))
             .child(div().flex().flex_col().w(relative(0.40)).min_w(px(500.0)).max_w(px(760.0)).flex_shrink_0().child(custom_card).child(overlay_card))
             .into_any_element()
     }

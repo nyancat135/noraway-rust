@@ -112,7 +112,16 @@ impl NorawayApp {
             self.watch_grid_covers(cx);
         }
 
-        card()
+        // Pick the profile the selected game loads when it opens.
+        let picker = games
+            .iter()
+            .find(|g| g.key == selected_key)
+            .map(|g| {
+                let key = g.key.clone();
+                let name = g.name.clone();
+                self.profile_picker(cx, &key, &name)
+            });
+        let mut card_el = card()
             .child(
                 div()
                     .flex()
@@ -137,10 +146,22 @@ impl NorawayApp {
                     .text_size(px(11.5))
                     .text_color(c(MUTED))
                     .line_height(px(17.0))
-                    .child("Every installed game Noraway found on this PC (Steam, Epic Games, GOG, EA, Ubisoft) and every game you added by hand. Click a cover to select that game: its switches and live status are shown below. A green border and the RUNNING NOW marker show a game that is running now. Covers load on screen first and are kept in Noraway's covers folder."),
+                    .child("Every installed game Noraway found on this PC (Steam, Epic Games, GOG, EA, Ubisoft) and every game you added by hand. Click a cover to select that game: its switches, its startup profile and its live status are shown below. A green border and the RUNNING NOW marker show a game that is running now. Covers load on screen first and are kept in Noraway's covers folder."),
             )
-            .child(div().mt(px(12.0)).child(grid))
-            .into_any_element()
+            .child(div().mt(px(12.0)).child(grid));
+        if let Some(picker) = picker {
+            card_el = card_el.child(
+                div()
+                    .mt(px(12.0))
+                    .p(px(12.0))
+                    .rounded(px(12.0))
+                    .bg(c(INSET))
+                    .border_1()
+                    .border_color(c(BORDER_SOFT))
+                    .child(picker),
+            );
+        }
+        card_el.into_any_element()
     }
 
     /// Wake the UI while queued cover lookups finish, then stop. The lookups

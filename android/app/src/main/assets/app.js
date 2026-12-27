@@ -69,6 +69,9 @@
     def.phone = Object.assign({ uiScale: 1.0, gamingWatch: false }, def.phone || {});
     def.theme = Object.assign({ style: 'dark', custom: Object.assign({}, CUSTOM_DEFAULTS), animations: true, seeThrough: 0 }, def.theme || {});
     def.theme.custom = Object.assign({}, CUSTOM_DEFAULTS, def.theme.custom || {});
+    // Phone profiles: a saved crosshair and theme each (not the PC game profiles).
+    def.profiles = [];
+    def.activeProfileId = '';
     return def;
   }
 
@@ -102,7 +105,38 @@
           seeThrough: clampSeeThrough(saved.theme.seeThrough)
         };
       }
+      if (Array.isArray(saved.profiles)) {
+        def.profiles = [];
+        saved.profiles.forEach(function (p) {
+          if (def.profiles.length >= 30) return;
+          if (!p || typeof p !== 'object' || typeof p.id !== 'string' || !p.id || typeof p.name !== 'string') return;
+          var pname = Array.from(String(p.name).trim()).slice(0, 32).join('').trim();
+          if (!pname) return;
+          var cr = (p.crosshair && typeof p.crosshair === 'object') ? p.crosshair : {};
+          var pt = (p.theme && typeof p.theme === 'object') ? p.theme : {};
+          def.profiles.push({
+            id: p.id.slice(0, 64),
+            name: pname,
+            crosshair: {
+              enabled: !!cr.enabled,
+              selectedId: typeof cr.selectedId === 'string' ? cr.selectedId : 'custom',
+              custom: Object.assign({}, def.crosshair.custom, (cr.custom && typeof cr.custom === 'object') ? cr.custom : {}),
+              preview: ['game', 'dark', 'bright'].indexOf(cr.preview) >= 0 ? cr.preview : 'game'
+            },
+            theme: {
+              style: typeof pt.style === 'string' ? pt.style : 'dark',
+              custom: Object.assign({}, CUSTOM_DEFAULTS, (pt.custom && typeof pt.custom === 'object') ? pt.custom : {}),
+              animations: pt.animations !== false,
+              seeThrough: clampSeeThrough(pt.seeThrough)
+            }
+          });
+        });
+      }
+      if (typeof saved.activeProfileId === 'string') def.activeProfileId = saved.activeProfileId;
     }
+    if (!Array.isArray(def.profiles)) def.profiles = [];
+    if (typeof def.activeProfileId !== 'string') def.activeProfileId = '';
+    if (!def.profiles.some(function (p) { return p.id === def.activeProfileId; })) def.activeProfileId = '';
     def.crosshair.overlayScalePortrait = clampOverlayScale(def.crosshair.overlayScalePortrait);
     def.crosshair.overlayScaleLandscape = clampOverlayScale(def.crosshair.overlayScaleLandscape);
     def.profile = cleanName(def.profile);
@@ -199,6 +233,8 @@
   var shapeLabel = __draw.shapeLabel || function () { return 'Custom'; };
   var shareCodeFromConfig = __draw.shareCodeFromConfig || function () { return ''; };
   var configFromShareCode = __draw.configFromShareCode || function () { throw new Error('Share code support is missing.'); };
+  var themeShareCodeFromState = __draw.themeShareCodeFromState || function () { return ''; };
+  var themeFromShareCode = __draw.themeFromShareCode || function () { throw new Error('Theme share code support is missing.'); };
   var drawCrosshair = __draw.drawCrosshair || function () {};
 
   // ---------- overlay ----------

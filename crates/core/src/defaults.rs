@@ -53,6 +53,7 @@ pub fn create_default_state() -> PersistedState {
         theme: crate::theme::ThemeState::default(),
         profiles: Vec::new(),
         active_profile_id: String::new(),
+        default_profile_id: String::new(),
         tray: TraySettings::default(),
         auto_profiles: true,
         game_profiles: std::collections::BTreeMap::new(),
@@ -132,6 +133,15 @@ pub fn migrate_state(raw: Option<&Value>) -> PersistedState {
         .unwrap_or_default();
     if !s.active_profile_id.is_empty() && !s.profiles.iter().any(|p| p.id == s.active_profile_id) {
         s.active_profile_id.clear();
+    }
+    s.default_profile_id = obj
+        .get("defaultProfileId")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    // A Default profile marker for a profile that no longer exists is dropped.
+    if !s.default_profile_id.is_empty() && !s.profiles.iter().any(|p| p.id == s.default_profile_id) {
+        s.default_profile_id.clear();
     }
     s.auto_profiles = obj
         .get("autoProfiles")

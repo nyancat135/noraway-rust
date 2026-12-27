@@ -1,5 +1,5 @@
-//! Named game profiles. A profile is a saved set of crosshair and optimizer
-//! settings. One click loads it, so each game can keep its own setup.
+//! Named game profiles. A profile is a saved set of crosshair, theme and
+//! optimizer settings. One click loads it, so each game can keep its own setup.
 
 use std::collections::BTreeMap;
 
@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use crate::defaults::uid;
 use crate::games;
+use crate::theme::ThemeState;
 use crate::types::*;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -16,6 +17,10 @@ pub struct Profile {
     pub id: String,
     pub name: String,
     pub crosshair: CrosshairState,
+    /// UI colour style saved with the profile. Older profiles have none and
+    /// leave the current theme alone when loaded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<ThemeState>,
     /// Optimizer switches per game key. Games without an entry use the default (off).
     #[serde(default)]
     pub optimizers: BTreeMap<String, GameOptimizerSettings>,
@@ -31,12 +36,13 @@ fn clean_name(name: &str) -> String {
     }
 }
 
-/// The part of the live state a profile holds: crosshair and optimizer
+/// The part of the live state a profile holds: crosshair, theme and optimizer
 /// switches. Used for saved profiles and for the snapshot that auto game
 /// profiles put back after a game closes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GameSetup {
     pub crosshair: CrosshairState,
+    pub theme: Option<ThemeState>,
     pub optimizers: BTreeMap<String, GameOptimizerSettings>,
 }
 
@@ -45,6 +51,7 @@ impl GameSetup {
     pub fn capture(state: &PersistedState) -> Self {
         Self {
             crosshair: state.crosshair.clone(),
+            theme: Some(state.theme.clone()),
             optimizers: state.optimizer_games.clone(),
         }
     }
@@ -52,6 +59,9 @@ impl GameSetup {
     /// Put these settings into the live state. Does not change the active profile id.
     pub fn apply(&self, state: &mut PersistedState) {
         state.crosshair = self.crosshair.clone();
+        if let Some(theme) = &self.theme {
+            state.theme = theme.clone();
+        }
         state.optimizer_games = self.optimizers.clone();
     }
 }
@@ -64,6 +74,7 @@ impl Profile {
             id: uid("profile"),
             name: clean_name(name),
             crosshair: s.crosshair,
+            theme: s.theme,
             optimizers: s.optimizers,
         }
     }
@@ -72,6 +83,7 @@ impl Profile {
     pub fn setup(&self) -> GameSetup {
         GameSetup {
             crosshair: self.crosshair.clone(),
+            theme: self.theme.clone(),
             optimizers: self.optimizers.clone(),
         }
     }
@@ -123,6 +135,10 @@ pub fn delete_profile(state: &mut PersistedState, id: &str) -> bool {
     if state.active_profile_id == id {
         state.active_profile_id.clear();
     }
+    // The Default profile marker goes with the profile.
+    if state.default_profile_id == id {
+        state.default_profile_id.clear();
+    }
     // A game mapped to this profile goes back to "not mapped".
     state.game_profiles.retain(|_, pid| pid != id);
     true
@@ -163,6 +179,9 @@ pub fn profile_summary(profile: &Profile) -> String {
     } else {
         parts.push("crosshair off".to_string());
     }
+    if let Some(theme) = &profile.theme {
+        parts.push(format!("theme {}", theme.style_name()));
+    }
     parts.join(" · ")
 }
 
@@ -187,11 +206,14 @@ pub fn migrate_profile(value: &Value) -> Option<Profile> {
     if let Some(v) = copy.remove("optimizers") {
         copy.insert("optimizerGames".to_string(), v);
     }
+    let has_theme = copy.contains_key("theme");
     let state = crate::defaults::migrate_state(Some(&Value::Object(copy)));
     Some(Profile {
         id,
         name,
         crosshair: state.crosshair,
+        // Only profiles that saved a theme change the theme when loaded.
+        theme: if has_theme { Some(state.theme) } else { None },
         optimizers: state.optimizer_games,
     })
 }
@@ -251,12 +273,12 @@ mod tests {
         assert_eq!(s.profiles[0].name, "fortnite");
         assert!(!s.profiles[0].crosshair.enabled);
 
-        assert_eq!(profile_summary(&s.profiles[0]), "Fortnite optimizer on · crosshair off");
+        assert_eq!(profile_summary(&s.profiles[0]), "Fortnite optimizer on · crosshair off · theme Noraway dark");
         s.set_optimizer_for("fortnite", GameOptimizerSettings::off());
         let _rocket = save_profile(&mut s, "Rocket League");
         assert_eq!(s.profiles.len(), 2);
         assert_eq!(active_profile_name(&s), Some("Rocket League"));
-        assert_eq!(profile_summary(&s.profiles[1]), "crosshair off");
+        assert_eq!(profile_summary(&s.profiles[1]), "crosshair off · theme Noraway dark");
     }
 
     #[test]
@@ -303,7 +325,7 @@ mod tests {
         s.set_optimizer_for("cs2", GameOptimizerSettings::off());
         let id = save_profile(&mut s, "Valorant");
         assert!(!s.profiles[0].optimizers.get("valorant").unwrap().enabled);
-        assert_eq!(profile_summary(&s.profiles[0]), "crosshair off");
+        assert_eq!(profile_summary(&s.profiles[0]), "crosshair off · theme Noraway dark");
         s.set_optimizer_for("valorant", on());
         s.set_optimizer_for("cs2", on());
         s.set_optimizer_for("roblox", GameOptimizerSettings::off());
@@ -383,13 +405,64 @@ mod tests {
         let mut s = state_with_profiles();
         let id = save_profile(&mut s, "Fortnite");
         let setup = GameSetup::capture(&s);
+        let theme_before = s.theme.clone();
         s.crosshair.enabled = false;
+        s.theme.style = crate::theme::ThemeStyle::Ocean;
         s.set_optimizer_for("fortnite", GameOptimizerSettings::off());
         setup.apply(&mut s);
         assert!(s.crosshair.enabled);
+        assert_eq!(s.theme, theme_before);
         assert!(s.optimizer_for("fortnite").enabled);
         assert_eq!(s.active_profile_id, id);
         let from_profile = s.profiles[0].setup();
         assert_eq!(from_profile.crosshair.selected_id, "ch-plus-green");
+    }
+
+    #[test]
+    fn profiles_save_and_load_the_theme_and_old_profiles_leave_it_alone() {
+        use crate::theme::ThemeStyle;
+        let mut s = create_default_state();
+        s.theme.style = ThemeStyle::MidnightBlade;
+        s.theme.see_through = 0.4;
+        s.crosshair.enabled = true;
+        let id = save_profile(&mut s, "Blade");
+        s.theme.style = ThemeStyle::Ocean;
+        s.theme.see_through = 0.0;
+        assert!(load_profile(&mut s, &id));
+        assert_eq!(s.theme.style, ThemeStyle::MidnightBlade);
+        assert_eq!(s.theme.see_through, 0.4);
+        assert!(profile_summary(&s.profiles[0]).contains(&format!("theme {}", s.theme.style_name())));
+
+        // A profile made before themes were saved leaves the current theme alone.
+        let old = serde_json::json!({
+            "profiles": [{ "id": "profile-old", "name": "Old", "crosshair": { "enabled": true } }],
+            "theme": { "style": "crimson" }
+        });
+        let mut migrated = migrate_state(Some(&old));
+        assert_eq!(migrated.profiles[0].theme, None);
+        migrated.theme.style = ThemeStyle::Ocean;
+        assert!(load_profile(&mut migrated, "profile-old"));
+        assert!(migrated.crosshair.enabled);
+        assert_eq!(migrated.theme.style, ThemeStyle::Ocean);
+    }
+
+    #[test]
+    fn default_profile_is_cleared_when_deleted_or_missing() {
+        let mut s = create_default_state();
+        let id = save_profile(&mut s, "Default");
+        s.default_profile_id = id.clone();
+        assert!(delete_profile(&mut s, &id));
+        assert!(s.default_profile_id.is_empty());
+
+        let missing = serde_json::json!({
+            "profiles": [{ "id": "profile-1", "name": "Mine" }],
+            "defaultProfileId": "profile-gone"
+        });
+        assert!(migrate_state(Some(&missing)).default_profile_id.is_empty());
+        let kept = serde_json::json!({
+            "profiles": [{ "id": "profile-1", "name": "Mine" }],
+            "defaultProfileId": "profile-1"
+        });
+        assert_eq!(migrate_state(Some(&kept)).default_profile_id, "profile-1");
     }
 }
