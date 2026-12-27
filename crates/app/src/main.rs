@@ -12,6 +12,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod assets;
+mod character_art;
 mod cover_art;
 mod launcher;
 mod platform;

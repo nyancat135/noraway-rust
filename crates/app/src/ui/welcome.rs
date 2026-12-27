@@ -153,13 +153,13 @@ impl NorawayApp {
         }
     }
 
-    /// The left art panel of the welcome screen. The two optional character
-    /// looks show their character art and caption; every other style keeps the
-    /// usual "N" panel.
+    /// The left art panel of the welcome screen. The optional character looks
+    /// show their character art (or the user's own picture) and caption; every
+    /// other style keeps the usual "N" panel.
     fn welcome_art(&self) -> Div {
         let style = self.state.theme.style;
-        if let Some(art) = style.character_art() {
-            let path = SharedString::from(format!("characters/{art}"));
+        if style.character_art().is_some() {
+            let picture = self.art_source(style);
             return div()
                 .flex()
                 .flex_col()
@@ -170,7 +170,7 @@ impl NorawayApp {
                 .border_color(c(BORDER_SOFT))
                 .overflow_hidden()
                 .child(
-                    img(path)
+                    img(picture)
                         .w_full()
                         .flex_1()
                         .min_h(px(0.0))

@@ -1,5 +1,6 @@
-//! Theme screen: 15 built-in UI colour styles, the two optional character
-//! looks, a Custom style with six colour fields, and the UI animation switch.
+//! Theme screen: 15 built-in UI colour styles, the four optional character
+//! looks (each with its own picture option), a Custom style with six colour
+//! fields, and the UI animation switch.
 //! The chosen style applies to every screen at once and is saved in the state
 //! file. The default style stays Noraway dark.
 
@@ -35,6 +36,63 @@ fn style_colors(style: ThemeStyle, custom: &noraway_core::theme::CustomColors) -
 }
 
 impl NorawayApp {
+    /// Copy the chosen file for this look and show it at once.
+    fn set_custom_picture(&mut self, style: ThemeStyle, path: &std::path::Path, cx: &mut Context<Self>) {
+        match crate::character_art::adopt(style, path) {
+            Ok(image) => {
+                self.custom_art.insert(style.id(), image);
+                self.toast(cx, format!("Picture saved for {}.", style.name()));
+            }
+            Err(err) => self.toast(cx, err),
+        }
+        cx.notify();
+    }
+
+    fn reset_custom_picture(&mut self, style: ThemeStyle, cx: &mut Context<Self>) {
+        match crate::character_art::reset(style) {
+            Ok(true) => {
+                self.custom_art.remove(style.id());
+                self.toast(cx, format!("{} uses the default picture again.", style.name()));
+            }
+            Ok(false) => self.toast(cx, format!("{} already uses the default picture.", style.name())),
+            Err(err) => self.toast(cx, err),
+        }
+        cx.notify();
+    }
+
+    /// Open the picture picker for a character look.
+    fn choose_picture(&mut self, style: ThemeStyle, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(windows)]
+        {
+            if let Some(path) = crate::character_art::pick_picture(super::window_hwnd(window)) {
+                self.set_custom_picture(style, &path, cx);
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = window;
+            let rx = cx.prompt_for_paths(PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: false,
+                prompt: Some(SharedString::from("Choose character picture")),
+            });
+            cx.spawn(async move |this, cx| {
+                let result = rx.await;
+                let _ = this.update(cx, |app, cx| match result {
+                    Ok(Ok(Some(paths))) => {
+                        if let Some(path) = paths.first() {
+                            app.set_custom_picture(style, path, cx);
+                        }
+                    }
+                    Ok(Err(err)) => app.toast(cx, format!("Could not open the picture picker: {err}")),
+                    _ => {}
+                });
+            })
+            .detach();
+        }
+    }
+
     pub fn appearance_screen(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let current = self.state.theme.style;
         let custom = self.state.theme.custom.normalized();
@@ -93,13 +151,13 @@ impl NorawayApp {
             );
         }
 
-        // Optional character looks: two extra tiles next to the normal styles.
-        // They are never the default and every screen works the same without them.
-        let mut looks_row = div().flex().flex_row().gap(px(12.));
+        // Optional character looks: four tiles in two rows. Each look can use
+        // its own picture; the default art stays when no picture is chosen.
+        let mut looks_row = div().flex().flex_row().flex_wrap().gap(px(12.));
         for style in ThemeStyle::ALL.into_iter().filter(|s| s.is_character_look()) {
             let colors = style.built_in_colors();
             let active = current == style;
-            let art = style.character_art().unwrap_or("");
+            let has_custom = self.custom_art.contains_key(style.id());
             let fallback_bg = hex_hsla(&colors.bg);
             let fallback_border = hex_hsla(&colors.border);
             looks_row = looks_row.child(
@@ -109,7 +167,7 @@ impl NorawayApp {
                     .flex_row()
                     .items_center()
                     .gap(px(12.))
-                    .flex_1()
+                    .w(relative(0.49))
                     .min_w(px(0.0))
                     .p(px(10.))
                     .rounded(px(14.))
@@ -123,7 +181,7 @@ impl NorawayApp {
                         this.toast(cx, format!("Look: {}.", style.name()));
                     }))
                     .child(
-                        img(SharedString::from(format!("characters/{art}")))
+                        img(self.art_source(style))
                             .w(px(84.0))
                             .h(px(112.0))
                             .flex_shrink_0()
@@ -145,6 +203,7 @@ impl NorawayApp {
                         div()
                             .flex()
                             .flex_col()
+                            .flex_1()
                             .gap(px(5.0))
                             .min_w(px(0.0))
                             .child(
@@ -182,6 +241,53 @@ impl NorawayApp {
                                             .text_color(c(DIM))
                                             .child(if active { "Active" } else { "Click to use" }),
                                     ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(4.0))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(6.0))
+                                            .child(
+                                                div()
+                                                    .text_size(px(10.5))
+                                                    .font_weight(FontWeight::BOLD)
+                                                    .text_color(c(MUTED))
+                                                    .child("Use my own picture"),
+                                            )
+                                            .when(has_custom, |d| d.child(badge("YOUR PICTURE", ACCENT))),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(6.0))
+                                            .child(
+                                                btn_small(format!("look-choose-{}", style.id()), "Choose picture", false)
+                                                    .on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, window, cx| {
+                                                        cx.stop_propagation();
+                                                        this.choose_picture(style, window, cx);
+                                                    })),
+                                            )
+                                            .child(
+                                                btn_small(format!("look-reset-{}", style.id()), "Reset to default", true)
+                                                    .on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                                                        cx.stop_propagation();
+                                                        this.reset_custom_picture(style, cx);
+                                                    })),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(10.5))
+                                            .text_color(c(DIM))
+                                            .line_height(px(14.0))
+                                            .child("Picture is saved on this device and stays after a restart."),
+                                    ),
                             ),
                     ),
             );
@@ -201,7 +307,7 @@ impl NorawayApp {
                         if current.is_character_look() { ACCENT } else { DIM },
                     )),
             )
-            .child(muted("Two optional fun looks built from two characters. Each one sets the colours and accents and draws its character art as a soft background on every screen, plus the welcome and Hello screen. The default Noraway dark style stays the default, and every screen works the same without them."))
+            .child(muted("Four optional fun looks built from characters. Each one sets the colours and accents and draws its character art as a soft background on every screen, plus the welcome and Hello screen. Each look can also use your own picture. The default Noraway dark style stays the default, and every screen works the same without them."))
             .child(looks_row)
             .child(divider())
             .child(
@@ -389,7 +495,7 @@ impl NorawayApp {
             .child(page_head(
                 "APPEARANCE",
                 "Theme",
-                "Pick one of 15 colour styles, one of the two optional character looks, or make your own. The style applies to every screen at once and is saved in the state file, so it comes back after a restart.",
+                "Pick one of 15 colour styles, one of the four optional character looks, or make your own. The style applies to every screen at once and is saved in the state file, so it comes back after a restart.",
             ))
             .child(
                 card()

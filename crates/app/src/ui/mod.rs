@@ -24,6 +24,7 @@ use gpui::prelude::*;
 use gpui::*;
 use noraway_core::crosshair::active_crosshair_config;
 use noraway_core::state::save_state;
+use noraway_core::theme::ThemeStyle;
 use noraway_core::types::*;
 
 use crate::runtime::{Command, Runtime, Shared};
@@ -112,6 +113,8 @@ impl ThemeColorSlot {
 
 pub struct NorawayApp {
     pub state: PersistedState,
+    /// User pictures for the character looks, loaded from the app data folder.
+    pub custom_art: std::collections::HashMap<&'static str, std::sync::Arc<Image>>,
     pub runtime: Runtime,
     pub shared: Shared,
     pub screen: Screen,
@@ -210,8 +213,10 @@ impl NorawayApp {
         let runtime = Runtime::start();
         let input_focus = cx.focus_handle();
         let session = noraway_core::session::SessionTracker::from_log(&state.session_log);
+        let custom_art = crate::character_art::load_all();
         let mut app = Self {
             state,
+            custom_art,
             runtime,
             shared: Shared::default(),
             screen: Screen::Crosshair,
@@ -429,6 +434,15 @@ impl NorawayApp {
     pub fn edit(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut PersistedState)) {
         f(&mut self.state);
         self.after_change(cx);
+    }
+
+    /// Image for a character look: the user's own picture when set,
+    /// otherwise the built-in art from the exe assets.
+    pub fn art_source(&self, style: ThemeStyle) -> ImageSource {
+        if let Some(image) = self.custom_art.get(style.id()) {
+            return image.clone().into();
+        }
+        SharedString::from(format!("characters/{}", style.character_art().unwrap_or(""))).into()
     }
 
     pub fn after_change(&mut self, cx: &mut Context<Self>) {

@@ -1,9 +1,9 @@
 //! UI colour styles and animation setting, shared by the PC build and the
 //! Android app. Every style has a full colour set (background, card, accent,
 //! accent 2, text, muted text, border, glow). The 15 normal styles come first,
-//! then two optional character looks (Midnight blade and Moonlight blade),
-//! and Custom is last: the user picks six colours and the rest is derived
-//! from them. The default style stays Dark.
+//! then four optional character looks (Midnight blade, Moonlight blade, Onyx
+//! blade and Pearl blade), and Custom is last: the user picks six colours and
+//! the rest is derived from them. The default style stays Dark.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -29,12 +29,14 @@ pub enum ThemeStyle {
     Miku,
     MidnightBlade,
     MoonlightBlade,
+    OnyxBlade,
+    PearlBlade,
     Custom,
 }
 
 impl ThemeStyle {
-    /// The 15 normal styles, the two optional character looks, then Custom.
-    pub const ALL: [ThemeStyle; 18] = [
+    /// The 15 normal styles, the four optional character looks, then Custom.
+    pub const ALL: [ThemeStyle; 20] = [
         ThemeStyle::Dark,
         ThemeStyle::Midnight,
         ThemeStyle::NeonPurple,
@@ -52,10 +54,12 @@ impl ThemeStyle {
         ThemeStyle::Miku,
         ThemeStyle::MidnightBlade,
         ThemeStyle::MoonlightBlade,
+        ThemeStyle::OnyxBlade,
+        ThemeStyle::PearlBlade,
         ThemeStyle::Custom,
     ];
 
-    pub const BUILT_IN: [ThemeStyle; 17] = [
+    pub const BUILT_IN: [ThemeStyle; 19] = [
         ThemeStyle::Dark,
         ThemeStyle::Midnight,
         ThemeStyle::NeonPurple,
@@ -73,6 +77,8 @@ impl ThemeStyle {
         ThemeStyle::Miku,
         ThemeStyle::MidnightBlade,
         ThemeStyle::MoonlightBlade,
+        ThemeStyle::OnyxBlade,
+        ThemeStyle::PearlBlade,
     ];
 
     /// Stable id, also used in the state file and on the phone.
@@ -95,6 +101,8 @@ impl ThemeStyle {
             ThemeStyle::Miku => "miku",
             ThemeStyle::MidnightBlade => "midnight-blade",
             ThemeStyle::MoonlightBlade => "moonlight-blade",
+            ThemeStyle::OnyxBlade => "onyx-blade",
+            ThemeStyle::PearlBlade => "pearl-blade",
             ThemeStyle::Custom => "custom",
         }
     }
@@ -118,6 +126,8 @@ impl ThemeStyle {
             ThemeStyle::Miku => "Miku teal pink",
             ThemeStyle::MidnightBlade => "Midnight blade",
             ThemeStyle::MoonlightBlade => "Moonlight blade",
+            ThemeStyle::OnyxBlade => "Onyx blade",
+            ThemeStyle::PearlBlade => "Pearl blade",
             ThemeStyle::Custom => "Custom",
         }
     }
@@ -126,11 +136,17 @@ impl ThemeStyle {
         ThemeStyle::ALL.into_iter().find(|s| s.id() == id)
     }
 
-    /// True for the two optional character looks: Midnight blade (dark) and
-    /// Moonlight blade (light). They work like every other style; on top of
-    /// the colours they add character art to the welcome screen.
+    /// True for the four optional character looks: Midnight blade, Moonlight
+    /// blade, Onyx blade and Pearl blade. They work like every other style; on
+    /// top of the colours they add character art to the welcome screen.
     pub fn is_character_look(self) -> bool {
-        matches!(self, ThemeStyle::MidnightBlade | ThemeStyle::MoonlightBlade)
+        matches!(
+            self,
+            ThemeStyle::MidnightBlade
+                | ThemeStyle::MoonlightBlade
+                | ThemeStyle::OnyxBlade
+                | ThemeStyle::PearlBlade
+        )
     }
 
     /// Art file name of a character look (without folder). The PC build uses
@@ -139,6 +155,8 @@ impl ThemeStyle {
         match self {
             ThemeStyle::MidnightBlade => Some("midnight-blade.webp"),
             ThemeStyle::MoonlightBlade => Some("moonlight-blade.webp"),
+            ThemeStyle::OnyxBlade => Some("onyx-blade.webp"),
+            ThemeStyle::PearlBlade => Some("pearl-blade.webp"),
             _ => None,
         }
     }
@@ -148,6 +166,8 @@ impl ThemeStyle {
         match self {
             ThemeStyle::MidnightBlade => "White bob, black blindfold, black dress, katana",
             ThemeStyle::MoonlightBlade => "White hair, white dress, lace boots, white katana",
+            ThemeStyle::OnyxBlade => "Black dress, blindfold, katana, dark studio",
+            ThemeStyle::PearlBlade => "White lace dress, white hair, white katana",
             ThemeStyle::Dark => "The default Noraway look",
             _ => "",
         }
@@ -175,6 +195,10 @@ impl ThemeStyle {
             ThemeStyle::MidnightBlade => ThemeColors { bg: "#0b0b0e".into(), card: "#16161b".into(), accent: "#d8b25a".into(), accent2: "#c8323c".into(), text: "#f4f2ee".into(), muted: "#9c9aa4".into(), border: "#2d2d36".into(), glow: "#d8b25a".into() },
             // Optional character look: white and soft silver with a faint pink accent.
             ThemeStyle::MoonlightBlade => ThemeColors { bg: "#f5f3f6".into(), card: "#ffffff".into(), accent: "#8a93a6".into(), accent2: "#eaa2ba".into(), text: "#22222a".into(), muted: "#6b6c78".into(), border: "#dcd9e2".into(), glow: "#eaa2ba".into() },
+            // Photo character look: near-black with silver and violet accents.
+            ThemeStyle::OnyxBlade => ThemeColors { bg: "#08080a".into(), card: "#141417".into(), accent: "#e2e2e8".into(), accent2: "#9b8cff".into(), text: "#f5f5f7".into(), muted: "#9b9ba4".into(), border: "#2b2b32".into(), glow: "#e2e2e8".into() },
+            // Photo character look: warm off-white with taupe and blush accents.
+            ThemeStyle::PearlBlade => ThemeColors { bg: "#f4f1ee".into(), card: "#fffdfb".into(), accent: "#8f7a6a".into(), accent2: "#d9b8a8".into(), text: "#231f1d".into(), muted: "#756c67".into(), border: "#e2d9d2".into(), glow: "#d9b8a8".into() },
             ThemeStyle::Custom => CustomColors::default().colors(),
         }
     }
@@ -382,6 +406,7 @@ pub fn styles_json() -> Value {
                 "name": s.name(),
                 "character": s.is_character_look(),
                 "art": s.character_art(),
+                "caption": s.look_caption(),
                 "colors": c,
             })
         })
@@ -397,16 +422,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn there_are_fifteen_styles_two_character_looks_and_custom() {
-        assert_eq!(ThemeStyle::BUILT_IN.len(), 17);
-        assert_eq!(ThemeStyle::ALL.len(), 18);
+    fn there_are_fifteen_styles_four_character_looks_and_custom() {
+        assert_eq!(ThemeStyle::BUILT_IN.len(), 19);
+        assert_eq!(ThemeStyle::ALL.len(), 20);
         assert_eq!(ThemeStyle::ALL[15], ThemeStyle::MidnightBlade);
         assert_eq!(ThemeStyle::ALL[16], ThemeStyle::MoonlightBlade);
-        assert_eq!(ThemeStyle::ALL[17], ThemeStyle::Custom);
+        assert_eq!(ThemeStyle::ALL[17], ThemeStyle::OnyxBlade);
+        assert_eq!(ThemeStyle::ALL[18], ThemeStyle::PearlBlade);
+        assert_eq!(ThemeStyle::ALL[19], ThemeStyle::Custom);
         let mut ids: Vec<&str> = ThemeStyle::ALL.iter().map(|s| s.id()).collect();
         ids.sort();
         ids.dedup();
-        assert_eq!(ids.len(), 18);
+        assert_eq!(ids.len(), 20);
         for s in ThemeStyle::ALL {
             assert!(!s.name().is_empty());
         }
@@ -418,7 +445,7 @@ mod tests {
         assert_eq!(ThemeState::default().style, ThemeStyle::Dark);
         assert!(!ThemeStyle::Dark.is_character_look());
         let looks: Vec<ThemeStyle> = ThemeStyle::ALL.into_iter().filter(|s| s.is_character_look()).collect();
-        assert_eq!(looks, vec![ThemeStyle::MidnightBlade, ThemeStyle::MoonlightBlade]);
+        assert_eq!(looks, vec![ThemeStyle::MidnightBlade, ThemeStyle::MoonlightBlade, ThemeStyle::OnyxBlade, ThemeStyle::PearlBlade]);
         for s in ThemeStyle::ALL {
             if s.is_character_look() {
                 let art = s.character_art().expect("character look needs art");
@@ -440,6 +467,11 @@ mod tests {
         assert_eq!(light.card, "#ffffff");
         assert_eq!(light.accent, "#8a93a6");
         assert_eq!(light.accent2, "#eaa2ba");
+        // New photo looks keep their own names and art files.
+        assert_eq!(ThemeStyle::OnyxBlade.character_art(), Some("onyx-blade.webp"));
+        assert_eq!(ThemeStyle::PearlBlade.character_art(), Some("pearl-blade.webp"));
+        assert_eq!(ThemeStyle::OnyxBlade.built_in_colors().bg, "#08080a");
+        assert_eq!(ThemeStyle::PearlBlade.built_in_colors().card, "#fffdfb");
     }
 
     #[test]
@@ -554,7 +586,7 @@ mod tests {
     #[test]
     fn styles_json_lists_all_styles() {
         let v = styles_json();
-        assert_eq!(v["all"].as_array().unwrap().len(), 18);
+        assert_eq!(v["all"].as_array().unwrap().len(), 20);
         assert_eq!(v["all"][0]["id"], "dark");
         assert_eq!(v["all"][0]["character"], false);
         assert_eq!(v["all"][15]["id"], "midnight-blade");
@@ -563,7 +595,13 @@ mod tests {
         assert_eq!(v["all"][16]["id"], "moonlight-blade");
         assert_eq!(v["all"][16]["character"], true);
         assert_eq!(v["all"][16]["art"], "moonlight-blade.webp");
-        assert_eq!(v["all"][17]["id"], "custom");
-        assert_eq!(v["all"][17]["character"], false);
+        assert_eq!(v["all"][17]["id"], "onyx-blade");
+        assert_eq!(v["all"][17]["character"], true);
+        assert_eq!(v["all"][17]["art"], "onyx-blade.webp");
+        assert_eq!(v["all"][18]["id"], "pearl-blade");
+        assert_eq!(v["all"][18]["character"], true);
+        assert_eq!(v["all"][18]["art"], "pearl-blade.webp");
+        assert_eq!(v["all"][19]["id"], "custom");
+        assert_eq!(v["all"][19]["character"], false);
     }
 }

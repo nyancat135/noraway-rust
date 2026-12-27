@@ -219,16 +219,16 @@ impl NorawayApp {
 }
 
 impl NorawayApp {
-    /// Soft character art background for the two optional character looks
-    /// (Midnight blade and Moonlight blade). It sits behind every screen, right
+    /// Soft character art background for the optional character looks. The
+    /// user's own picture is used when set. It sits behind every screen, right
     /// aligned and faded into the look's colours with a faint overlay, so the
     /// cards and text stay readable. Every other style draws nothing.
     fn character_background(&self) -> AnyElement {
         let style = self.state.theme.style;
-        let Some(art) = style.character_art() else {
+        if style.character_art().is_none() {
             return div().into_any_element();
-        };
-        let path = SharedString::from(format!("characters/{art}"));
+        }
+        let picture = self.art_source(style);
         // 0x0d0d0f is the default background value: `c()` and `ca()` map it to
         // the active look's own background colour, so the fade matches the look.
         div()
@@ -239,7 +239,7 @@ impl NorawayApp {
             .w(relative(0.42))
             .overflow_hidden()
             .child(
-                img(path)
+                img(picture)
                     .absolute()
                     .top(px(0.0))
                     .left(px(0.0))

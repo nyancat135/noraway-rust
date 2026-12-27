@@ -15,7 +15,7 @@
   var PREVIEW_MODES = [['game', 'Game scene'], ['dark', 'Dark'], ['bright', 'Bright']];
   var NAME_MAX = 15;
 
-  // UI colour styles: the same 15 built-in styles as the PC build, plus Custom.
+  // UI colour styles: the same 15 built-in styles and four character looks as the PC build, plus Custom.
   // The list comes from the Rust core (data.js); the fallback keeps the page usable alone.
   var THEME_FALLBACK = {
     all: [
@@ -150,6 +150,7 @@
   var themeColors = __theme.themeColors || function () { return THEMES[0].colors; };
   var reducedMotion = __theme.reducedMotion || function () { return false; };
   var animationsOn = __theme.animationsOn || function () { return true; };
+  var lookArtFor = __theme.lookArtFor || function () { return ''; };
   var applyTheme = __theme.applyTheme || function () {};
 
   // ---------- small helpers ----------
@@ -490,7 +491,22 @@
     : {};
   var initWelcome = __welcome.initWelcome || function () {};
   var showWelcome = __welcome.showWelcome || function () {};
+  var syncWelcomeArt = __welcome.syncWelcomeArt || function () {};
   var renderSettings = __welcome.renderSettings || function () {};
+  // The native file picker copied a chosen picture (or failed). Refresh every
+  // place that uses the look art: background, welcome art and Settings.
+  window.onNativeCharacterArt = function (look, url, error) {
+    if (error === 'cancel') return;
+    if (error) { toast(error); return; }
+    var name = look;
+    for (var i = 0; i < THEMES.length; i++) {
+      if (THEMES[i].id === look) { name = THEMES[i].name; break; }
+    }
+    applyTheme();
+    syncWelcomeArt();
+    if (tab === 'settings') renderSettings();
+    toast('Picture saved for ' + name + '.');
+  };
   var __misc = (typeof window.NORAWAY_MISC_SRC === 'function')
     ? eval('(' + window.NORAWAY_MISC_SRC.toString() + ')')()
     : {};
