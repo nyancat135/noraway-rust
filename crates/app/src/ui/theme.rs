@@ -45,6 +45,8 @@ struct Resolved {
     ink: u32,
     accent_hi: u32,
     hover: u32,
+    /// 0.0 = solid panels (default), 1.0 = panels let the art show through.
+    see_through: f32,
 }
 
 impl Resolved {
@@ -74,7 +76,27 @@ impl Resolved {
             ink: u(&ink_for(&c.accent)),
             accent_hi: u(&accent_hi),
             hover: u(&mix(&c.card, &c.text, 0.09)),
+            see_through: t.see_through.clamp(0.0, 1.0),
         }
+    }
+}
+
+/// Alpha for a panel surface (cards, nested boxes, bars). Text colours always
+/// stay at full opacity. At 100% a soft tint stays behind the text so labels
+/// and controls stay readable over the character art.
+fn panel_alpha(r: &Resolved, hex: u32) -> f32 {
+    let t = r.see_through.clamp(0.0, 1.0);
+    if t <= 0.0 {
+        return 1.0;
+    }
+    match hex {
+        // Card surface.
+        0x17181b => 1.0 - 0.82 * t,
+        // Nested cards, chips and tiles.
+        0x1d1e22 | 0x1e1f24 | 0x1b1c20 | 0x1c1d21 | 0x22242b => 1.0 - 0.76 * t,
+        // Inset boxes, inputs and table rows.
+        0x111214 => 1.0 - 0.74 * t,
+        _ => 1.0,
     }
 }
 
@@ -119,10 +141,16 @@ fn map_hex(r: &Resolved, hex: u32) -> u32 {
     }
 }
 
-/// Opaque colour for a default-palette value, following the active style.
+/// Colour for a default-palette value, following the active style. Panel
+/// surfaces follow the background see-through slider; text keeps full opacity.
 pub fn c(hex: u32) -> Hsla {
-    let mapped = active().read().map(|r| map_hex(&r, hex)).unwrap_or(hex);
-    rgb(mapped).into()
+    let (mapped, alpha) = match active().read() {
+        Ok(r) => (map_hex(&r, hex), panel_alpha(&r, hex)),
+        Err(_) => (hex, 1.0),
+    };
+    let mut h: Hsla = rgb(mapped).into();
+    h.a = alpha;
+    h
 }
 
 /// Same colour with an alpha value (0.0 .. 1.0).

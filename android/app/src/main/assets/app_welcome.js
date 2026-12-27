@@ -216,6 +216,7 @@ window.NORAWAY_WELCOME_SRC = function () {
       if (tab !== 'settings') return;
       var s = Number(state.phone.uiScale) || 1;
       var anim = state.theme.animations !== false;
+      var seePct = Math.round(clampSeeThrough(state.theme.seeThrough) * 100);
       view.innerHTML =
         '<div class="card">' +
           '<div class="card-h"><h2>Your name</h2><span class="badge">Saved on phone</span></div>' +
@@ -230,6 +231,9 @@ window.NORAWAY_WELCOME_SRC = function () {
           '<p>Pick a style. All 15 colour styles, the two optional character looks and the custom one change every tab, card, button and badge at once. The two character looks also draw their art as a soft background on every screen, plus the welcome and Hello screen. The style is saved and comes back after a restart.</p>' +
           '<div class="theme-grid" id="themeGrid">' + themeGridHtml() + '</div>' +
           customPickerHtml() +
+          '<div class="slider-row"><div class="lab"><span>Background see-through</span><b id="valSeeThrough">' + seePct + '%</b></div>' +
+          '<input id="seeThrough" type="range" min="0" max="100" step="1" value="' + seePct + '" aria-label="Background see-through"></div>' +
+          '<p class="small">0% keeps cards, panels and bars solid, as today. Higher values let the character art show through them on every screen. Text stays solid, and a soft tint stays behind it so labels and controls stay easy to read.</p>' +
         '</div>' +
         '<div class="card">' +
           '<div class="card-h"><h2>Animations</h2><span class="badge">' + (anim ? 'On' : 'Off') + '</span></div>' +
@@ -319,6 +323,14 @@ window.NORAWAY_WELCOME_SRC = function () {
         save();
         renderSettings();
         toast(state.theme.animations ? 'UI animations are on.' : 'UI animations are off.');
+      });
+      var seeSlider = document.getElementById('seeThrough');
+      if (seeSlider) seeSlider.addEventListener('input', function () {
+        state.theme.seeThrough = clampSeeThrough(Number(seeSlider.value) / 100);
+        var seeLab = document.getElementById('valSeeThrough');
+        if (seeLab) seeLab.textContent = Math.round(state.theme.seeThrough * 100) + '%';
+        applyTheme();
+        save();
       });
       var sc = document.getElementById('uiScale');
       sc.addEventListener('input', function () {

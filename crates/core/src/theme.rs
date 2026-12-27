@@ -249,13 +249,17 @@ impl CustomColors {
     }
 }
 
-/// The saved UI style: chosen style, the custom colours and the animation switch.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// The saved UI style: chosen style, the custom colours, the animation switch
+/// and the background see-through amount.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ThemeState {
     pub style: ThemeStyle,
     pub custom: CustomColors,
     pub animations: bool,
+    /// Panel see-through, 0.0 (solid panels, the default look) to 1.0 (panels
+    /// let the character art show through). Text always stays solid.
+    pub see_through: f32,
 }
 
 impl Default for ThemeState {
@@ -264,6 +268,7 @@ impl Default for ThemeState {
             style: ThemeStyle::Dark,
             custom: CustomColors::default(),
             animations: true,
+            see_through: 0.0,
         }
     }
 }
@@ -356,6 +361,11 @@ pub fn normalize_theme(v: Option<&Value>) -> ThemeState {
     }
     if let Some(a) = obj.get("animations").and_then(Value::as_bool) {
         t.animations = a;
+    }
+    if let Some(v) = obj.get("seeThrough").and_then(Value::as_f64) {
+        if v.is_finite() {
+            t.see_through = ((v as f32).clamp(0.0, 1.0) * 100.0).round() / 100.0;
+        }
     }
     t
 }
@@ -472,6 +482,7 @@ mod tests {
                 border: "#405060".into(),
             },
             animations: false,
+            see_through: 0.0,
         };
         let c = t.colors();
         assert_eq!(c.bg, "#102030");
@@ -506,6 +517,31 @@ mod tests {
         assert_eq!(t2.style, ThemeStyle::Dark);
         assert!(t2.animations);
         assert_eq!(normalize_theme(None), ThemeState::default());
+    }
+
+    #[test]
+    fn see_through_defaults_to_zero_and_clamps() {
+        let d = ThemeState::default();
+        assert_eq!(d.see_through, 0.0);
+        // Old saved files without the field keep solid panels.
+        let old = normalize_theme(Some(&json!({ "style": "midnight-blade", "animations": true })));
+        assert_eq!(old.style, ThemeStyle::MidnightBlade);
+        assert_eq!(old.see_through, 0.0);
+        let half = normalize_theme(Some(&json!({ "style": "midnight-blade", "seeThrough": 0.55 })));
+        assert_eq!(half.see_through, 0.55);
+        let high = normalize_theme(Some(&json!({ "seeThrough": 5 })));
+        assert_eq!(high.see_through, 1.0);
+        let low = normalize_theme(Some(&json!({ "seeThrough": -2 })));
+        assert_eq!(low.see_through, 0.0);
+        let nan = normalize_theme(Some(&json!({ "seeThrough": "lots" })));
+        assert_eq!(nan.see_through, 0.0);
+        // The value is saved and loaded with the theme.
+        let mut saved = ThemeState::default();
+        saved.see_through = 0.4;
+        let text = serde_json::to_string(&saved).unwrap();
+        assert!(text.contains("\"seeThrough\":0.4"), "{text}");
+        let back: ThemeState = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.see_through, 0.4);
     }
 
     #[test]

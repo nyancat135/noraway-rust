@@ -48,6 +48,7 @@ pub enum SliderId {
     DotOpacity,
     Rotation,
     Scale,
+    SeeThrough,
 }
 
 impl NorawayApp {
@@ -279,13 +280,16 @@ impl NorawayApp {
             SliderId::DotOpacity => (cfg.dot_opacity * 100.0, 0.0, 100.0),
             SliderId::Rotation => (cfg.rotation, 0.0, 360.0),
             SliderId::Scale => (cfg.scale, 0.5, 3.0),
+            SliderId::SeeThrough => (self.state.theme.see_through * 100.0, 0.0, 100.0),
         }
     }
 
     pub fn slider_label(&self, id: SliderId) -> String {
         let (value, _, _) = self.slider_range(id);
         match id {
-            SliderId::Opacity | SliderId::OutlineOpacity | SliderId::DotOpacity => format!("{}%", value.round() as i64),
+            SliderId::Opacity | SliderId::OutlineOpacity | SliderId::DotOpacity | SliderId::SeeThrough => {
+                format!("{}%", value.round() as i64)
+            }
             SliderId::Rotation => format!("{}°", value.round() as i64),
             SliderId::Scale => format!("{:.2}×", value),
             _ => format!("{} px", fmt_num(value)),
@@ -303,10 +307,16 @@ impl NorawayApp {
                 let v = match id {
                     SliderId::DotSize => (raw * 2.0).round() / 2.0,
                     SliderId::Thickness | SliderId::Gap | SliderId::OutlineThickness => (raw * 2.0).round() / 2.0,
-                    SliderId::Opacity | SliderId::OutlineOpacity | SliderId::DotOpacity => raw.round() / 100.0,
+                    SliderId::Opacity | SliderId::OutlineOpacity | SliderId::DotOpacity | SliderId::SeeThrough => {
+                        raw.round() / 100.0
+                    }
                     SliderId::Rotation | SliderId::ArmTop | SliderId::ArmBottom | SliderId::ArmLeft | SliderId::ArmRight => raw.round(),
                     SliderId::Scale => (raw * 20.0).round() / 20.0,
                 };
+                if id == SliderId::SeeThrough {
+                    self.edit(cx, |s| s.theme.see_through = v);
+                    return;
+                }
                 self.edit_custom(cx, |cfg| match id {
                     SliderId::DotSize => cfg.dot_size = v,
                     SliderId::ArmTop => cfg.arm_top = v,
@@ -321,6 +331,7 @@ impl NorawayApp {
                     SliderId::DotOpacity => cfg.dot_opacity = v,
                     SliderId::Rotation => cfg.rotation = v,
                     SliderId::Scale => cfg.scale = v,
+                    SliderId::SeeThrough => {}
                 });
             }
         }
