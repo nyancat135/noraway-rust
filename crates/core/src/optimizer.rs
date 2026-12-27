@@ -8,6 +8,13 @@
 //! config or registry key is changed, and the game process is never injected,
 //! hooked or opened for memory access.
 //!
+//! Every optimizer switch starts off and nothing is applied on its own. When a
+//! game starts and the app sees it running, the app asks "Do you want to
+//! optimize <game>?". Only Yes turns the optimizer switches for that game on;
+//! No changes nothing and the question is not asked again for that running
+//! session. `AskState` and `switch_all_optimizers_off` hold that logic here so
+//! it can be unit tested on any system.
+//!
 //! This module is pure data and decisions. The Windows calls live in the app
 //! crate, and the game catalog and process matching live in `games`.
 
@@ -15,7 +22,7 @@ use serde_json::Value;
 
 use crate::types::{
     GameOptimizerSettings, HelperApp, HelperGroup, OptimizerActionItem, OptimizerGame, OptimizerPendingRestore,
-    OptimizerPhase, OptimizerPowerPlanStatus, OptimizerPriority, OptimizerStatus,
+    OptimizerPhase, OptimizerPowerPlanStatus, OptimizerPriority, OptimizerStatus, PersistedState,
 };
 
 pub use crate::games::{ProcessEntry, match_game_process, match_rule_process};
@@ -301,7 +308,7 @@ fn as_obj(raw: &Value) -> Option<&serde_json::Map<String, Value>> {
 }
 
 /// Clean one game's saved optimizer settings. Missing fields take the default
-/// (optimizer on, High priority, I/O and memory on, lower Noraway on).
+/// (optimizer off, High priority, I/O and memory on, lower Noraway on).
 pub fn normalize_optimizer_settings(raw: Option<&Value>) -> GameOptimizerSettings {
     let base = GameOptimizerSettings::default();
     let Some(r) = raw.and_then(as_obj) else {
@@ -403,6 +410,69 @@ pub fn pending_restore_matches(record: &OptimizerPendingRestore, processes: &[Pr
     processes.iter().any(|p| {
         p.pid == record.pid && p.name.trim().to_lowercase() == record.name.trim().to_lowercase()
     })
+}
+
+// ---------- ask before optimizing ----------
+
+/// The question shown when a game starts and Noraway sees it running.
+pub fn ask_question(game_name: &str) -> String {
+    format!("Do you want to optimize {game_name}?")
+}
+
+/// Remembers which running games the user already answered (Yes or No) for
+/// this running session, so the app asks once per game start. An answer is
+/// forgotten as soon as the game stops running, so the next launch asks again.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AskState {
+    answered: Vec<String>,
+}
+
+impl AskState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Drop answers for games that are no longer running. Returns true when
+    /// anything was dropped.
+    pub fn sync(&mut self, running: &[String]) -> bool {
+        let before = self.answered.len();
+        self.answered.retain(|key| running.iter().any(|r| r == key));
+        self.answered.len() != before
+    }
+
+    /// The first running game with no answer yet for this session.
+    pub fn pending<'a>(&self, running: &'a [String]) -> Option<&'a str> {
+        running
+            .iter()
+            .find(|key| !self.answered.iter().any(|a| a == *key))
+            .map(String::as_str)
+    }
+
+    /// Remember the answer for one game (Yes or No) for this running session.
+    pub fn answer(&mut self, key: &str) {
+        if !self.answered.iter().any(|a| a == key) {
+            self.answered.push(key.to_string());
+        }
+    }
+
+    pub fn is_answered(&self, key: &str) -> bool {
+        self.answered.iter().any(|a| a == key)
+    }
+}
+
+/// Turn every optimizer switch off. Called when the app starts and after an
+/// automatic game profile loads: every switch starts off and nothing is applied
+/// on its own. The saved priority and extra-switch choices stay as they are.
+/// Returns true when a switch was on and is now off.
+pub fn switch_all_optimizers_off(state: &mut PersistedState) -> bool {
+    let mut changed = false;
+    for g in state.optimizer_games.values_mut() {
+        if g.enabled {
+            g.enabled = false;
+            changed = true;
+        }
+    }
+    changed
 }
 
 // ---------- status model for the UI ----------
@@ -546,7 +616,7 @@ pub fn build_optimizer_status(i: OptimizerStatusInput) -> OptimizerStatus {
     let mut note = i.note.clone().unwrap_or_default();
     if note.is_empty() {
         if !i.settings.enabled {
-            note = "Off. Noraway watches nothing and changes no priority.".to_string();
+            note = "Off. Nothing is changed until a game starts and you press Yes.".to_string();
         } else if i.phase == OptimizerPhase::Watching {
             note = format!("Watching for {label}. Nothing is changed until the game starts.");
         } else if active {
@@ -695,10 +765,10 @@ mod tests {
     }
 
     #[test]
-    fn settings_default_to_on_and_normalize() {
-        // No saved settings: optimized while the game runs.
+    fn settings_default_to_off_and_normalize() {
+        // No saved settings: every switch starts off, so nothing is applied on its own.
         let base = normalize_optimizer_settings(None);
-        assert!(base.enabled);
+        assert!(!base.enabled);
         assert_eq!(base.priority, OptimizerPriority::High);
         assert!(base.io_memory);
         assert!(base.lower_noraway);
@@ -712,18 +782,18 @@ mod tests {
         assert!(!base.net_disable_llmnr);
 
         let raw = serde_json::json!({
-            "enabled": false, "priority": "above-normal", "ioMemory": false, "lowerNoraway": false, "powerPlan": true
+            "enabled": true, "priority": "above-normal", "ioMemory": false, "lowerNoraway": false, "powerPlan": true
         });
         let g = normalize_optimizer_settings(Some(&raw));
-        assert!(!g.enabled);
+        assert!(g.enabled);
         assert_eq!(g.priority, OptimizerPriority::AboveNormal);
         assert!(!g.io_memory);
         assert!(!g.lower_noraway);
         assert!(g.power_plan);
-        // Bad priority text falls back to High.
+        // Bad priority text falls back to High; a missing switch to off.
         let bad = normalize_optimizer_settings(Some(&serde_json::json!({ "priority": "realtime" })));
         assert_eq!(bad.priority, OptimizerPriority::High);
-        assert!(bad.enabled);
+        assert!(!bad.enabled);
 
         let pending = serde_json::json!({
             "game": "rocket-league", "pid": 4242, "name": "RocketLeague.exe", "originalClass": 32,
@@ -763,7 +833,7 @@ mod tests {
         assert_eq!(off.phase, OptimizerPhase::Off);
         assert_eq!(off.game_key, "fortnite");
         assert_eq!(off.game_name, "Fortnite");
-        assert_eq!(off.note, "Off. Noraway watches nothing and changes no priority.");
+        assert_eq!(off.note, "Off. Nothing is changed until a game starts and you press Yes.");
         assert!(off.power_plan.is_some());
         assert!(off.power_plan.as_ref().unwrap().current == "Off");
 
@@ -801,6 +871,47 @@ mod tests {
         assert_eq!(with_plan.actions.len(), 7);
         assert!(with_plan.actions.iter().any(|a| a.label.contains("power plan")));
         assert_eq!(phase_label(&with_plan), "Watching for Roblox");
+    }
+
+    #[test]
+    fn asks_before_optimizing_once_per_running_session() {
+        let running: Vec<String> = vec!["fortnite".into(), "roblox".into()];
+        let mut ask = AskState::new();
+        assert_eq!(ask_question("Fortnite"), "Do you want to optimize Fortnite?");
+        assert_eq!(ask.pending(&running), Some("fortnite"));
+        ask.answer("fortnite");
+        assert!(ask.is_answered("fortnite"));
+        assert_eq!(ask.pending(&running), Some("roblox"));
+        ask.answer("roblox");
+        assert_eq!(ask.pending(&running), None);
+        // Fortnite closes: nothing is asked for the game still running, and the
+        // next Fortnite launch asks again.
+        assert!(ask.sync(&["roblox".to_string()]));
+        assert!(!ask.is_answered("fortnite"));
+        assert!(ask.is_answered("roblox"));
+        assert_eq!(ask.pending(&running[..1]), Some("fortnite"));
+        // Nothing running: nothing to ask.
+        assert!(ask.sync(&[]));
+        assert_eq!(ask.pending(&[]), None);
+        assert!(!ask.sync(&[]));
+    }
+
+    #[test]
+    fn all_switches_start_off_and_saved_choices_stay() {
+        use crate::defaults::create_default_state;
+        let mut state = create_default_state();
+        let mut on = GameOptimizerSettings::default();
+        assert!(!on.enabled);
+        on.enabled = true;
+        on.power_plan = true;
+        on.priority = OptimizerPriority::AboveNormal;
+        state.set_optimizer_for("fortnite", on);
+        assert!(switch_all_optimizers_off(&mut state));
+        let g = state.optimizer_for("fortnite");
+        assert!(!g.enabled);
+        assert!(g.power_plan);
+        assert_eq!(g.priority, OptimizerPriority::AboveNormal);
+        assert!(!switch_all_optimizers_off(&mut state));
     }
 
     #[test]

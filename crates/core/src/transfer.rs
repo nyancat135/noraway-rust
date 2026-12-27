@@ -131,7 +131,9 @@ mod tests {
         rocket.power_plan = true;
         source.set_optimizer_for("rocket-league", rocket);
         source.set_optimizer_for("roblox", crate::types::GameOptimizerSettings::off());
-        source.set_optimizer_for("minecraft", crate::types::GameOptimizerSettings::default());
+        let mut minecraft = crate::types::GameOptimizerSettings::default();
+        minecraft.enabled = true;
+        source.set_optimizer_for("minecraft", minecraft);
         source.set_optimizer_for("my-indie-game", crate::types::GameOptimizerSettings::off());
         source.manual_games.push(crate::games::ManualGame {
             key: "my-indie-game".to_string(),
@@ -309,8 +311,8 @@ mod tests {
         assert!(state.optimizer_for("rocket-league").power_plan);
         assert!(!state.optimizer_for("valorant").enabled);
         assert_eq!(state.optimizer_for("valorant").priority, crate::types::OptimizerPriority::AboveNormal);
-        // A game that was not in the backup keeps the default (on).
-        assert!(state.optimizer_for("cs2").enabled);
+        // A game that was not in the backup keeps the default (off).
+        assert!(!state.optimizer_for("cs2").enabled);
     }
 
     #[test]

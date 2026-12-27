@@ -50,6 +50,45 @@ const ROCKET_LEAGUE_TIPS: [(&str, &str); 7] = [
 ];
 
 impl NorawayApp {
+    /// Remember answers for running games and ask once per game start. An
+    /// answer is kept only while that game runs, so the next launch asks again.
+    pub fn poll_optimizer_ask(&mut self, cx: &mut Context<Self>) {
+        let running = self.shared.running_games.clone();
+        let mut changed = self.optimizer_ask.sync(&running);
+        for key in &running {
+            // A switch the user turned on by hand needs no question.
+            if !self.optimizer_ask.is_answered(key) && self.state.optimizer_for(key).enabled {
+                self.optimizer_ask.answer(key);
+                changed = true;
+            }
+        }
+        if changed {
+            cx.notify();
+        }
+    }
+
+    /// Answer the question "Do you want to optimize <game>?". Yes turns the
+    /// optimizer switches for that game on; No changes nothing and the
+    /// question is not asked again for this running session.
+    pub fn answer_optimizer_ask(&mut self, cx: &mut Context<Self>, key: &str, yes: bool) {
+        self.optimizer_ask.answer(key);
+        let name = self.game_name(key);
+        if yes {
+            let key = key.to_string();
+            self.update_optimizer(cx, &key, |g| g.enabled = true);
+            self.toast(
+                cx,
+                format!("Yes: {name} optimizer is on. Noraway optimizes {name} while it runs and puts every value back when it closes."),
+            );
+        } else {
+            cx.notify();
+            self.toast(
+                cx,
+                format!("No changes made. Noraway will not ask again for {name} this session."),
+            );
+        }
+    }
+
     pub(super) fn update_optimizer(&mut self, cx: &mut Context<Self>, game: &str, f: impl FnOnce(&mut GameOptimizerSettings)) {
         let key = game.to_string();
         self.edit(cx, |s| {
@@ -218,7 +257,7 @@ impl NorawayApp {
                 this.toast(
                     cx,
                     if on {
-                        format!("{toggle_name} optimizer is on. Noraway watches for {toggle_name} now.")
+                        format!("{toggle_name} optimizer is on. Noraway optimizes {toggle_name} while it runs.")
                     } else {
                         format!("{toggle_name} optimizer is off. Any change made for {toggle_name} is put back.")
                     },
@@ -279,7 +318,7 @@ impl NorawayApp {
         let summary = if installed.is_empty() {
             String::new()
         } else {
-            format!("{on_count} of {} installed games are optimized.", installed.len())
+            format!("{on_count} of {} installed games have the optimizer on.", installed.len())
         };
         let mut body = card()
             .child(
@@ -307,7 +346,7 @@ impl NorawayApp {
                     .text_color(c(MUTED))
                     .line_height(px(17.0))
                     .child(
-                        "Noraway reads your Steam and Epic game lists and a few common game folders (names and folders only, read-only), then matches them with the built-in list. Every game is optimized by default; turn any game off here or in the list below. No game file is changed.",
+                        "Noraway reads your Steam and Epic game lists and a few common game folders (names and folders only, read-only), then matches them with the built-in list. Every optimizer switch starts off: when a game starts Noraway asks “Do you want to optimize <game>?” and changes nothing until you press Yes. You can also turn a game's optimizer on here or in the list below. No game file is changed.",
                     ),
             );
         if !summary.is_empty() {
@@ -387,7 +426,7 @@ impl NorawayApp {
         };
 
         let lede = format!(
-            "While {label} runs, Noraway raises the priority of the {label} game process so Windows gives it CPU time first, and lowers its own priority so it takes no CPU from the game. You can also turn on: suspend helper apps (Explorer, browsers, launchers), one safe memory trim, the Windows High performance power plan, and separate network latency tweaks. Every extra switch starts off. Noraway finds the game by process name (and folder for shared names) only. It puts every value back when the game closes, when the switch goes off, when you press Restore everything, or when Noraway closes."
+            "While {label} runs and its optimizer is on, Noraway raises the priority of the {label} game process so Windows gives it CPU time first, and lowers its own priority so it takes no CPU from the game. Every optimizer switch starts off: when {label} starts and Noraway sees it, the app shows the game at the top of this tab and asks “Do you want to optimize {label}?”. Nothing changes until you press Yes. You can also turn on: suspend helper apps (Explorer, browsers, launchers), one safe memory trim, the Windows High performance power plan, and separate network latency tweaks. Every extra switch starts off. Noraway finds the game by process name (and folder for shared names) only. It puts every value back when the game closes, when the switch goes off, when you press Restore everything, or when Noraway closes."
         );
 
         let toggle_key = key.clone();
@@ -395,7 +434,7 @@ impl NorawayApp {
         let enabled_toggle = toggle(
             format!("opt-enable-{id}"),
             format!("Optimize while {label} runs"),
-            Some(format!("Automatic: starts when {label} starts, stops when {label} closes.").into()),
+            Some(format!("On: Noraway optimizes {label} while it runs (you turned this switch on). Off: nothing happens; when {label} starts and Noraway sees it, the app asks first. Every switch starts off.").into()),
             settings.enabled,
         )
         .on_click(cx.listener(move |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
@@ -406,7 +445,7 @@ impl NorawayApp {
             this.toast(
                 cx,
                 if on {
-                    format!("{label} optimizer is on. Noraway watches for {label} now.")
+                    format!("{label} optimizer is on. Noraway optimizes {label} while it runs and puts every value back when it closes.")
                 } else {
                     format!("{label} optimizer is off. Any change made for {label} is put back.")
                 },
@@ -729,6 +768,7 @@ impl NorawayApp {
             }
         }
 
+        let running_card = self.running_now_banner(cx);
         let active_card = self.active_now_card(cx);
         let installed_card = self.installed_card(cx);
         let list_card = self.game_list_card(cx);
@@ -759,6 +799,7 @@ impl NorawayApp {
             .flex_1()
             .min_w(px(0.0))
             .gap(px(16.0))
+            .child(running_card)
             .child(active_card)
             .child(installed_card)
             .child(list_card)
@@ -805,10 +846,13 @@ impl NorawayApp {
                 .flex()
                 .flex_col()
                 .gap(px(9.0))
-                .child(step("Game starts:", "Noraway finds the game process by its exe name (and folder for shared names) within about 0.1 s and raises its priority. It also does what the other switches ask: suspends the ticked helper apps, trims unused memory once, switches the power plan, and applies the network tweaks. A small status appears here and on the chip.", if any_active { GOOD } else { DIM }))
+                .child(step("Game starts:", "Noraway finds the game process by its exe name (and folder for shared names) within about 0.1 s and shows it at the top of this tab and at the top of the window, with its cover. Then it asks “Do you want to optimize <game>?”. Nothing is changed until you press Yes.", if any_active { GOOD } else { DIM }))
+                .child(step("You press Yes:", "the optimizer switches for that game turn on. Noraway raises its priority and does what the other switches ask: suspends the ticked helper apps, trims unused memory once, switches the power plan, and applies the network tweaks. If you already turned that game's switch on, this happens when the game starts.", DIM))
+                .child(step("You press No:", "nothing is changed, and Noraway does not ask again for that same game session.", DIM))
                 .child(step("Game closes:", "every changed value goes back: CPU, thread, I/O and memory priority, suspended helper apps resume, the old Windows power plan and network values come back, and Noraway's own priority comes back too.", DIM))
                 .child(step("Switch goes off:", "changes for that game stop at once and the original values come back. The other games keep their own switches and settings.", DIM))
                 .child(step("Restore everything:", "the button at the top of this tab puts every active change back at once (game priority, helper apps, power plan, network values) and pauses the optimizer until the game closes or you change a switch.", DIM))
+                .child(step("Every start:", "every optimizer switch starts off when the app starts. Nothing is applied on its own and nothing is applied at start-up.", DIM))
                 .child(step("Noraway closes:", "the original values are restored before the app exits and again when the input layer stops.", DIM))
                 .child(step("Crash:", "while a boost is active, the per-game values are saved in noraway-state.json and the system changes (suspended helper PIDs, old power plan, old network values) are saved in optimizer-system-backup.json. The next start restores them; a suspended helper is resumed only if the PID still runs the same exe. A helper whose resume Windows refuses stays in the backup and is tried again.", MUTED)),
         );

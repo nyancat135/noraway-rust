@@ -148,11 +148,14 @@ pub struct GameOptimizerSettings {
 }
 
 impl Default for GameOptimizerSettings {
-    /// A game with no saved settings is optimized while it runs. Every extra
-    /// action (helpers, memory trim, power plan, network tweaks) starts off.
+    /// Every optimizer switch starts off, so nothing is applied on its own.
+    /// The user turns a game's optimizer on by pressing Yes on the question
+    /// Noraway asks when the game starts (or with the switch on the game card).
+    /// Every extra action (helpers, memory trim, power plan, network tweaks)
+    /// also starts off.
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: false,
             priority: OptimizerPriority::High,
             io_memory: true,
             lower_noraway: true,
@@ -499,7 +502,7 @@ impl Default for PersistedState {
 
 impl PersistedState {
     /// Live optimizer switches for one game. A game with no saved entry gets
-    /// the default: the optimizer is on for it.
+    /// the default: the optimizer is off for it until the user presses Yes.
     pub fn optimizer_for(&self, game: &str) -> GameOptimizerSettings {
         self.optimizer_games.get(game).cloned().unwrap_or_default()
     }

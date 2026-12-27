@@ -150,6 +150,9 @@ pub struct NorawayApp {
     pub session: noraway_core::session::SessionTracker,
     /// Game key shown in the optimizer detail card (not persisted).
     pub optimizer_game: String,
+    /// Answers for running games this session (Yes or No). An answer is kept
+    /// only while that game runs, so the next launch asks again (not persisted).
+    pub optimizer_ask: noraway_core::optimizer::AskState,
     /// Hand-added game form drafts on the Optimizer screen (not persisted).
     pub manual_name: String,
     pub manual_exe: String,
@@ -186,6 +189,9 @@ pub struct NorawayApp {
 impl NorawayApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut state = noraway_core::state::load_state();
+        // Every optimizer switch starts off, and nothing is applied on its own.
+        // When a game starts Noraway asks first; only Yes turns its switches on.
+        let optimizer_was_on = noraway_core::optimizer::switch_all_optimizers_off(&mut state);
         // Noraway opens on the welcome screen every time. Only the name is
         // remembered in the state file; `started` counts for this run only.
         state.started = false;
@@ -215,8 +221,8 @@ impl NorawayApp {
             toast_seq: 0,
             dragging_slider: None,
             drag_bounds: Rc::new(Cell::new(None)),
-            dirty: false,
-            save_due: None,
+            dirty: optimizer_was_on,
+            save_due: if optimizer_was_on { Some(Instant::now()) } else { None },
             history: noraway_core::history::RateHistory::new(240),
             history_tick: 0,
             prev_rate: None,
@@ -228,6 +234,7 @@ impl NorawayApp {
             auto_profile: noraway_core::auto_profile::AutoProfileState::new(),
             session,
             optimizer_game: "fortnite".to_string(),
+            optimizer_ask: noraway_core::optimizer::AskState::new(),
             manual_name: String::new(),
             manual_exe: String::new(),
             manual_folder: String::new(),
@@ -388,6 +395,11 @@ impl NorawayApp {
     pub fn check_auto_profile(&mut self, cx: &mut Context<Self>) {
         let running = self.shared.running_games.clone();
         if let Some(outcome) = self.auto_profile.update(&mut self.state, &running) {
+            // An automatic profile switch never turns an optimizer on by itself:
+            // the game that just started still needs a Yes on the ask first.
+            if matches!(outcome, noraway_core::auto_profile::AutoProfileOutcome::Loaded { .. }) {
+                noraway_core::optimizer::switch_all_optimizers_off(&mut self.state);
+            }
             self.after_change(cx);
             self.sync_optimizers();
             self.toast(cx, noraway_core::auto_profile::outcome_text(&outcome));
@@ -486,7 +498,7 @@ impl NorawayApp {
         self.shared = snap;
         if games_changed {
             // The installed-game list changed: hand the saved switches for the
-            // new games to the watcher (a new game starts with the default: on).
+            // new games to the watcher (every new game starts with all switches off).
             self.sync_optimizers();
         }
         if changed {
@@ -542,6 +554,9 @@ impl NorawayApp {
 
         // Auto game profiles and the session log.
         self.check_auto_profile(cx);
+        // Ask before optimizing: forget answers for closed games and note the
+        // games whose switch is already on.
+        self.poll_optimizer_ask(cx);
         let now = Instant::now();
         let dt_ms = self
             .last_tick

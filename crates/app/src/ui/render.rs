@@ -266,6 +266,14 @@ impl Render for NorawayApp {
                 .into_any_element()
         };
         let toast = self.toast_element();
+        // When a game starts and Noraway sees it, ask one clear question at the
+        // top of the window on every tab except the Optimizer tab, where the
+        // "Running right now" card asks the same question with the cover.
+        let ask_bar: AnyElement = if self.state.started && self.screen != Screen::Optimizer {
+            self.ask_prompt(cx)
+        } else {
+            div().into_any_element()
+        };
         let listener = self.drag_listener(cx);
         let animate = self.state.theme.animations;
         let anim_key = format!("screen-{}-{}", self.screen.tab(), self.anim_seq);
@@ -320,6 +328,7 @@ impl Render for NorawayApp {
             .overflow_hidden()
             .child(self.header(cx))
             .child(self.update_banner(cx))
+            .child(ask_bar)
             .child(content)
             .child(div().size(px(0.0)).child(listener))
             .child(toast)
