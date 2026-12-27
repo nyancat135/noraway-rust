@@ -38,12 +38,14 @@ impl NorawayApp {
             }
         } else if status.active {
             "Active now".to_string()
+        } else if running_now {
+            "On · running now".to_string()
         } else if let Some(src) = &info.installed {
-            format!("Installed · {src}")
+            format!("On · Installed · {src}")
         } else if info.manual {
-            "Added by hand".to_string()
+            "On · Added by hand".to_string()
         } else {
-            "Not found on this PC".to_string()
+            "On · Not found on this PC".to_string()
         };
         let key = info.key.clone();
         div()
@@ -118,6 +120,19 @@ impl NorawayApp {
             .filter(|g| !g.builtin && !g.manual)
             .cloned()
             .collect();
+        let keys = self.optimizer_keys();
+        let total = keys.len();
+        let on_count = keys.iter().filter(|k| self.state.optimizer_for(k).enabled).count();
+        let turn_all_on = btn_primary("opt-turn-all-on", "Turn all on").on_click(cx.listener(
+            |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                this.set_all_optimizers_now(cx, true);
+            },
+        ));
+        let turn_all_off = btn_ghost("opt-turn-all-off", "Turn all off").on_click(cx.listener(
+            |this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                this.set_all_optimizers_now(cx, false);
+            },
+        ));
         let mut card_el = card()
             .child(
                 div()
@@ -136,7 +151,54 @@ impl NorawayApp {
                     .child(
                         "Select a game to see its switches and live status. Every game starts off: when a game starts Noraway asks “Do you want to optimize <game>?” first, and you can turn a game's optimizer on here too. Noraway finds a running game by its exe name (and folder for shared names); it never opens game files.",
                     ),
+            )
+            .child(
+                div()
+                    .mt(px(12.0))
+                    .p(px(12.0))
+                    .rounded(px(12.0))
+                    .bg(c(INSET))
+                    .border_1()
+                    .border_color(c(BORDER_SOFT))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(3.0))
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(format!("{on_count} of {total} optimizer switches are on")),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .text_color(c(MUTED))
+                                    .line_height(px(15.0))
+                                    .child("Turn all on turns on every game's optimizer switch and applies it, the same as pressing each switch. Turn all off turns every switch off and puts back every change, the same as pressing each switch off. Extra switches (helper apps, memory trim, power plan, network) keep their own settings. No game file is touched."),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .flex_shrink_0()
+                            .child(turn_all_on)
+                            .child(turn_all_off),
+                    ),
             );
+        if let Some((tone, text)) = self.optimizer_batch_note.clone() {
+            card_el = card_el.child(div().mt(px(8.0)).child(note_box(text, tone)));
+        }
         for (title, items) in [
             ("Common games", common),
             ("More games", more),

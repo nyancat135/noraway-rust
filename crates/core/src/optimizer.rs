@@ -475,6 +475,27 @@ pub fn switch_all_optimizers_off(state: &mut PersistedState) -> bool {
     changed
 }
 
+/// Turn the optimizer switch for every listed game on or off, the same as
+/// pressing each game's switch. A game with no saved settings gets the default
+/// settings with the switch set. The saved priority and the extra switches
+/// (helper apps, memory trim, power plan, network tweaks) stay as they are.
+/// Bad keys are skipped. Returns how many switches changed.
+pub fn set_all_optimizers(state: &mut PersistedState, keys: &[String], on: bool) -> usize {
+    let mut changed = 0;
+    for key in keys {
+        if !crate::games::valid_key(key) {
+            continue;
+        }
+        let mut g = state.optimizer_for(key);
+        if g.enabled != on {
+            g.enabled = on;
+            changed += 1;
+        }
+        state.set_optimizer_for(key, g);
+    }
+    changed
+}
+
 // ---------- status model for the UI ----------
 
 pub fn optimizer_actions(
@@ -912,6 +933,45 @@ mod tests {
         assert!(g.power_plan);
         assert_eq!(g.priority, OptimizerPriority::AboveNormal);
         assert!(!switch_all_optimizers_off(&mut state));
+    }
+
+    #[test]
+    fn turn_all_on_and_off_sets_every_switch_and_keeps_extra_choices() {
+        use crate::defaults::create_default_state;
+        let mut state = create_default_state();
+        let keys: Vec<String> = crate::games::CATALOG.iter().map(|g| g.key.to_string()).collect();
+        // One game already has saved extra choices and its switch on.
+        let mut saved = GameOptimizerSettings::default();
+        saved.enabled = true;
+        saved.power_plan = true;
+        saved.priority = OptimizerPriority::AboveNormal;
+        state.set_optimizer_for("fortnite", saved);
+
+        // Turn all on: every listed game is on, and only the switches that were
+        // off count as changed.
+        let changed = set_all_optimizers(&mut state, &keys, true);
+        assert_eq!(changed, keys.len() - 1);
+        assert!(keys.iter().all(|k| state.optimizer_for(k).enabled));
+        // Saved extra choices stay as they were.
+        let fortnite = state.optimizer_for("fortnite");
+        assert!(fortnite.power_plan);
+        assert_eq!(fortnite.priority, OptimizerPriority::AboveNormal);
+        // A game with no saved settings gets the default extra switches.
+        let cs2 = state.optimizer_for("cs2");
+        assert!(!cs2.power_plan);
+        assert!(!cs2.suspend_helpers);
+        // A second press changes nothing.
+        assert_eq!(set_all_optimizers(&mut state, &keys, true), 0);
+
+        // Turn all off: every switch off, extra choices stay, bad keys skipped.
+        let mut with_bad = keys.clone();
+        with_bad.push("BAD KEY".to_string());
+        let changed = set_all_optimizers(&mut state, &with_bad, false);
+        assert_eq!(changed, keys.len());
+        assert!(keys.iter().all(|k| !state.optimizer_for(k).enabled));
+        assert!(state.optimizer_for("fortnite").power_plan);
+        assert!(!state.optimizer_games.contains_key("BAD KEY"));
+        assert_eq!(set_all_optimizers(&mut state, &keys, false), 0);
     }
 
     #[test]

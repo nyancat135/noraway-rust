@@ -153,6 +153,9 @@ pub struct NorawayApp {
     /// Answers for running games this session (Yes or No). An answer is kept
     /// only while that game runs, so the next launch asks again (not persisted).
     pub optimizer_ask: noraway_core::optimizer::AskState,
+    /// What the last "Turn all on" or "Turn all off" press changed: tone and
+    /// text shown under the buttons (not persisted).
+    pub optimizer_batch_note: Option<(u32, String)>,
     /// Hand-added game form drafts on the Optimizer screen (not persisted).
     pub manual_name: String,
     pub manual_exe: String,
@@ -235,6 +238,7 @@ impl NorawayApp {
             session,
             optimizer_game: "fortnite".to_string(),
             optimizer_ask: noraway_core::optimizer::AskState::new(),
+            optimizer_batch_note: None,
             manual_name: String::new(),
             manual_exe: String::new(),
             manual_folder: String::new(),
