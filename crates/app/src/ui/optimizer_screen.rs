@@ -89,6 +89,83 @@ impl NorawayApp {
         }
     }
 
+    /// "Turn all on" and "Turn all off": set every game's optimizer switch at
+    /// once, the same as pressing each switch. Each switch goes to the watcher
+    /// so a running game is optimized or put back now, and Active right now
+    /// and Restore everything stay correct. Shows what changed in the All
+    /// games card and in a toast.
+    pub fn set_all_optimizers_now(&mut self, cx: &mut Context<Self>, on: bool) {
+        let keys = self.optimizer_keys();
+        let total = keys.len();
+        let running: Vec<String> = self
+            .shared
+            .running_games
+            .iter()
+            .filter(|k| keys.iter().any(|key| key == *k))
+            .map(|k| self.game_name(k))
+            .collect();
+        let changed = noraway_core::optimizer::set_all_optimizers(&mut self.state, &keys, on);
+        self.after_change(cx);
+        for key in &keys {
+            let settings = self.state.optimizer_for(key);
+            self.runtime.send(Command::SetOptimizer(key.clone(), settings));
+        }
+        if on {
+            // A switch that is on needs no question for a running game.
+            self.poll_optimizer_ask(cx);
+        }
+        let running_text = if running.is_empty() {
+            if on {
+                "No game is running now. Each game is optimized when it starts.".to_string()
+            } else {
+                "No game is running now, so nothing was active to undo.".to_string()
+            }
+        } else {
+            let names = running.join(", ");
+            let them = if running.len() == 1 { "it" } else { "them" };
+            if on {
+                format!("Running now: {names}. Noraway optimizes {them} now; every change is listed in Active right now.")
+            } else {
+                format!("Running now: {names}. Every change for {them} was put back; Active right now lists what is left.")
+            }
+        };
+        let (tone, text) = if on {
+            if changed == 0 {
+                (
+                    MUTED,
+                    format!("Turn all on: all {total} optimizer switches were already on. Nothing changed."),
+                )
+            } else if changed == total {
+                (
+                    GOOD,
+                    format!("Turn all on: all {total} optimizer switches are now on. {running_text}"),
+                )
+            } else {
+                (
+                    GOOD,
+                    format!("Turn all on: {changed} switches turned on; all {total} are on now. {running_text}"),
+                )
+            }
+        } else if changed == 0 {
+            (
+                MUTED,
+                format!("Turn all off: all {total} optimizer switches were already off. Nothing changed."),
+            )
+        } else if changed == total {
+            (
+                GOOD,
+                format!("Turn all off: all {total} optimizer switches are now off. {running_text}"),
+            )
+        } else {
+            (
+                GOOD,
+                format!("Turn all off: {changed} switches turned off; all {total} are off now. {running_text}"),
+            )
+        };
+        self.optimizer_batch_note = Some((tone, text.clone()));
+        self.toast(cx, text);
+    }
+
     pub(super) fn update_optimizer(&mut self, cx: &mut Context<Self>, game: &str, f: impl FnOnce(&mut GameOptimizerSettings)) {
         let key = game.to_string();
         self.edit(cx, |s| {
