@@ -20,7 +20,7 @@ body.locked #welcome { display: flex; align-items: center; justify-content: cent
 #welcome.leaving { opacity: 0; transform: translateY(-18px); pointer-events: none; }
 .welcome-card {
   width: 100%;
-  max-width: 420px;
+  max-width: none;
   margin: auto;
   background: var(--card);
   border: 1px solid var(--border-soft);

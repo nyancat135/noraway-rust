@@ -7,7 +7,7 @@ use gpui::*;
 
 use super::theme::*;
 use super::widgets::*;
-use super::{NorawayApp, Screen, CONTENT_MAX_W};
+use super::{NorawayApp, Screen};
 
 impl NorawayApp {
     // ---------- root view ----------
@@ -379,8 +379,8 @@ impl Render for NorawayApp {
         } else {
             body
         };
-        // Keep every screen at its design width and centre it when the window
-        // is wider (for example maximised), so cards and columns do not stretch.
+        // Every screen uses the full window width. The inner columns and
+        // grids grow with the window instead of sitting in a fixed centre strip.
         let content = content
             .child(
                 div()
@@ -388,7 +388,6 @@ impl Render for NorawayApp {
                     .flex_col()
                     .w_full()
                     .min_w(px(0.0))
-                    .max_w(px(CONTENT_MAX_W))
                     .child(framed),
             )
             .into_any_element();

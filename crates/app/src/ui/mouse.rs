@@ -341,7 +341,7 @@ impl NorawayApp {
             .items_start()
             .gap(px(16.0))
             .child(left_card)
-            .child(div().flex().flex_col().w(px(430.0)).flex_shrink_0().child(devices_card).child(performance_card).child(tests_card))
+            .child(div().flex().flex_col().w(relative(0.36)).min_w(px(430.0)).max_w(px(700.0)).flex_shrink_0().child(devices_card).child(performance_card).child(tests_card))
             .into_any_element()
     }
 }

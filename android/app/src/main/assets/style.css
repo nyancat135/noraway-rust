@@ -572,3 +572,18 @@ body.no-anim *, body.no-anim *::before, body.no-anim *::after {
   animation-iteration-count: 1 !important;
   transition-duration: 0.001ms !important;
 }
+
+/* ---- wide screens: use the full width with more grid columns ---- */
+
+@media (min-width: 720px) {
+  #view { padding-left: 22px; padding-right: 22px; }
+  .theme-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .shortcut-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .stat-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .custom-colors { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (min-width: 1000px) {
+  #view { padding-left: 28px; padding-right: 28px; }
+  .theme-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .shortcut-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}

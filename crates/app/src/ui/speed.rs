@@ -621,7 +621,7 @@ impl NorawayApp {
             .items_start()
             .gap(px(16.0))
             .child(left_card)
-            .child(div().flex().flex_col().w(px(480.0)).flex_shrink_0().child(perf_card).child(activity_card))
+            .child(div().flex().flex_col().w(relative(0.38)).min_w(px(480.0)).max_w(px(760.0)).flex_shrink_0().child(perf_card).child(activity_card))
             .into_any_element()
     }
 }

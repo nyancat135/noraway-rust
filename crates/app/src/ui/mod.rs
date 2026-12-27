@@ -39,9 +39,6 @@ pub const WINDOW_W: f32 = 1360.0;
 pub const WINDOW_H: f32 = 880.0;
 pub const MIN_WINDOW_W: f32 = 1140.0;
 pub const MIN_WINDOW_H: f32 = 760.0;
-/// Design width of a screen: the 1360 window width minus the 22 px side padding.
-/// Screens stay this wide and are centred when the window is wider.
-pub const CONTENT_MAX_W: f32 = 1316.0;
 
 /// Longest name the welcome screen and the name card accept.
 pub const NAME_MAX: usize = 15;

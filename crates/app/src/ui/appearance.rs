@@ -316,7 +316,7 @@ impl NorawayApp {
                     .flex_row()
                     .items_center()
                     .gap(px(14.0))
-                    .child(boxed().w(px(300.0)).child(see_slider))
+                    .child(boxed().w(relative(0.36)).min_w(px(300.0)).max_w(px(480.0)).child(see_slider))
                     .child(
                         div()
                             .flex_1().min_w(px(0.0))
@@ -435,7 +435,7 @@ impl NorawayApp {
                     .gap(px(18.))
                     .items_start()
                     .child(div().flex_1().min_w(px(0.0)).child(custom_rows))
-                    .child(div().w(px(300.)).flex_shrink_0().child(preview)),
+                    .child(div().w(relative(0.34)).min_w(px(300.0)).max_w(px(560.0)).flex_shrink_0().child(preview)),
             )
             .child(
                 div()
