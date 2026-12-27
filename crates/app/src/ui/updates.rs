@@ -17,10 +17,6 @@ use super::theme::*;
 use super::widgets::*;
 use super::NorawayApp;
 
-#[cfg(windows)]
-#[path = "../platform/win/elevate.rs"]
-mod elevate;
-
 /// Windows can ask for admin rights. Other systems cannot raise game priority.
 pub fn admin_supported() -> bool {
     cfg!(windows)
@@ -29,7 +25,7 @@ pub fn admin_supported() -> bool {
 fn is_admin() -> bool {
     #[cfg(windows)]
     {
-        elevate::is_elevated()
+        crate::platform::win::elevate::is_elevated()
     }
     #[cfg(not(windows))]
     {
@@ -37,15 +33,48 @@ fn is_admin() -> bool {
     }
 }
 
-fn relaunch_as_admin() -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        elevate::relaunch_elevated()
+/// Windows error code when the person cancels the UAC question.
+const ERROR_CANCELLED: u32 = 1223;
+/// `ShellExecute` access-denied value, also returned when the person says No.
+const SE_ERR_ACCESSDENIED: u32 = 5;
+
+/// What happened to one Windows administrator question.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AdminOutcome {
+    /// The person allowed it and the elevated copy is starting.
+    Allowed,
+    /// The person said No or closed the Windows question. This is not an error.
+    Cancelled,
+    /// Windows refused before showing the question (the text says why).
+    Failed(String),
+}
+
+/// Map the answer of one "runas" request to an outcome. A cancel is a normal
+/// answer, not an error: the app stays open as a normal user.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn admin_outcome(ok: bool, last_error: u32) -> AdminOutcome {
+    if ok {
+        AdminOutcome::Allowed
+    } else if last_error == ERROR_CANCELLED || last_error == SE_ERR_ACCESSDENIED {
+        AdminOutcome::Cancelled
+    } else {
+        AdminOutcome::Failed(format!(
+            "Windows could not open the administrator question (error {last_error}). Noraway keeps running normally."
+        ))
     }
-    #[cfg(not(windows))]
-    {
-        Err("Administrator rights are only used on Windows.".to_string())
+}
+
+#[cfg(windows)]
+fn relaunch_as_admin() -> AdminOutcome {
+    match crate::platform::win::elevate::relaunch_elevated() {
+        Ok(attempt) => admin_outcome(attempt.ok, attempt.last_error),
+        Err(msg) => AdminOutcome::Failed(msg),
     }
+}
+
+#[cfg(not(windows))]
+fn relaunch_as_admin() -> AdminOutcome {
+    AdminOutcome::Failed("Administrator rights are only used on Windows.".to_string())
 }
 
 #[derive(Clone, Debug)]
@@ -83,10 +112,22 @@ impl UpdateUi {
     }
 }
 
+/// One step after an administrator question is answered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AdminStep {
+    /// The elevated copy is starting: quit this copy normally.
+    pub quit: bool,
+    /// Plain text for the toast, when there is something to say.
+    pub toast: Option<String>,
+}
+
 pub struct AdminUi {
     pub elevated: bool,
     pub declined: bool,
     pub error: Option<String>,
+    /// True while the Windows administrator question is open.
+    pub asking: bool,
+    rx: Option<Receiver<AdminOutcome>>,
 }
 
 impl AdminUi {
@@ -95,6 +136,43 @@ impl AdminUi {
             elevated: is_admin(),
             declined: false,
             error: None,
+            asking: false,
+            rx: None,
+        }
+    }
+
+    /// True when a new question can start: not elevated and none open now.
+    pub fn can_ask(&self) -> bool {
+        !self.elevated && !self.asking
+    }
+
+    /// Apply the answer to one administrator question. A cancel never sets an
+    /// error and never quits: the app goes back to normal and stays open.
+    pub fn finish(&mut self, outcome: AdminOutcome) -> AdminStep {
+        self.asking = false;
+        self.rx = None;
+        match outcome {
+            AdminOutcome::Allowed => {
+                self.declined = false;
+                self.error = None;
+                AdminStep { quit: true, toast: None }
+            }
+            AdminOutcome::Cancelled => {
+                self.declined = true;
+                self.error = None;
+                AdminStep {
+                    quit: false,
+                    toast: Some(
+                        "Cancelled. Noraway keeps running normally; optimizer changes need administrator rights.".to_string(),
+                    ),
+                }
+            }
+            AdminOutcome::Failed(msg) => {
+                self.declined = true;
+                let toast = msg.clone();
+                self.error = Some(msg);
+                AdminStep { quit: false, toast: Some(toast) }
+            }
         }
     }
 }
@@ -270,29 +348,66 @@ impl NorawayApp {
     // ---------- Windows administrator question ----------
 
     /// Open the normal Windows UAC prompt to restart Noraway as administrator.
+    ///
+    /// The prompt runs on a worker thread. The shell pumps Windows messages
+    /// while the question is open; calling it in the click handler (inside the
+    /// window's message handler) re-enters the app and crashes it. The answer
+    /// is read in `poll_admin` on the normal poll loop.
     pub fn ask_admin(&mut self, cx: &mut Context<Self>) {
-        if !admin_supported() || self.admin_ui.elevated {
+        if !admin_supported() || !self.admin_ui.can_ask() {
             return;
         }
-        match relaunch_as_admin() {
-            Ok(()) => {
-                // Windows accepted the request and the elevated copy is starting.
-                self.shutdown();
-                cx.quit();
-            }
-            Err(e) if e == "cancelled" => {
-                self.admin_ui.declined = true;
-                self.admin_ui.error = None;
-                self.toast(cx, "Cancelled. Optimizer changes need administrator rights.");
+        self.admin_ui.asking = true;
+        self.admin_ui.declined = false;
+        self.admin_ui.error = None;
+        let (tx, rx) = std::sync::mpsc::channel::<AdminOutcome>();
+        let spawned = std::thread::Builder::new()
+            .name("noraway-admin".to_string())
+            .spawn(move || {
+                let _ = tx.send(relaunch_as_admin());
+            });
+        match spawned {
+            Ok(_) => {
+                self.admin_ui.rx = Some(rx);
                 cx.notify();
             }
             Err(e) => {
-                self.admin_ui.declined = true;
-                self.admin_ui.error = Some(e.clone());
-                self.toast(cx, e);
+                let step = self.admin_ui.finish(AdminOutcome::Failed(format!(
+                    "Noraway could not start the administrator question ({e})."
+                )));
+                if let Some(text) = step.toast {
+                    self.toast(cx, text);
+                }
                 cx.notify();
             }
         }
+    }
+
+    /// Read the answer of the Windows administrator question. Called from the
+    /// poll loop, never from a window message handler.
+    pub fn poll_admin(&mut self, cx: &mut Context<Self>) {
+        let outcome = match self.admin_ui.rx.as_ref().map(|rx| rx.try_recv()) {
+            Some(Ok(outcome)) => Some(outcome),
+            Some(Err(TryRecvError::Disconnected)) => Some(AdminOutcome::Failed(
+                "Windows did not answer the administrator question. Noraway keeps running normally.".to_string(),
+            )),
+            _ => None,
+        };
+        let Some(outcome) = outcome else {
+            return;
+        };
+        let step = self.admin_ui.finish(outcome);
+        if step.quit {
+            // The elevated copy is starting. Put every optimizer change back
+            // and quit this normal copy the same way the tray Exit does.
+            self.shutdown();
+            cx.quit();
+            return;
+        }
+        if let Some(text) = step.toast {
+            self.toast(cx, text);
+        }
+        cx.notify();
     }
 
     /// "Not now" in the in-app question. The app keeps running normally.
@@ -505,6 +620,11 @@ impl NorawayApp {
     fn admin_text(&self) -> (String, u32) {
         if self.admin_ui.elevated {
             ("Noraway is running as administrator. Optimizer changes can be applied.".to_string(), GOOD)
+        } else if self.admin_ui.asking {
+            (
+                "Waiting for the Windows administrator question. Choose Yes or No in the Windows prompt. Noraway keeps running normally until you answer.".to_string(),
+                WARN,
+            )
         } else if let Some(err) = &self.admin_ui.error {
             (format!("{err} Optimizer changes need admin rights. Noraway keeps running normally."), WARN)
         } else if self.admin_ui.declined {
@@ -536,22 +656,38 @@ impl NorawayApp {
             )
             .child(note_box(text, tone));
         if !self.admin_ui.elevated {
-            col = col.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(
-                        btn_primary(format!("{id_prefix}-admin-allow"), "Allow admin (Windows prompt)").on_click(cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
-                            this.ask_admin(cx);
-                        })),
-                    )
-                    .child(
-                        btn_ghost(format!("{id_prefix}-admin-cancel"), "Cancel").on_click(cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
-                            this.decline_admin(cx);
-                        })),
-                    ),
-            );
+            if self.admin_ui.asking {
+                col = col.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(badge("WAITING FOR WINDOWS", WARN))
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(c(MUTED))
+                                .child("The Windows administrator question is open. Noraway keeps running normally while it waits."),
+                        ),
+                );
+            } else {
+                col = col.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            btn_primary(format!("{id_prefix}-admin-allow"), "Allow admin (Windows prompt)").on_click(cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                                this.ask_admin(cx);
+                            })),
+                        )
+                        .child(
+                            btn_ghost(format!("{id_prefix}-admin-cancel"), "Cancel").on_click(cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
+                                this.decline_admin(cx);
+                            })),
+                        ),
+                );
+            }
         }
         col.into_any_element()
     }
@@ -571,25 +707,28 @@ impl NorawayApp {
             if self.admin_ui.elevated {
                 row = row.child(badge("ADMIN", GOOD));
             } else {
-                row = row.child(
-                    div()
-                        .id("header-admin-chip")
-                        .px(px(8.0))
-                        .py(px(3.0))
-                        .rounded(px(999.0))
-                        .bg(ca(WARN, 0.14))
-                        .border_1()
-                        .border_color(ca(WARN, 0.28))
-                        .text_size(px(10.0))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(c(WARN))
-                        .cursor_pointer()
+                let asking = self.admin_ui.asking;
+                let chip = div()
+                    .id("header-admin-chip")
+                    .px(px(8.0))
+                    .py(px(3.0))
+                    .rounded(px(999.0))
+                    .bg(ca(WARN, 0.14))
+                    .border_1()
+                    .border_color(ca(WARN, 0.28))
+                    .text_size(px(10.0))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(c(WARN))
+                    .child(if asking { "WAITING FOR WINDOWS" } else { "ALLOW ADMIN" });
+                row = row.child(if asking {
+                    chip
+                } else {
+                    chip.cursor_pointer()
                         .hover(|s| s.bg(ca(WARN, 0.24)))
-                        .child("ALLOW ADMIN")
                         .on_click(cx.listener(|this: &mut NorawayApp, _: &ClickEvent, _w, cx| {
                             this.ask_admin(cx);
-                        })),
-                );
+                        }))
+                });
             }
         }
         if let UpdatePhase::Available(info) = &self.update_ui.phase {
@@ -603,5 +742,83 @@ impl NorawayApp {
             row = row.child(div().text_size(px(10.5)).font_weight(FontWeight::SEMIBOLD).text_color(c(DIM)).child(format!("v{}", updater::app_version())));
         }
         row.into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod admin_tests {
+    // Name only the items used: `use super::*` would also pull in GPUI's own
+    // `test` macro and shadow the built-in `#[test]` attribute.
+    use super::{admin_outcome, AdminOutcome, AdminUi, ERROR_CANCELLED, SE_ERR_ACCESSDENIED};
+
+    #[test]
+    fn cancelled_uac_question_is_not_an_error_and_keeps_the_app_open() {
+        let outcome = admin_outcome(false, ERROR_CANCELLED);
+        assert_eq!(outcome, AdminOutcome::Cancelled);
+
+        let mut admin = AdminUi::new();
+        admin.asking = true;
+        let step = admin.finish(outcome);
+        assert!(!step.quit, "a cancel must not quit the app");
+        assert!(!admin.elevated);
+        assert!(admin.declined);
+        assert!(admin.error.is_none(), "a cancel must not show an error");
+        assert!(!admin.asking, "the waiting state must end after a cancel");
+        let toast = step.toast.expect("a cancel shows a calm toast");
+        assert!(toast.to_lowercase().contains("cancelled"));
+        assert!(
+            !toast.to_lowercase().contains("error"),
+            "a cancel toast must not talk about an error: {toast}"
+        );
+        assert!(admin.can_ask(), "the person can press Allow admin again after a cancel");
+    }
+
+    #[test]
+    fn access_denied_from_the_uac_question_counts_as_a_cancel() {
+        assert_eq!(admin_outcome(false, SE_ERR_ACCESSDENIED), AdminOutcome::Cancelled);
+    }
+
+    #[test]
+    fn allowed_uac_question_quits_the_normal_copy_with_no_error() {
+        assert_eq!(admin_outcome(true, 0), AdminOutcome::Allowed);
+        let mut admin = AdminUi::new();
+        admin.asking = true;
+        admin.declined = true;
+        admin.error = Some("old text".to_string());
+        let step = admin.finish(AdminOutcome::Allowed);
+        assert!(step.quit, "an allowed question quits the normal copy");
+        assert!(step.toast.is_none());
+        assert!(!admin.asking);
+        assert!(!admin.declined);
+        assert!(admin.error.is_none());
+    }
+
+    #[test]
+    fn failed_prompt_text_stays_in_the_app_and_never_quits() {
+        let outcome = admin_outcome(false, 1155);
+        match &outcome {
+            AdminOutcome::Failed(msg) => assert!(msg.contains("error 1155"), "unexpected text: {msg}"),
+            other => panic!("expected Failed, got {other:?}"),
+        }
+        let mut admin = AdminUi::new();
+        admin.asking = true;
+        let step = admin.finish(outcome);
+        assert!(!step.quit);
+        assert!(admin.declined);
+        assert!(admin.error.as_deref().unwrap_or("").contains("error 1155"));
+        assert!(step.toast.is_some());
+        assert!(!admin.asking);
+    }
+
+    #[test]
+    fn only_one_admin_question_can_be_open_at_a_time() {
+        let mut admin = AdminUi::new();
+        admin.elevated = false;
+        assert!(admin.can_ask());
+        admin.asking = true;
+        assert!(!admin.can_ask(), "a second click must not open a second prompt");
+        admin.asking = false;
+        admin.elevated = true;
+        assert!(!admin.can_ask(), "no prompt when already elevated");
     }
 }
