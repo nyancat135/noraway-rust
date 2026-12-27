@@ -54,7 +54,8 @@ window.NORAWAY_DRAW_SRC = function () {
     var SHARE_SHAPES = ['dot', 'plus', 'cross', 't', 'circle', 'circle-dot', 'chevron', 'brackets', 'triangle', 'x'];
     var SHARE_NUMS = {
       dotSize: [1, 20, 4], armTop: [0, 60, 10], armBottom: [0, 60, 10], armLeft: [0, 60, 10], armRight: [0, 60, 10],
-      thickness: [1, 12, 2], gap: [0, 40, 4], outlineThickness: [0.5, 6, 1], opacity: [0.1, 1, 1], rotation: [0, 360, 0], scale: [0.5, 3, 1]
+      thickness: [1, 12, 2], gap: [0, 40, 4], outlineThickness: [0.5, 6, 1], opacity: [0, 1, 1],
+      outlineOpacity: [0, 1, 1], dotOpacity: [0, 1, 1], rotation: [0, 360, 0], scale: [0.5, 3, 1]
     };
 
     function clampNum(v, lo, hi, fallback) {
@@ -134,6 +135,8 @@ window.NORAWAY_DRAW_SRC = function () {
       var outlineT = outline ? Math.max(0, Number(cfg.outlineThickness) || 0) : 0;
       var color = cfg.color || '#ffffff';
       var opacity = Math.max(0, Math.min(1, Number(cfg.opacity) == null ? 1 : Number(cfg.opacity)));
+      var outlineOp = Math.max(0, Math.min(1, Number(cfg.outlineOpacity) == null ? 1 : Number(cfg.outlineOpacity)));
+      var dotOp = Math.max(0, Math.min(1, Number(cfg.dotOpacity) == null ? 1 : Number(cfg.dotOpacity)));
       var rot = (Number(cfg.rotation) || 0) + (shape === 'x' ? 45 : 0);
 
       ctx.save();
@@ -145,12 +148,14 @@ window.NORAWAY_DRAW_SRC = function () {
         if (isOutline && outlineT <= 0) continue;
         var extra = isOutline ? outlineT * 2 : 0;
         var col = isOutline ? outlineHex(color) : color;
-        ctx.strokeStyle = rgba(col, opacity);
-        ctx.fillStyle = rgba(col, opacity);
+        var passAlpha = isOutline ? opacity * outlineOp : opacity;
+        var dotAlpha = isOutline ? passAlpha : opacity * dotOp;
+        ctx.strokeStyle = rgba(col, passAlpha);
+        ctx.fillStyle = rgba(col, passAlpha);
         ctx.lineWidth = (thickness + extra) * unit;
         ctx.lineCap = 'butt';
         ctx.lineJoin = 'miter';
-        drawShape(ctx, shape, dot, dotSize, armTop, armBottom, armLeft, armRight, gap, unit, extra, opacity);
+        drawShape(ctx, shape, dot, dotSize, armTop, armBottom, armLeft, armRight, gap, unit, extra, passAlpha, dotAlpha);
       }
       ctx.restore();
     }
@@ -171,7 +176,7 @@ window.NORAWAY_DRAW_SRC = function () {
       ctx.restore();
     }
 
-    function drawShape(ctx, shape, dot, dotSize, armTop, armBottom, armLeft, armRight, gap, unit, extra, opacity) {
+    function drawShape(ctx, shape, dot, dotSize, armTop, armBottom, armLeft, armRight, gap, unit, extra, opacity, dotAlpha) {
       var col = ctx.strokeStyle;
       var m = /rgba?\(([^)]+)\)/.exec(col);
       var alpha = 1, hex = '#ffffff';
@@ -186,12 +191,13 @@ window.NORAWAY_DRAW_SRC = function () {
       var r = (armLeft + armRight) / 2;
       var dotRadius = Math.max(0.5, dotSize / 2 + grow) * unit;
       var g = gap;
+      var dotUse = dotAlpha == null ? alpha : dotAlpha;
 
-      if (shape === 'dot') { dotR(ctx, dotRadius, alpha, hex); return; }
+      if (shape === 'dot') { dotR(ctx, dotRadius, dotUse, hex); return; }
       if (shape === 'circle') { ctx.beginPath(); ctx.arc(0, 0, (r + grow) * unit, 0, Math.PI * 2); ctx.stroke(); return; }
       if (shape === 'circle-dot') {
         ctx.beginPath(); ctx.arc(0, 0, (r + grow) * unit, 0, Math.PI * 2); ctx.stroke();
-        dotR(ctx, dotRadius, alpha, hex);
+        dotR(ctx, dotRadius, dotUse, hex);
         return;
       }
       var top = shape === 'plus' || shape === 'cross' || shape === 'x' || shape === 't';
@@ -212,7 +218,7 @@ window.NORAWAY_DRAW_SRC = function () {
       } else if (shape === 'triangle') {
         polyline(ctx, [[0, -(g + armTop)], [-(g + armLeft), g + armBottom], [g + armRight, g + armBottom], [0, -(g + armTop)]], unit);
       }
-      if (dot) dotR(ctx, dotRadius, alpha, hex);
+      if (dot) dotR(ctx, dotRadius, dotUse, hex);
     }
 
   return {

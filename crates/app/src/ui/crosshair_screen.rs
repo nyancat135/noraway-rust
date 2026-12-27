@@ -53,8 +53,10 @@ fn paint_crosshair(window: &mut Window, cfg: &CrosshairConfig, unit: f32, ox: f3
     let rot = (cfg.rotation + built.extra_rotation).to_radians();
     let (cos, sin) = (rot.cos(), rot.sin());
     let color_hex = if is_hex_color(&cfg.color) { cfg.color.clone() } else { "#ffffff".to_string() };
-    let main = crosshair_color(&color_hex, cfg.opacity);
-    let outline = crosshair_color(outline_color_for(&color_hex), cfg.opacity);
+    let opacity = cfg.opacity.clamp(0.0, 1.0);
+    let main_stroke = crosshair_color(&color_hex, opacity);
+    let main_dot = crosshair_color(&color_hex, opacity * cfg.dot_opacity.clamp(0.0, 1.0));
+    let outline = crosshair_color(outline_color_for(&color_hex), opacity * cfg.outline_opacity.clamp(0.0, 1.0));
     let s = unit * cfg.scale.max(0.1);
     let map = |x: f32, y: f32| -> Point<Pixels> {
         let rx = x * s;
@@ -64,13 +66,16 @@ fn paint_crosshair(window: &mut Window, cfg: &CrosshairConfig, unit: f32, ox: f3
     let sw = cfg.thickness.max(0.5) * s;
     let ot = if cfg.outline { cfg.outline_thickness.max(0.0) * s } else { 0.0 };
 
-    let mut passes: Vec<(f32, Hsla)> = Vec::new();
+    // Each pass: extra width, colour for lines and colour for dots. Outline
+    // goes down first, then the main lines, then the center dot, so each part
+    // follows its own opacity slider.
+    let mut passes: Vec<(f32, Hsla, Hsla)> = Vec::new();
     if ot > 0.0 {
-        passes.push((2.0 * ot, outline));
+        passes.push((2.0 * ot, outline, outline));
     }
-    passes.push((0.0, main));
+    passes.push((0.0, main_stroke, main_dot));
 
-    for (extra, color) in passes {
+    for (extra, stroke_color, dot_color) in passes {
         let width = (sw + extra).max(0.7);
         for prim in &built.strokes {
             match prim {
@@ -79,7 +84,7 @@ fn paint_crosshair(window: &mut Window, cfg: &CrosshairConfig, unit: f32, ox: f3
                     pb.move_to(map(*x1, *y1));
                     pb.line_to(map(*x2, *y2));
                     if let Ok(path) = pb.build() {
-                        window.paint_path(path, color);
+                        window.paint_path(path, stroke_color);
                     }
                 }
                 Prim::Polyline(points) | Prim::Polygon(points) => {
@@ -95,18 +100,18 @@ fn paint_crosshair(window: &mut Window, cfg: &CrosshairConfig, unit: f32, ox: f3
                         pb.close();
                     }
                     if let Ok(path) = pb.build() {
-                        window.paint_path(path, color);
+                        window.paint_path(path, stroke_color);
                     }
                 }
                 Prim::Ring { r } => {
-                    paint_circle(window, ox, oy, r * s, Some(width), color);
+                    paint_circle(window, ox, oy, r * s, Some(width), stroke_color);
                 }
                 Prim::Dot { .. } => {}
             }
         }
         for prim in &built.dots {
             if let Prim::Dot { r } = prim {
-                paint_circle(window, ox, oy, r * s + extra / 2.0, None, color);
+                paint_circle(window, ox, oy, r * s + extra / 2.0, None, dot_color);
             }
         }
     }
@@ -216,6 +221,8 @@ impl NorawayApp {
         let preview = xh.preview;
         let presets = build_presets();
         let shape_now = shape_label(cfg.shape);
+        // A center dot is its own part when the shape has lines or a ring too.
+        let has_separate_dot = cfg.shape == CrosshairShape::CircleDot || (cfg.dot && cfg.shape != CrosshairShape::Dot);
 
         // ===== preview card =====
         let mut mode_seg = seg_group();
@@ -614,6 +621,7 @@ impl NorawayApp {
             this.edit_custom(cx, |cfg| cfg.outline = on);
         }));
         let outline_slider = self.slider(cx, SliderId::OutlineThickness, "Outline thickness");
+        let outline_opacity_slider = self.slider(cx, SliderId::OutlineOpacity, "Outline opacity");
         let outline_row = div().flex().flex_row().items_center().gap(px(14.0)).child(outline_toggle).child(boxed().w(px(220.0)).child(outline_slider));
 
         let mut color_row = div().flex().flex_row().flex_wrap().items_center().gap(px(7.0));
@@ -641,6 +649,7 @@ impl NorawayApp {
         color_row = color_row.child(hex_field);
 
         let opacity_slider = self.slider(cx, SliderId::Opacity, "Opacity");
+        let dot_opacity_slider = self.slider(cx, SliderId::DotOpacity, "Center dot opacity");
         let rotation_slider = self.slider(cx, SliderId::Rotation, "Rotation");
         let scale_slider = self.slider(cx, SliderId::Scale, "Scale");
 
@@ -690,7 +699,11 @@ impl NorawayApp {
                 .justify_between()
                 .child(h2("Custom crosshair"))
                 .child(badge(if custom { "Custom values" } else { "From preset" }, if custom { GOOD } else { MUTED })),
-        ).child(copy_row).child(section("Shape", Some(shape_now.to_string()))).child(shape_grid).child(divider()).child(section("Center dot", None)).child(dot_row).child(divider()).child(section("Arm lengths", Some("pixels from the center".into()))).child(
+        ).child(copy_row).child(section("Shape", Some(shape_now.to_string()))).child(shape_grid).child(divider()).child(section("Colour", Some(cfg.color.to_uppercase()))).child(color_row).child(
+            div().mt(px(10.0)).child(boxed().w(px(260.0)).child(opacity_slider)),
+        ).child(divider()).child(section("Center dot", None)).child(dot_row).when(has_separate_dot, |d| {
+            d.child(div().mt(px(10.0)).child(boxed().w(px(260.0)).child(dot_opacity_slider)))
+        }).child(divider()).child(section("Arm lengths", Some("pixels from the center".into()))).child(
             div()
                 .flex()
                 .flex_col()
@@ -698,23 +711,21 @@ impl NorawayApp {
                 .child(div().flex().flex_row().gap(px(10.0)).child(boxed().flex_1().child(arm_top)).child(boxed().flex_1().child(arm_bottom)))
                 .child(div().flex().flex_row().gap(px(10.0)).child(boxed().flex_1().child(arm_left)).child(boxed().flex_1().child(arm_right)))
                 .child(div().flex().flex_row().gap(px(10.0)).child(boxed().flex_1().child(thickness_slider)).child(boxed().flex_1().child(gap_slider))),
-        ).child(divider()).child(section("Outline", None)).child(outline_row).child(divider()).child(section("Colour", Some(cfg.color.to_uppercase()))).child(color_row).child(
+        ).child(divider()).child(section("Outline", None)).child(outline_row).when(cfg.outline, |d| {
+            d.child(div().mt(px(10.0)).child(boxed().w(px(260.0)).child(outline_opacity_slider)))
+        }).child(divider()).child(
             div()
                 .flex()
                 .flex_col()
                 .gap(px(10.0))
-                .mt(px(12.0))
-                .child(div().flex().flex_row().gap(px(10.0)).child(boxed().flex_1().child(opacity_slider)).child(boxed().flex_1().child(rotation_slider)))
-                .child(div().flex().flex_row().gap(px(10.0)).child(boxed().flex_1().child(scale_slider)).child(
+                .child(div().flex().flex_row().gap(px(10.0)).child(boxed().flex_1().child(rotation_slider)).child(boxed().flex_1().child(scale_slider)))
+                .child(
                     div()
-                        .flex_1().min_w(px(0.0))
-                        .flex()
-                        .items_center()
                         .text_size(px(11.5))
                         .text_color(c(DIM))
                         .line_height(px(17.0))
-                        .child("Gap moves the arms away from the center. Scale multiplies the whole crosshair. Rotation turns it in degrees."),
-                )),
+                        .child("Gap moves the arms away from the center. Scale multiplies the whole crosshair. Rotation turns it in degrees. Opacity fades the whole crosshair; Outline opacity and Center dot opacity fade those parts on their own (0% hides a part, 100% is solid)."),
+                ),
         ).child(divider()).child(section("Share code", Some("PC and phone".into()))).child(share_block);
 
         // ===== overlay card =====

@@ -95,6 +95,8 @@ pub fn sanitize_crosshair(mut cfg: CrosshairConfig) -> CrosshairConfig {
     cfg.gap = clamp_num(cfg.gap, GAP_LIMITS, base.gap);
     cfg.outline_thickness = clamp_num(cfg.outline_thickness, OUTLINE_THICKNESS_LIMITS, base.outline_thickness);
     cfg.opacity = clamp_num(cfg.opacity, OPACITY_LIMITS, base.opacity);
+    cfg.outline_opacity = clamp_num(cfg.outline_opacity, OPACITY_LIMITS, base.outline_opacity);
+    cfg.dot_opacity = clamp_num(cfg.dot_opacity, OPACITY_LIMITS, base.dot_opacity);
     cfg.rotation = clamp_num(cfg.rotation, ROTATION_LIMITS, base.rotation);
     cfg.scale = clamp_num(cfg.scale, SCALE_LIMITS, base.scale);
     if !is_hex_color(&cfg.color) {
@@ -156,6 +158,9 @@ mod tests {
         cfg.shape = crate::types::CrosshairShape::Brackets;
         cfg.color = "#FF5FC8".to_string();
         cfg.rotation = 45.0;
+        cfg.opacity = 0.3;
+        cfg.outline_opacity = 0.4;
+        cfg.dot_opacity = 0.25;
         let code = encode_crosshair(&cfg);
         assert!(code.starts_with("NAW1-"));
         assert!(code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
@@ -163,6 +168,9 @@ mod tests {
         assert_eq!(back.shape, cfg.shape);
         assert_eq!(back.color, "#ff5fc8");
         assert_eq!(back.rotation, 45.0);
+        assert_eq!(back.opacity, 0.3);
+        assert_eq!(back.outline_opacity, 0.4);
+        assert_eq!(back.dot_opacity, 0.25);
     }
 
     #[test]
@@ -191,12 +199,16 @@ mod tests {
         cfg.dot_size = 9999.0;
         cfg.arm_top = -50.0;
         cfg.opacity = 12.0;
+        cfg.outline_opacity = -3.0;
+        cfg.dot_opacity = 9.0;
         cfg.scale = 50.0;
         cfg.color = "not-a-colour".to_string();
         let back = decode_crosshair(&encode_crosshair(&cfg)).unwrap();
         assert_eq!(back.dot_size, DOT_SIZE_LIMITS.1);
         assert_eq!(back.arm_top, ARM_LIMITS.0);
         assert_eq!(back.opacity, OPACITY_LIMITS.1);
+        assert_eq!(back.outline_opacity, OPACITY_LIMITS.0);
+        assert_eq!(back.dot_opacity, OPACITY_LIMITS.1);
         assert_eq!(back.scale, SCALE_LIMITS.1);
         assert_eq!(back.color, "#ffffff");
     }

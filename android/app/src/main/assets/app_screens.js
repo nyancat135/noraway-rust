@@ -35,10 +35,11 @@ window.NORAWAY_SCREENS_SRC = function () {
 
     function slider(key, label, min, max, step) {
       var v = Number(cfg[key]) || 0;
-      if (key === 'opacity' && cfg[key] == null) v = 1;
+      if (OPACITY_KEYS.indexOf(key) >= 0 && cfg[key] == null) v = 1;
       if (key === 'scale' && cfg[key] == null) v = 1;
       var hide = !sliderRelevant(key, cfg.shape || 'plus', !!cfg.dot, !!cfg.outline);
-      return '<div class="slider-row" data-slider="' + key + '"' + (hide ? ' hidden' : '') + '><div class="lab"><span>' + esc(label) + '</span><b id="val-' + key + '">' + fmt(v, step < 1 ? 2 : 0) + '</b></div>' +
+      var shown = OPACITY_KEYS.indexOf(key) >= 0 ? opacityPct(v) : fmt(v, step < 1 ? 2 : 0);
+      return '<div class="slider-row" data-slider="' + key + '"' + (hide ? ' hidden' : '') + '><div class="lab"><span>' + esc(label) + '</span><b id="val-' + key + '">' + shown + '</b></div>' +
         '<input type="range" data-k="' + key + '" min="' + min + '" max="' + max + '" step="' + step + '" value="' + v + '"></div>';
     }
 
@@ -55,7 +56,7 @@ window.NORAWAY_SCREENS_SRC = function () {
         '<span>A small transparent, touch-through crosshair in the centre of the screen.</span></div>' +
         '<button class="switch' + (c.enabled ? ' on' : '') + '" id="overlaySwitch" aria-label="Show crosshair over other apps"></button></div>' +
         '<div class="row between"><span class="badge ' + (c.enabled ? 'good pulse' : '') + '" id="crOverlayBadge">' + (c.enabled ? 'Overlay ON' : 'Overlay OFF') + '</span>' +
-        '<span class="small" id="crOverlayInfo">' + esc(shapeLabel(cfg.shape)) + ' · ' + esc(String(cfg.color || '').toUpperCase()) + ' · ' + Math.round((Number(cfg.opacity) || 1) * 100) + '%</span></div>';
+        '<span class="small" id="crOverlayInfo">' + esc(shapeLabel(cfg.shape)) + ' · ' + esc(String(cfg.color || '').toUpperCase()) + ' · ' + Math.round((cfg.opacity == null ? 1 : Number(cfg.opacity)) * 100) + '%</span></div>';
     }
 
     var customCfg = state.crosshair.custom || {};
@@ -136,19 +137,21 @@ window.NORAWAY_SCREENS_SRC = function () {
         '<p class="small">Your own values are saved on the phone and used by the overlay.</p>' +
         '<div class="field"><label>Shape</label><select id="edShape">' + shapes + '</select></div>' +
         '<div class="field"><label>Colour</label><div class="swatches" id="edColors">' + swatches + '</div></div>' +
+        slider('opacity', 'Opacity', 0, 1, 0.01) +
         '<div class="check"><div class="t"><b>Center dot</b><span>Adds a dot on top of the shape.</span></div>' +
           '<button class="switch' + (cfg.dot ? ' on' : '') + '" data-toggle="dot" aria-label="Center dot"></button></div>' +
+        slider('dotOpacity', 'Center dot opacity', 0, 1, 0.01) +
+        slider('dotSize', 'Dot size', 1, 20, 0.5) +
         '<div class="check"><div class="t"><b>Outline</b><span>Draws a thin line around the crosshair in the opposite tone.</span></div>' +
           '<button class="switch' + (cfg.outline ? ' on' : '') + '" data-toggle="outline" aria-label="Outline"></button></div>' +
-        slider('dotSize', 'Dot size', 1, 20, 0.5) +
+        slider('outlineOpacity', 'Outline opacity', 0, 1, 0.01) +
+        slider('outlineThickness', 'Outline thickness', 0.5, 6, 0.5) +
         slider('armTop', 'Top arm', 0, 60, 1) +
         slider('armBottom', 'Bottom arm', 0, 60, 1) +
         slider('armLeft', 'Left arm', 0, 60, 1) +
         slider('armRight', 'Right arm', 0, 60, 1) +
         slider('thickness', 'Thickness', 1, 12, 0.5) +
         slider('gap', 'Gap', 0, 40, 0.5) +
-        slider('outlineThickness', 'Outline thickness', 0.5, 6, 0.5) +
-        slider('opacity', 'Opacity', 0.1, 1, 0.05) +
         slider('rotation', 'Rotation', 0, 360, 1) +
         slider('scale', 'Scale', 0.5, 3, 0.05) +
         '<p class="small" id="editorHelp">' + esc(editorHelpText(cfg.shape || 'plus', !!cfg.dot, !!cfg.outline)) + '</p>' +
@@ -265,8 +268,15 @@ window.NORAWAY_SCREENS_SRC = function () {
   var previewShown = null, previewGoal = null, previewRaf = 0;
   // Overlay permission at the last full Crosshair page build (null = not built yet).
   var lastRenderAllowed = null;
-  var PREVIEW_NUMS = ['dotSize', 'armTop', 'armBottom', 'armLeft', 'armRight', 'thickness', 'gap', 'outlineThickness', 'opacity', 'rotation', 'scale'];
-  var PREVIEW_DEF = { dotSize: 4, armTop: 0, armBottom: 0, armLeft: 0, armRight: 0, thickness: 2, gap: 0, outlineThickness: 1, opacity: 1, rotation: 0, scale: 1 };
+  var PREVIEW_NUMS = ['dotSize', 'armTop', 'armBottom', 'armLeft', 'armRight', 'thickness', 'gap', 'outlineThickness', 'opacity', 'outlineOpacity', 'dotOpacity', 'rotation', 'scale'];
+  var PREVIEW_DEF = { dotSize: 4, armTop: 0, armBottom: 0, armLeft: 0, armRight: 0, thickness: 2, gap: 0, outlineThickness: 1, opacity: 1, outlineOpacity: 1, dotOpacity: 1, rotation: 0, scale: 1 };
+  var OPACITY_KEYS = ['opacity', 'outlineOpacity', 'dotOpacity'];
+
+  function opacityPct(v) {
+    var n = Number(v);
+    if (!isFinite(n)) n = 1;
+    return Math.round(Math.max(0, Math.min(1, n)) * 100) + '%';
+  }
 
   function previewCopy(cfg) { return JSON.parse(JSON.stringify(cfg || {})); }
 
@@ -343,7 +353,9 @@ window.NORAWAY_SCREENS_SRC = function () {
     if (key === 'armBottom') return arms && shape !== 't';
     if (key === 'thickness') return !isDot;
     if (key === 'gap') return arms;
-    if (key === 'outlineThickness') return !!outline;
+    if (key === 'outlineThickness' || key === 'outlineOpacity') return !!outline;
+    // A separate center dot has its own slider; for a Dot shape the dot is the main part.
+    if (key === 'dotOpacity') return shape === 'circle-dot' || (!!dot && shape !== 'dot');
     if (key === 'rotation') return arms;
     return true;
   }
@@ -370,7 +382,7 @@ window.NORAWAY_SCREENS_SRC = function () {
     var outline = !!cfg.outline;
     setTextIfChanged('crShapeBadge', shapeLabel(shape));
     setTextIfChanged('crName', activePresetName());
-    setTextIfChanged('crOverlayInfo', shapeLabel(shape) + ' · ' + String(cfg.color || '').toUpperCase() + ' · ' + Math.round((Number(cfg.opacity) || 1) * 100) + '%');
+    setTextIfChanged('crOverlayInfo', shapeLabel(shape) + ' · ' + String(cfg.color || '').toUpperCase() + ' · ' + Math.round((cfg.opacity == null ? 1 : Number(cfg.opacity)) * 100) + '%');
     setTextIfChanged('edBadge', c.selectedId === 'custom' ? 'Editing custom' : 'Edits move to custom');
     var ob = document.getElementById('crOverlayBadge');
     if (ob) {
@@ -408,12 +420,12 @@ window.NORAWAY_SCREENS_SRC = function () {
       else rows[r].setAttribute('hidden', '');
       if (!show) continue;
       var v = Number(cfg[k]) || 0;
-      if (k === 'opacity' && cfg[k] == null) v = 1;
+      if (OPACITY_KEYS.indexOf(k) >= 0 && cfg[k] == null) v = 1;
       if (k === 'scale' && cfg[k] == null) v = 1;
       var input = rows[r].querySelector('input[type="range"]');
       var steps = input ? Number(input.step) : 1;
       if (input && document.activeElement !== input) input.value = String(v);
-      setTextIfChanged('val-' + k, fmt(v, steps < 1 ? 2 : 0));
+      setTextIfChanged('val-' + k, OPACITY_KEYS.indexOf(k) >= 0 ? opacityPct(v) : fmt(v, steps < 1 ? 2 : 0));
     }
     setTextIfChanged('editorHelp', editorHelpText(shape, dot, outline));
   }
@@ -512,7 +524,7 @@ window.NORAWAY_SCREENS_SRC = function () {
       ensureCustom();
       state.crosshair.custom[key] = Number(t.value);
       var lab = document.getElementById('val-' + key);
-      if (lab) lab.textContent = fmt(t.value, Number(t.step) < 1 ? 2 : 0);
+      if (lab) lab.textContent = OPACITY_KEYS.indexOf(key) >= 0 ? opacityPct(t.value) : fmt(t.value, Number(t.step) < 1 ? 2 : 0);
       smoothPreview(activeCrosshair());
       syncOverlay();
       save();

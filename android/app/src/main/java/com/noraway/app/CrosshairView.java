@@ -12,8 +12,9 @@ import org.json.JSONObject;
 /**
  * Draws one crosshair from the same config values as the PC overlay
  * (shape, dot, dotSize, armTop/Bottom/Left/Right, thickness, gap, outline,
- * outlineThickness, color, opacity, rotation, scale). Units match the core
- * rasteriser: the 400-unit box maps to the view size times scale.
+ * outlineThickness, color, opacity, outlineOpacity, dotOpacity, rotation,
+ * scale). Units match the core rasteriser: the 400-unit box maps to the
+ * view size times scale.
  */
 class CrosshairView extends View {
     private JSONObject cfg = new JSONObject();
@@ -85,7 +86,8 @@ class CrosshairView extends View {
         float outlineT = outline ? Math.max(0f, num("outlineThickness", 1f)) : 0f;
         int color = parseColor(cfg.optString("color", "#ffffff"));
         float opacity = Math.max(0f, Math.min(1f, num("opacity", 1f)));
-        int alpha = Math.round(opacity * 255f);
+        float outlineOp = Math.max(0f, Math.min(1f, num("outlineOpacity", 1f)));
+        float dotOp = Math.max(0f, Math.min(1f, num("dotOpacity", 1f)));
         int outColor = outlineColor(color);
         float rot = num("rotation", 0f);
         if (shape.equals("x")) {
@@ -103,19 +105,26 @@ class CrosshairView extends View {
             }
             float extra = isOutline ? outlineT * 2f : 0f;
             int paintColor = isOutline ? outColor : color;
+            float passOpacity = isOutline ? opacity * outlineOp : opacity;
+            float dotOpacity = isOutline ? passOpacity : opacity * dotOp;
+            int alpha = Math.round(passOpacity * 255f);
+            int dotAlpha = Math.round(dotOpacity * 255f);
             paint.setColor(withAlpha(paintColor, alpha));
             paint.setStrokeWidth((thickness + extra) * unit);
             paint.setStrokeCap(Paint.Cap.BUTT);
             paint.setStrokeJoin(Paint.Join.MITER);
-            drawShape(canvas, shape, dot, dotSize, armTop, armBottom, armLeft, armRight, gap, unit, extra);
+            drawShape(canvas, shape, dot, dotSize, armTop, armBottom, armLeft, armRight, gap, unit, extra, paintColor, dotAlpha);
         }
         canvas.restore();
     }
 
-    private void drawDot(Canvas canvas, float radiusPx) {
+    private void drawDot(Canvas canvas, float radiusPx, int color, int alpha) {
         Paint.Style before = paint.getStyle();
+        int beforeColor = paint.getColor();
         paint.setStyle(Paint.Style.FILL);
+        paint.setColor(withAlpha(color, alpha));
         canvas.drawCircle(0f, 0f, radiusPx, paint);
+        paint.setColor(beforeColor);
         paint.setStyle(before);
     }
 
@@ -130,7 +139,7 @@ class CrosshairView extends View {
 
     private void drawShape(Canvas canvas, String shape, boolean dot, float dotSize, float armTop,
                            float armBottom, float armLeft, float armRight, float gap, float unit,
-                           float extra) {
+                           float extra, int paintColor, int dotAlpha) {
         float at = Math.max(0f, armTop);
         float ab = Math.max(0f, armBottom);
         float al = Math.max(0f, armLeft);
@@ -141,7 +150,7 @@ class CrosshairView extends View {
         float gp = gap;
 
         if (shape.equals("dot")) {
-            drawDot(canvas, dotR);
+            drawDot(canvas, dotR, paintColor, dotAlpha);
             return;
         }
         if (shape.equals("circle")) {
@@ -150,7 +159,7 @@ class CrosshairView extends View {
         }
         if (shape.equals("circle-dot")) {
             canvas.drawCircle(0f, 0f, (r + grow) * unit, paint);
-            drawDot(canvas, dotR);
+            drawDot(canvas, dotR, paintColor, dotAlpha);
             return;
         }
         if (shape.equals("plus") || shape.equals("cross") || shape.equals("x")) {
@@ -197,7 +206,7 @@ class CrosshairView extends View {
             }, unit);
         }
         if (dot) {
-            drawDot(canvas, dotR);
+            drawDot(canvas, dotR, paintColor, dotAlpha);
         }
     }
 }
