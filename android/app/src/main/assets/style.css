@@ -40,7 +40,27 @@ html, body {
   transition: background-color 0.25s ease, color 0.25s ease;
 }
 
-body { display: flex; flex-direction: column; min-height: 100%; }
+body { display: flex; flex-direction: column; min-height: 100%; background: transparent; }
+
+/* Character looks (Midnight blade, Moonlight blade): soft character art as the
+ * background of every screen. `--look-art` is `none` for every other style,
+ * so normal styles look exactly as before. The art sits behind the content,
+ * right aligned, with a faint veil and fades into the look background. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image:
+    linear-gradient(90deg, var(--bg) 0%, transparent 58%),
+    linear-gradient(0deg, var(--bg) 0%, transparent 40%),
+    linear-gradient(var(--look-veil, transparent), var(--look-veil, transparent)),
+    var(--look-art, none);
+  background-repeat: no-repeat;
+  background-position: 0 0, 0 0, 0 0, right bottom;
+  background-size: auto, auto, auto, auto 86%;
+}
 
 #topbar {
   padding: calc(12px + var(--safe-top)) 16px 10px;

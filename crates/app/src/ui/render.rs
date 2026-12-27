@@ -218,6 +218,80 @@ impl NorawayApp {
     }
 }
 
+impl NorawayApp {
+    /// Soft character art background for the two optional character looks
+    /// (Midnight blade and Moonlight blade). It sits behind every screen, right
+    /// aligned and faded into the look's colours with a faint overlay, so the
+    /// cards and text stay readable. Every other style draws nothing.
+    fn character_background(&self) -> AnyElement {
+        let style = self.state.theme.style;
+        let Some(art) = style.character_art() else {
+            return div().into_any_element();
+        };
+        let path = SharedString::from(format!("characters/{art}"));
+        // 0x0d0d0f is the default background value: `c()` and `ca()` map it to
+        // the active look's own background colour, so the fade matches the look.
+        div()
+            .absolute()
+            .top(px(64.0))
+            .right(px(0.0))
+            .bottom(px(0.0))
+            .w(relative(0.42))
+            .overflow_hidden()
+            .child(
+                img(path)
+                    .absolute()
+                    .top(px(0.0))
+                    .left(px(0.0))
+                    .right(px(0.0))
+                    .bottom(px(0.0))
+                    .w_full()
+                    .h_full()
+                    .object_fit(ObjectFit::Contain)
+                    .with_fallback(|| div().into_any_element()),
+            )
+            // Faint dark (Midnight blade) or light (Moonlight blade) veil.
+            .child(
+                div()
+                    .absolute()
+                    .top(px(0.0))
+                    .left(px(0.0))
+                    .right(px(0.0))
+                    .bottom(px(0.0))
+                    .bg(ca(0x0d0d0f, 0.30)),
+            )
+            // Fade the left edge into the look background.
+            .child(
+                div()
+                    .absolute()
+                    .top(px(0.0))
+                    .left(px(0.0))
+                    .right(px(0.0))
+                    .bottom(px(0.0))
+                    .bg(linear_gradient(
+                        90.0,
+                        linear_color_stop(ca(0x0d0d0f, 1.0), 0.0),
+                        linear_color_stop(ca(0x0d0d0f, 0.0), 0.62),
+                    )),
+            )
+            // Fade the bottom edge into the look background.
+            .child(
+                div()
+                    .absolute()
+                    .top(px(0.0))
+                    .left(px(0.0))
+                    .right(px(0.0))
+                    .bottom(px(0.0))
+                    .bg(linear_gradient(
+                        0.0,
+                        linear_color_stop(ca(0x0d0d0f, 1.0), 0.0),
+                        linear_color_stop(ca(0x0d0d0f, 0.0), 0.38),
+                    )),
+            )
+            .into_any_element()
+    }
+}
+
 impl Render for NorawayApp {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body: AnyElement = if !self.state.started {
@@ -326,6 +400,7 @@ impl Render for NorawayApp {
             .text_size(px(13.5))
             .font_family("Segoe UI")
             .overflow_hidden()
+            .child(self.character_background())
             .child(self.header(cx))
             .child(self.update_banner(cx))
             .child(ask_bar)

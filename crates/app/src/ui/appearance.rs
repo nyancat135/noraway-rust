@@ -200,7 +200,7 @@ impl NorawayApp {
                         if current.is_character_look() { ACCENT } else { DIM },
                     )),
             )
-            .child(muted("Two optional fun looks built from two characters. Each one sets the colours and accents and adds its character art to the welcome and Hello screen. The default Noraway dark style stays the default, and every screen works the same without them."))
+            .child(muted("Two optional fun looks built from two characters. Each one sets the colours and accents and draws its character art as a soft background on every screen, plus the welcome and Hello screen. The default Noraway dark style stays the default, and every screen works the same without them."))
             .child(looks_row);
 
         // Custom colour fields: six hex values, cleaned on every change.

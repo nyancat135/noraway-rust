@@ -227,7 +227,7 @@ window.NORAWAY_WELCOME_SRC = function () {
         '</div>' +
         '<div class="card">' +
           '<div class="card-h"><h2>UI colour style</h2><span class="badge" id="styleBadge">' + esc(themeStyleName()) + '</span></div>' +
-          '<p>Pick a style. All 15 colour styles, the two optional character looks and the custom one change every tab, card, button and badge at once. The two character looks also add their art to the welcome and Hello screen. The style is saved and comes back after a restart.</p>' +
+          '<p>Pick a style. All 15 colour styles, the two optional character looks and the custom one change every tab, card, button and badge at once. The two character looks also draw their art as a soft background on every screen, plus the welcome and Hello screen. The style is saved and comes back after a restart.</p>' +
           '<div class="theme-grid" id="themeGrid">' + themeGridHtml() + '</div>' +
           customPickerHtml() +
         '</div>' +
