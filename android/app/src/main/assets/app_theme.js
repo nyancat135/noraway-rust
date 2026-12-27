@@ -69,12 +69,20 @@ window.NORAWAY_THEME_SRC = function () {
       return state.theme.animations !== false && !reducedMotion();
     }
 
+    function lookArtFor(style) {
+      for (var i = 0; i < THEMES.length; i++) {
+        if (THEMES[i].id === style && THEMES[i].character && THEMES[i].art) return 'char-' + THEMES[i].art;
+      }
+      return '';
+    }
+
     function applyTheme() {
       var c = themeColors();
       var root = document.documentElement;
       var muted = normHex(c.muted) || mixHex(c.text, c.bg, 0.45);
       var ink = inkFor(c.accent);
       var glow = normHex(c.glow) || c.accent;
+      var lookArt = lookArtFor(state.theme.style || 'dark');
       var vars = {
         '--bg': c.bg,
         '--card': c.card,
@@ -102,7 +110,10 @@ window.NORAWAY_THEME_SRC = function () {
         '--theme-muted': muted,
         '--theme-border': c.border,
         '--theme-glow': glow,
-        '--theme-ink': ink
+        '--theme-ink': ink,
+        // Character looks: soft character art behind every screen.
+        '--look-art': lookArt ? 'url("' + lookArt + '")' : 'none',
+        '--look-veil': rgbaHex(c.bg, 0.32)
       };
       for (var k in vars) root.style.setProperty(k, vars[k]);
       var meta = document.querySelector('meta[name="theme-color"]');
