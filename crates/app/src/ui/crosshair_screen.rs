@@ -601,7 +601,7 @@ impl NorawayApp {
             this.edit_custom(cx, |cfg| cfg.dot = dot);
         }));
         let dot_slider = self.slider(cx, SliderId::DotSize, "Dot size");
-        let dot_row = div().flex().flex_row().items_center().gap(px(14.0)).child(dot_toggle).child(boxed().w(px(220.0)).child(dot_slider));
+        let dot_row = div().flex().flex_row().items_center().gap(px(14.0)).child(dot_toggle).child(boxed().flex_1().min_w(px(200.0)).child(dot_slider));
 
         let arm_top = self.slider(cx, SliderId::ArmTop, "Top arm");
         let arm_bottom = self.slider(cx, SliderId::ArmBottom, "Bottom arm");
@@ -622,7 +622,7 @@ impl NorawayApp {
         }));
         let outline_slider = self.slider(cx, SliderId::OutlineThickness, "Outline thickness");
         let outline_opacity_slider = self.slider(cx, SliderId::OutlineOpacity, "Outline opacity");
-        let outline_row = div().flex().flex_row().items_center().gap(px(14.0)).child(outline_toggle).child(boxed().w(px(220.0)).child(outline_slider));
+        let outline_row = div().flex().flex_row().items_center().gap(px(14.0)).child(outline_toggle).child(boxed().flex_1().min_w(px(200.0)).child(outline_slider));
 
         let mut color_row = div().flex().flex_row().flex_wrap().items_center().gap(px(7.0));
         for (id, c_label, hex) in CROSSHAIR_COLORS {
@@ -700,9 +700,9 @@ impl NorawayApp {
                 .child(h2("Custom crosshair"))
                 .child(badge(if custom { "Custom values" } else { "From preset" }, if custom { GOOD } else { MUTED })),
         ).child(copy_row).child(section("Shape", Some(shape_now.to_string()))).child(shape_grid).child(divider()).child(section("Colour", Some(cfg.color.to_uppercase()))).child(color_row).child(
-            div().mt(px(10.0)).child(boxed().w(px(260.0)).child(opacity_slider)),
+            div().mt(px(10.0)).child(boxed().w_full().child(opacity_slider)),
         ).child(divider()).child(section("Center dot", None)).child(dot_row).when(has_separate_dot, |d| {
-            d.child(div().mt(px(10.0)).child(boxed().w(px(260.0)).child(dot_opacity_slider)))
+            d.child(div().mt(px(10.0)).child(boxed().w_full().child(dot_opacity_slider)))
         }).child(divider()).child(section("Arm lengths", Some("pixels from the center".into()))).child(
             div()
                 .flex()
@@ -712,7 +712,7 @@ impl NorawayApp {
                 .child(div().flex().flex_row().gap(px(10.0)).child(boxed().flex_1().child(arm_left)).child(boxed().flex_1().child(arm_right)))
                 .child(div().flex().flex_row().gap(px(10.0)).child(boxed().flex_1().child(thickness_slider)).child(boxed().flex_1().child(gap_slider))),
         ).child(divider()).child(section("Outline", None)).child(outline_row).when(cfg.outline, |d| {
-            d.child(div().mt(px(10.0)).child(boxed().w(px(260.0)).child(outline_opacity_slider)))
+            d.child(div().mt(px(10.0)).child(boxed().w_full().child(outline_opacity_slider)))
         }).child(divider()).child(
             div()
                 .flex()
@@ -801,7 +801,7 @@ impl NorawayApp {
             .items_start()
             .gap(px(16.0))
             .child(div().flex().flex_col().flex_1().min_w(px(0.0)).child(preview_card).child(presets_card))
-            .child(div().flex().flex_col().w(px(520.0)).flex_shrink_0().child(custom_card).child(overlay_card))
+            .child(div().flex().flex_col().w(relative(0.40)).min_w(px(500.0)).max_w(px(760.0)).flex_shrink_0().child(custom_card).child(overlay_card))
             .into_any_element()
     }
 }
