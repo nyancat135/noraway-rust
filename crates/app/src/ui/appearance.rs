@@ -9,7 +9,7 @@ use noraway_core::theme::{ThemeColors, ThemeStyle, normalize_hex};
 
 use super::theme::*;
 use super::widgets::*;
-use super::{Field, FieldStyle, NorawayApp, ThemeColorSlot};
+use super::{Field, FieldStyle, NorawayApp, SliderId, ThemeColorSlot};
 
 fn hex_hsla(s: &str) -> Hsla {
     let h = normalize_hex(s).unwrap_or_else(|| "#000000".to_string());
@@ -187,6 +187,7 @@ impl NorawayApp {
             );
         }
 
+        let see_slider = self.slider(cx, SliderId::SeeThrough, "Background see-through");
         let looks_card = card()
             .gap(px(10.))
             .child(
@@ -201,7 +202,24 @@ impl NorawayApp {
                     )),
             )
             .child(muted("Two optional fun looks built from two characters. Each one sets the colours and accents and draws its character art as a soft background on every screen, plus the welcome and Hello screen. The default Noraway dark style stays the default, and every screen works the same without them."))
-            .child(looks_row);
+            .child(looks_row)
+            .child(divider())
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(14.0))
+                    .child(boxed().w(px(300.0)).child(see_slider))
+                    .child(
+                        div()
+                            .flex_1().min_w(px(0.0))
+                            .text_size(px(11.5))
+                            .text_color(c(MUTED))
+                            .line_height(px(17.0))
+                            .child("0% keeps cards, panels and bars solid, as today. Higher values let the character art show through them on every screen, including the start screen. Text stays solid, and a soft tint stays behind it so labels and controls stay easy to read."),
+                    ),
+            );
 
         // Custom colour fields: six hex values, cleaned on every change.
         let mut custom_rows = div().flex().flex_col().gap(px(9.));
@@ -210,7 +228,7 @@ impl NorawayApp {
             let row = div()
                 .flex()
                 .items_center()
-                .gap(px(10.))
+                .gap(px(10.0))
                 .child(swatch(&value, 22.0))
                 .child(
                     div()
@@ -241,7 +259,7 @@ impl NorawayApp {
                     .gap(px(8.))
                     .child(
                         div()
-                            .text_size(px(14.))
+                            .text_size(px(14.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(hex_hsla(&custom.text))
                             .child("Custom preview"),

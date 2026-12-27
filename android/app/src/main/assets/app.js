@@ -13,7 +13,7 @@
     ['brackets', 'Brackets'], ['triangle', 'Triangle'], ['x', 'X']
   ];
   var PREVIEW_MODES = [['game', 'Game scene'], ['dark', 'Dark'], ['bright', 'Bright']];
-  var NAME_MAX = 32;
+  var NAME_MAX = 15;
 
   // UI colour styles: the same 15 built-in styles as the PC build, plus Custom.
   // The list comes from the Rust core (data.js); the fallback keeps the page usable alone.
@@ -51,6 +51,12 @@
     return Math.max(0.5, Math.min(2, Math.round(n * 100) / 100));
   }
 
+  function clampSeeThrough(v) {
+    var n = Number(v);
+    if (!isFinite(n)) return 0;
+    return Math.max(0, Math.min(1, Math.round(n * 100) / 100));
+  }
+
   function defaultState() {
     var def = JSON.parse(JSON.stringify(DATA.state || {}));
     def.crosshair = def.crosshair || { enabled: false, selectedId: 'custom', custom: {}, preview: 'game' };
@@ -61,7 +67,7 @@
     // The name is empty until one is entered on the welcome screen.
     def.profile = '';
     def.phone = Object.assign({ uiScale: 1.0, gamingWatch: false }, def.phone || {});
-    def.theme = Object.assign({ style: 'dark', custom: Object.assign({}, CUSTOM_DEFAULTS), animations: true }, def.theme || {});
+    def.theme = Object.assign({ style: 'dark', custom: Object.assign({}, CUSTOM_DEFAULTS), animations: true, seeThrough: 0 }, def.theme || {});
     def.theme.custom = Object.assign({}, CUSTOM_DEFAULTS, def.theme.custom || {});
     return def;
   }
@@ -92,7 +98,8 @@
         def.theme = {
           style: typeof saved.theme.style === 'string' ? saved.theme.style : 'dark',
           custom: Object.assign({}, CUSTOM_DEFAULTS, saved.theme.custom || {}),
-          animations: saved.theme.animations !== false
+          animations: saved.theme.animations !== false,
+          seeThrough: clampSeeThrough(saved.theme.seeThrough)
         };
       }
     }
@@ -100,9 +107,10 @@
     def.crosshair.overlayScaleLandscape = clampOverlayScale(def.crosshair.overlayScaleLandscape);
     def.profile = cleanName(def.profile);
     def.phone = Object.assign({ uiScale: 1.0, gamingWatch: false }, def.phone || {});
-    def.theme = Object.assign({ style: 'dark', custom: Object.assign({}, CUSTOM_DEFAULTS), animations: true }, def.theme || {});
+    def.theme = Object.assign({ style: 'dark', custom: Object.assign({}, CUSTOM_DEFAULTS), animations: true, seeThrough: 0 }, def.theme || {});
     def.theme.custom = Object.assign({}, CUSTOM_DEFAULTS, def.theme.custom || {});
     if (def.theme.animations !== false) def.theme.animations = true;
+    def.theme.seeThrough = clampSeeThrough(def.theme.seeThrough);
     return def;
   }
 

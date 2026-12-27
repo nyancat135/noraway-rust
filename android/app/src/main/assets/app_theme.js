@@ -83,11 +83,23 @@ window.NORAWAY_THEME_SRC = function () {
       var ink = inkFor(c.accent);
       var glow = normHex(c.glow) || c.accent;
       var lookArt = lookArtFor(state.theme.style || 'dark');
+      var rawSee = Number(state.theme.seeThrough);
+      var see = isFinite(rawSee) ? Math.max(0, Math.min(1, rawSee)) : 0;
+      // Panel see-through: 0 keeps the solid surfaces; 1 lets the art show
+      // through cards, boxes and bars. Text variables stay solid.
+      var cardA = 1 - 0.82 * see;
+      var card2A = 1 - 0.76 * see;
+      var insetA = 1 - 0.74 * see;
+      var topA = 1 - 0.86 * see;
+      var tabA = 0.96 - 0.60 * see;
+      var cardCol = mixHex(c.bg, c.card, 0.5);
+      var card2Col = mixHex(c.card, c.text, 0.06);
+      var topCol = mixHex(c.bg, c.card, 0.4);
       var vars = {
         '--bg': c.bg,
-        '--card': c.card,
-        '--card2': mixHex(c.card, c.text, 0.06),
-        '--inset': mixHex(c.bg, c.card, 0.5),
+        '--card': cardA < 0.999 ? rgbaHex(c.card, cardA.toFixed(3)) : c.card,
+        '--card2': card2A < 0.999 ? rgbaHex(card2Col, card2A.toFixed(3)) : card2Col,
+        '--inset': insetA < 0.999 ? rgbaHex(cardCol, insetA.toFixed(3)) : cardCol,
         '--border': c.border,
         '--border-soft': mixHex(c.border, c.bg, 0.45),
         '--text': c.text,
@@ -99,8 +111,10 @@ window.NORAWAY_THEME_SRC = function () {
         '--glow': glow,
         '--hover': mixHex(c.card, c.text, 0.09),
         '--chip': mixHex(c.card, c.text, 0.05),
-        '--topbar': mixHex(c.bg, c.card, 0.4),
-        '--tabbar': rgbaHex(c.bg, 0.96),
+        '--topbar': topA < 0.999 ? rgbaHex(topCol, topA.toFixed(3)) : topCol,
+        '--topbar-end': topA < 0.999 ? rgbaHex(c.bg, topA.toFixed(3)) : c.bg,
+        '--tabbar': rgbaHex(c.bg, tabA.toFixed(3)),
+        '--panel-see': see.toFixed(3),
         // live preview block in Settings
         '--theme-bg': c.bg,
         '--theme-card': c.card,
