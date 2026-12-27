@@ -29,8 +29,13 @@ impl NorawayApp {
         } else {
             DIM
         };
+        let running_now = self.shared.running_games.iter().any(|k| k == &info.key);
         let sub = if !settings.enabled {
-            "Off".to_string()
+            if running_now {
+                "Off · running now".to_string()
+            } else {
+                "Off".to_string()
+            }
         } else if status.active {
             "Active now".to_string()
         } else if let Some(src) = &info.installed {
@@ -129,7 +134,7 @@ impl NorawayApp {
                     .text_color(c(MUTED))
                     .line_height(px(17.0))
                     .child(
-                        "Select a game to see its switches and live status. Every game is optimized while it runs unless you turn it off. Noraway finds a running game by its exe name (and folder for shared names); it never opens game files.",
+                        "Select a game to see its switches and live status. Every game starts off: when a game starts Noraway asks “Do you want to optimize <game>?” first, and you can turn a game's optimizer on here too. Noraway finds a running game by its exe name (and folder for shared names); it never opens game files.",
                     ),
             );
         for (title, items) in [
@@ -466,7 +471,7 @@ impl NorawayApp {
         let mut list = div().flex().flex_col().gap(px(6.0)).mt(px(10.0));
         if items.is_empty() {
             list = list.child(note_box(
-                "Nothing is changed right now. Noraway changes nothing until a game starts and a switch is on.",
+                "Nothing is changed right now. Noraway changes nothing until you press Yes when a game starts, or turn on a switch yourself.",
                 MUTED,
             ));
         } else {

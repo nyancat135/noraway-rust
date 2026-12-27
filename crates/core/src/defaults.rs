@@ -160,8 +160,9 @@ pub fn migrate_state(raw: Option<&Value>) -> PersistedState {
     s.session_log = crate::session::normalize_session_log(obj.get("sessionLog"));
 
     // Optimizer switches per game. New files store one map; old files stored
-    // five separate sections. If an old file had every optimizer off, it was
-    // never set up, so the new default applies: optimize every game.
+    // five separate sections. Saved switches load as they were saved, but the
+    // app turns every optimizer switch off when it starts: nothing is applied
+    // on its own, and every game starts with the ask question.
     const LEGACY_OPTIMIZERS: [(&str, &str); 5] = [
         ("optimizer", "fortnite"),
         ("rocketLeagueOptimizer", "rocket-league"),
@@ -285,6 +286,7 @@ mod tests {
         s.crosshair.overlay_hotkey = "F9".to_string();
         s.set_optimizer_for("rocket-league", {
             let mut g = GameOptimizerSettings::default();
+            g.enabled = true;
             g.power_plan = true;
             g
         });
@@ -419,11 +421,11 @@ mod tests {
         assert!(s.optimizer_for("rocket-league").power_plan);
         assert!(!s.optimizer_for("valorant").enabled);
 
-        // All five sections off in an old file = never set up: defaults apply.
+        // All sections off in an old file: nothing is on, and the default is off.
         let off = serde_json::json!({ "optimizer": { "enabled": false }, "optimizerApex": { "enabled": false } });
         let s = migrate_state(Some(&off));
         assert!(s.optimizer_games.is_empty());
-        assert!(s.optimizer_for("fortnite").enabled);
+        assert!(!s.optimizer_for("fortnite").enabled);
     }
 
     #[test]

@@ -16,7 +16,7 @@ pub struct Profile {
     pub id: String,
     pub name: String,
     pub crosshair: CrosshairState,
-    /// Optimizer switches per game key. Games without an entry use the default (on).
+    /// Optimizer switches per game key. Games without an entry use the default (off).
     #[serde(default)]
     pub optimizers: BTreeMap<String, GameOptimizerSettings>,
 }
@@ -201,11 +201,17 @@ mod tests {
     use super::*;
     use crate::defaults::{create_default_state, migrate_state};
 
+    fn on() -> GameOptimizerSettings {
+        let mut g = GameOptimizerSettings::default();
+        g.enabled = true;
+        g
+    }
+
     fn state_with_profiles() -> PersistedState {
         let mut s = create_default_state();
         s.crosshair.enabled = true;
         s.crosshair.selected_id = "ch-plus-green".to_string();
-        s.set_optimizer_for("fortnite", GameOptimizerSettings::default());
+        s.set_optimizer_for("fortnite", on());
         s.tray.close_to_tray = true;
         s
     }
@@ -229,7 +235,8 @@ mod tests {
         assert!(s.crosshair.enabled);
         assert_eq!(s.crosshair.selected_id, "ch-plus-green");
         assert!(s.optimizer_for("fortnite").enabled);
-        assert!(s.optimizer_for("minecraft").enabled);
+        // A game that was not in the profile goes back to the default (off).
+        assert!(!s.optimizer_for("minecraft").enabled);
         assert_eq!(active_profile_name(&s), Some("Fortnite"));
     }
 
@@ -297,14 +304,14 @@ mod tests {
         let id = save_profile(&mut s, "Valorant");
         assert!(!s.profiles[0].optimizers.get("valorant").unwrap().enabled);
         assert_eq!(profile_summary(&s.profiles[0]), "crosshair off");
-        s.set_optimizer_for("valorant", GameOptimizerSettings::default());
-        s.set_optimizer_for("cs2", GameOptimizerSettings::default());
+        s.set_optimizer_for("valorant", on());
+        s.set_optimizer_for("cs2", on());
         s.set_optimizer_for("roblox", GameOptimizerSettings::off());
         assert!(load_profile(&mut s, &id));
         assert!(!s.optimizer_for("valorant").enabled);
         assert!(!s.optimizer_for("cs2").enabled);
-        // A game that was not in the profile goes back to the default (on).
-        assert!(s.optimizer_for("roblox").enabled);
+        // A game that was not in the profile goes back to the default (off).
+        assert!(!s.optimizer_for("roblox").enabled);
 
         // Profiles saved before the map: old per-game fields migrate into it.
         let old = serde_json::json!({

@@ -147,6 +147,12 @@ mod tests {
         vec![key.to_string()]
     }
 
+    fn on() -> crate::types::GameOptimizerSettings {
+        let mut g = crate::types::GameOptimizerSettings::default();
+        g.enabled = true;
+        g
+    }
+
     fn opt(state: &PersistedState, key: &str) -> bool {
         state.optimizer_for(key).enabled
     }
@@ -162,7 +168,7 @@ mod tests {
         s.crosshair.selected_id = "ch-dot-white".to_string();
         s.crosshair.enabled = false;
         // This game profile turns Fortnite's optimizer on.
-        s.set_optimizer_for("fortnite", crate::types::GameOptimizerSettings::default());
+        s.set_optimizer_for("fortnite", on());
         let game_id = save_profile(&mut s, "Fortnite");
         s.auto_profiles = true;
         s.game_profiles.insert("fortnite".into(), game_id.clone());
@@ -206,7 +212,7 @@ mod tests {
     #[test]
     fn unsaved_live_settings_come_back_when_no_profile_was_loaded() {
         let mut s = create_default_state();
-        s.set_optimizer_for("fortnite", crate::types::GameOptimizerSettings::default());
+        s.set_optimizer_for("fortnite", on());
         let f_id = save_profile(&mut s, "Fortnite");
         // Start from live, unsaved settings: no profile is active.
         s.active_profile_id.clear();
